@@ -12,6 +12,30 @@ const router = createRouter({
       meta: { requiresAuth: false }
     },
     {
+      path: '/signup/student',
+      name: 'student-signup',
+      component: () => import('../views/StudentSignupView.vue'),
+      meta: { requiresAuth: false }
+    },
+    {
+      path: '/guardian/join',
+      name: 'guardian-join',
+      component: () => import('../views/GuardianJoinView.vue'),
+      meta: { requiresAuth: false }
+    },
+    {
+      path: '/signup/guardian',
+      name: 'guardian-signup',
+      component: () => import('../views/GuardianSignupView.vue'),
+      meta: { requiresAuth: false }
+    },
+    {
+      path: '/guardian',
+      name: 'guardian-dashboard',
+      component: () => import('../views/GuardianDashboardView.vue'),
+      meta: { requiresAuth: true, requiresRole: 'GUARDIAN' }
+    },
+    {
       path: '/consent/:token',
       name: 'consent',
       component: () => import('../views/ConsentView.vue'),
@@ -294,7 +318,7 @@ router.beforeEach(async (to, from, next) => {
     }
 
     if (requiresRole && authStore.role !== requiresRole) {
-      next(authStore.role === 'STUDENT' ? '/student/dashboard' : '/')
+      next(authStore.role === 'STUDENT' ? '/student/dashboard' : authStore.role === 'GUARDIAN' ? '/guardian' : '/')
       return
     }
 

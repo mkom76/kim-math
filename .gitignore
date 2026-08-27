@@ -62,6 +62,7 @@ secrets/
 ### Documentation and Database Migrations ###
 docs/*
 !docs/PROJECT_OVERVIEW.md
+!docs/AUTHENTICATION_AND_AUTHORIZATION.md
 src/main/resources/db/migration/
 
 ### Git Worktrees ###

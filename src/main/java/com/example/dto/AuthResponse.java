@@ -14,7 +14,7 @@ import lombok.NoArgsConstructor;
 public class AuthResponse {
     private Long userId;
     private String name;
-    private String role; // STUDENT or TEACHER
+    private String role; // STUDENT, TEACHER, or GUARDIAN
     private String message;
     private List<MembershipDto> memberships;
     private Long activeAcademyId;

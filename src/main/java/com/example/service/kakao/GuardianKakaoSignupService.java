@@ -1,0 +1,137 @@
+package com.example.service.kakao;
+
+import com.example.config.GuardianSignupProperties;
+import com.example.dto.AuthResponse;
+import com.example.dto.GuardianSignupRequest;
+import com.example.entity.*;
+import com.example.repository.*;
+import com.example.service.AuthSessionService;
+import com.example.service.GuardianInvitationService;
+import com.example.service.StudentBulkService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+
+@Service
+public class GuardianKakaoSignupService {
+    private final KakaoAuthService kakaoAuthService;
+    private final GuardianSignupProperties properties;
+    private final GuardianInvitationRepository invitationRepository;
+    private final StudentGuardianLinkRepository linkRepository;
+    private final StudentRepository studentRepository;
+    private final AccountRepository accountRepository;
+    private final OAuthIdentityRepository identityRepository;
+    private final AccountPersonaGrantRepository personaRepository;
+    private final AccountConsentRepository consentRepository;
+    private final AuthSessionService authSessionService;
+
+    public GuardianKakaoSignupService(KakaoAuthService kakaoAuthService,
+                                      GuardianSignupProperties properties,
+                                      GuardianInvitationRepository invitationRepository,
+                                      StudentGuardianLinkRepository linkRepository,
+                                      StudentRepository studentRepository,
+                                      AccountRepository accountRepository,
+                                      OAuthIdentityRepository identityRepository,
+                                      AccountPersonaGrantRepository personaRepository,
+                                      AccountConsentRepository consentRepository,
+                                      AuthSessionService authSessionService) {
+        this.kakaoAuthService = kakaoAuthService;
+        this.properties = properties;
+        this.invitationRepository = invitationRepository;
+        this.linkRepository = linkRepository;
+        this.studentRepository = studentRepository;
+        this.accountRepository = accountRepository;
+        this.identityRepository = identityRepository;
+        this.personaRepository = personaRepository;
+        this.consentRepository = consentRepository;
+        this.authSessionService = authSessionService;
+    }
+
+    public SignupStatus status(HttpSession session) {
+        kakaoAuthService.requirePendingGuardianSignup(session);
+        return new SignupStatus(true, properties.getVersion());
+    }
+
+    @Transactional
+    public AuthResponse signup(GuardianSignupRequest request, HttpServletRequest http) {
+        HttpSession session = http.getSession(false);
+        KakaoAuthService.PendingGuardianSignup pending = kakaoAuthService.requirePendingGuardianSignup(session);
+        if (!request.privacyConsent() || !properties.getVersion().equals(request.consentVersion())) {
+            throw new KakaoAuthException("GUARDIAN_CONSENT_REQUIRED", "최신 개인정보 동의가 필요합니다.");
+        }
+        GuardianInvitation invitation = invitationRepository
+                .findByTokenHash(GuardianInvitationService.hash(pending.invitation()))
+                .orElseThrow(() -> invalidInvitation());
+        LocalDateTime now = LocalDateTime.now();
+        if (invitation.getUsedAt() != null || invitation.getRevokedAt() != null
+                || invitation.getExpiresAt().isBefore(now)) {
+            throw invalidInvitation();
+        }
+        Student student = studentRepository.findById(invitation.getStudentId())
+                .orElseThrow(() -> invalidInvitation());
+        String expected = StudentBulkService.last4Digits(student.getParentPhone());
+        if (expected == null || !expected.equals(request.parentPhoneLast4())) {
+            kakaoAuthService.recordGuardianSignupFailure(session);
+            throw new KakaoAuthException("GUARDIAN_PHONE_INVALID", "보호자 휴대폰 뒤 4자리가 일치하지 않습니다.");
+        }
+
+        OAuthIdentity identity = identityRepository
+                .findByProviderAndProviderSubject(OAuthProvider.KAKAO, pending.subject()).orElse(null);
+        Account account;
+        if (identity == null) {
+            account = accountRepository.save(Account.builder().build());
+            identity = OAuthIdentity.builder().account(account).provider(OAuthProvider.KAKAO)
+                    .providerSubject(pending.subject()).build();
+        } else {
+            account = identity.getAccount();
+        }
+        if (account.getStatus() != AccountStatus.ACTIVE) {
+            throw new KakaoAuthException("ACCOUNT_INACTIVE", "사용할 수 없는 계정입니다.");
+        }
+
+        StudentGuardianLink link = linkRepository
+                .findByGuardianAccountIdAndStudentId(account.getId(), student.getId())
+                .orElseGet(() -> StudentGuardianLink.builder()
+                        .guardianAccountId(account.getId()).studentId(student.getId()).build());
+        link.setStatus(GuardianLinkStatus.ACTIVE);
+        link.setVerificationMethod("STUDENT_INVITE_AND_PHONE_LAST4");
+        link.setVerifiedAt(now);
+        linkRepository.save(link);
+        if (!personaRepository.existsByAccount_IdAndPersona(account.getId(), AccountPersona.GUARDIAN)) {
+            personaRepository.save(AccountPersonaGrant.builder().account(account).persona(AccountPersona.GUARDIAN).build());
+        }
+        account.setLastLoginAt(now);
+        identity.setLastUsedAt(now);
+        accountRepository.save(account);
+        identityRepository.save(identity);
+        consentRepository.save(AccountConsent.builder().accountId(account.getId())
+                .persona(AccountPersona.GUARDIAN).consentVersion(properties.getVersion())
+                .consentedAt(now).consentMethod("KAKAO_GUARDIAN_SIGNUP")
+                .signerIp(clientIp(http)).signerUserAgent(truncate(http.getHeader("User-Agent"), 255)).build());
+        invitation.setUsedAt(now);
+        invitationRepository.save(invitation);
+
+        kakaoAuthService.clearPendingGuardianSignup(session);
+        authSessionService.bindGuardian(authSessionService.startAuthenticatedSession(http), account.getId(), student.getParentName());
+        return AuthResponse.builder().userId(account.getId()).name(student.getParentName())
+                .role("GUARDIAN").message("보호자 계정 연결이 완료되었습니다.").build();
+    }
+
+    private KakaoAuthException invalidInvitation() {
+        return new KakaoAuthException("GUARDIAN_INVITATION_INVALID", "유효하지 않거나 만료된 보호자 초대입니다.");
+    }
+
+    private static String clientIp(HttpServletRequest request) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        return forwarded == null || forwarded.isBlank() ? request.getRemoteAddr() : forwarded.split(",")[0].trim();
+    }
+
+    private static String truncate(String value, int max) {
+        return value == null || value.length() <= max ? value : value.substring(0, max);
+    }
+
+    public record SignupStatus(boolean ready, String consentVersion) {}
+}

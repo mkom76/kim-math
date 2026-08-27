@@ -33,7 +33,8 @@ server:
       cookie:
         http-only: true
         secure: true
-        same-site: strict
+        # OAuth 콜백은 카카오에서 돌아오는 최상위 GET이므로 세션 state 검증을 위해 Lax가 필요하다.
+        same-site: lax
   error:
     include-message: always
     include-stacktrace: never  # Don't expose stack traces in production
@@ -51,6 +52,19 @@ logging:
 
 # CORS configuration
 app:
+  consent:
+    guardian-signup:
+      version: ${GUARDIAN_SIGNUP_CONSENT_VERSION:guardian-v1}
+      invitation-ttl-days: 7
+    student-signup:
+      version: ${STUDENT_SIGNUP_CONSENT_VERSION:student-v1}
+      minimum-age: 15
+  auth:
+    kakao:
+      client-id: ${KAKAO_CLIENT_ID:}
+      client-secret: ${KAKAO_CLIENT_SECRET:}
+      redirect-uri: ${KAKAO_REDIRECT_URI:https://kim-math.site/api/auth/kakao/callback}
+      frontend-base-url: ${KAKAO_FRONTEND_BASE_URL:https://kim-math.site}
   security:
     csrf:
       enabled: true

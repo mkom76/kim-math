@@ -56,6 +56,15 @@ public class AuthSessionService {
         session.setAttribute("userName", teacher.getName());
     }
 
+    public void bindGuardian(HttpSession session, Long accountId, String displayName) {
+        session.removeAttribute("activeAcademyId");
+        session.removeAttribute("activeRole");
+        session.removeAttribute("studentAcademyId");
+        session.setAttribute("userId", accountId);
+        session.setAttribute("userRole", "GUARDIAN");
+        session.setAttribute("userName", displayName == null || displayName.isBlank() ? "보호자" : displayName);
+    }
+
     private Long studentAcademyId(Student student) {
         if (student.getAcademy() != null) {
             return student.getAcademy().getId();

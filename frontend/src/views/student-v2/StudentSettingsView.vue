@@ -7,6 +7,7 @@ import { usePinChange } from '@/composables/usePinChange'
 import StudentLogoutDialog from '@/components/student-v2/StudentLogoutDialog.vue'
 import StudentUiFeedbackDialog from '@/components/student-v2/StudentUiFeedbackDialog.vue'
 import StudentPageHeader from '@/components/student-v2/StudentPageHeader.vue'
+import GuardianInviteCard from '@/components/GuardianInviteCard.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -130,6 +131,8 @@ async function logout() {
         >
       </div>
     </section>
+
+    <GuardianInviteCard />
 
     <section class="settings-surface account-panel" aria-label="계정 작업">
       <button

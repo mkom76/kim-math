@@ -398,7 +398,7 @@ interface StudentClassMembership {
 interface AuthResponse {
   userId?: number;
   name?: string;
-  role?: 'STUDENT' | 'TEACHER';
+  role?: 'STUDENT' | 'TEACHER' | 'GUARDIAN';
   memberships?: Membership[];
   activeAcademyId?: number;
   activeRole?: 'TEACHER' | 'ACADEMY_ADMIN' | 'ASSISTANT';
@@ -823,7 +823,75 @@ export const authAPI = {
     client.post<AuthResponse>('/auth/switch-class', { classId }),
   changePin: (currentPin: string, newPin: string) =>
     client.put<AuthResponse>('/auth/change-pin', { currentPin, newPin }),
+  kakaoLoginUrl: (persona: 'student' | 'teacher' | 'guardian', invite?: string) => {
+    const params = new URLSearchParams({ persona })
+    if (invite) params.set('invite', invite)
+    return `${API_BASE_URL}/auth/kakao/login?${params.toString()}`
+  },
+  kakaoLinkUrl: () => `${API_BASE_URL}/auth/kakao/link`,
+  getKakaoStatus: () => client.get<{ linked: boolean }>('/auth/kakao/status'),
+  getStudentKakaoSignupStatus: () =>
+    client.get<{ ready: boolean; consentVersion: string; minimumAge: number }>('/auth/kakao/student-signup/status'),
+  completeStudentKakaoSignup: (data: {
+    studentId: number
+    pin: string
+    consentVersion: string
+    minimumAgeConfirmed: boolean
+    privacyConsent: boolean
+  }) => client.post<AuthResponse>('/auth/kakao/student-signup', data),
+  getGuardianKakaoSignupStatus: () =>
+    client.get<{ ready: boolean; consentVersion: string }>('/auth/kakao/guardian-signup/status'),
+  completeGuardianKakaoSignup: (data: {
+    parentPhoneLast4: string
+    consentVersion: string
+    privacyConsent: boolean
+  }) => client.post<AuthResponse>('/auth/kakao/guardian-signup', data),
+  acceptGuardianInvitation: (invitation: string) =>
+    client.post('/auth/kakao/guardian-invite', { invitation }),
 };
+
+export interface GuardianStudentSummary {
+  id: number
+  name: string
+  grade: string
+  school: string
+  academyName?: string
+  className?: string
+}
+
+export interface GuardianStudentOverview {
+  student: GuardianStudentSummary
+  lessons: Array<{
+    lessonDate: string
+    attendanceStatus?: string
+    instructorFeedback?: string
+    commonFeedback?: string
+    announcement?: string
+  }>
+  homeworks: Array<{
+    title: string
+    dueDate?: string
+    completion?: number
+    incorrectCount?: number
+    unsolvedCount?: number
+  }>
+  tests: Array<{
+    title: string
+    submittedAt?: string
+    scoreVisible: boolean
+    score?: number
+  }>
+}
+
+export const guardianAPI = {
+  createInvitation: () => client.post<{ invitationUrl: string; expiresAt: string }>('/guardian/invitations'),
+  getLinkStatus: () => client.get<{ activeCount: number }>('/guardian/links/status'),
+  revokeStudentLinks: () => client.delete('/guardian/links'),
+  getStudents: () => client.get<GuardianStudentSummary[]>('/guardian/students'),
+  getStudentOverview: (studentId: number) =>
+    client.get<GuardianStudentOverview>(`/guardian/students/${studentId}`),
+  unlinkStudent: (studentId: number) => client.delete(`/guardian/students/${studentId}`),
+}
 
 // Daily Feedback API
 export interface DailyFeedback {

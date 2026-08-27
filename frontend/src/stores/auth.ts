@@ -9,7 +9,7 @@ const LAST_ACADEMY_KEY = 'lastAcademyId'
 export const useAuthStore = defineStore('auth', () => {
   const userId = ref<number | null>(null)
   const name = ref<string>('')
-  const role = ref<'STUDENT' | 'TEACHER' | null>(null)
+  const role = ref<'STUDENT' | 'TEACHER' | 'GUARDIAN' | null>(null)
   const memberships = ref<Membership[]>([])
   const activeAcademyId = ref<number | null>(null)
   const activeRole = ref<'TEACHER' | 'ACADEMY_ADMIN' | 'ASSISTANT' | null>(null)

@@ -23,6 +23,9 @@ public class Teacher {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "account_id", unique = true)
+    private Long accountId;
+
     @Column(nullable = false)
     private String name;
 

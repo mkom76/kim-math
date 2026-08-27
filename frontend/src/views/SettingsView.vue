@@ -1,14 +1,40 @@
 <script setup lang="ts">
-import { useRouter } from 'vue-router'
+import { onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { authAPI } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { usePinChange } from '@/composables/usePinChange'
 import { useStudentUiMode } from '@/composables/useStudentUiMode'
+import GuardianInviteCard from '@/components/GuardianInviteCard.vue'
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
 const { enablePreview, hasSeenPreview } = useStudentUiMode()
 
 const { loading, pinForm, pinLength, handleChangePIN } = usePinChange()
+const kakaoLinked = ref(false)
+const kakaoStatusLoading = ref(false)
+
+const loadKakaoStatus = async () => {
+  if (authStore.role !== 'TEACHER') return
+  kakaoStatusLoading.value = true
+  try {
+    kakaoLinked.value = (await authAPI.getKakaoStatus()).data.linked
+  } catch {
+    ElMessage.error('카카오 연결 상태를 불러오지 못했습니다.')
+  } finally {
+    kakaoStatusLoading.value = false
+  }
+}
+
+const linkKakao = () => window.location.assign(authAPI.kakaoLinkUrl())
+
+onMounted(() => {
+  if (route.query.kakao === 'linked') ElMessage.success('카카오 계정이 연결되었습니다.')
+  loadKakaoStatus()
+})
 
 const startPreview = async () => {
   enablePreview()
@@ -52,6 +78,22 @@ const startPreview = async () => {
           </el-button>
           <span v-if="!hasSeenPreview" class="preview-settings-action__dot" aria-hidden="true" />
         </span>
+      </div>
+    </el-card>
+
+    <GuardianInviteCard v-if="authStore.role === 'STUDENT'" />
+
+    <el-card v-if="authStore.role === 'TEACHER'" v-loading="kakaoStatusLoading" shadow="never" style="margin-bottom: 24px">
+      <template #header><div style="font-size: 18px; font-weight: 600; color: #303133">로그인 계정</div></template>
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap">
+        <div>
+          <div style="font-weight: 600">카카오 로그인</div>
+          <div style="margin-top: 4px; color: #909399; font-size: 13px">
+            {{ kakaoLinked ? '카카오 계정이 연결되어 있습니다.' : '기존 교사 계정을 확인하기 위해 한 번만 연결해 주세요.' }}
+          </div>
+        </div>
+        <el-tag v-if="kakaoLinked" type="success">연결됨</el-tag>
+        <el-button v-else class="kakao-link-button" @click="linkKakao">카카오 계정 연결</el-button>
       </div>
     </el-card>
 
@@ -180,5 +222,12 @@ const startPreview = async () => {
   border-radius: 50%;
   background: #f56c6c;
   pointer-events: none;
+}
+
+.kakao-link-button {
+  border-color: #fee500;
+  background: #fee500;
+  color: #191919;
+  font-weight: 600;
 }
 </style>

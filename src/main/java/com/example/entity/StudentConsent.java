@@ -35,6 +35,9 @@ public class StudentConsent {
     @Column(name = "student_id", nullable = false)
     private Long studentId;
 
+    @Column(name = "account_id")
+    private Long accountId;
+
     @Column(name = "consent_version", length = 20, nullable = false)
     private String consentVersion;
 
@@ -52,6 +55,12 @@ public class StudentConsent {
 
     @Column(name = "signer_type", length = 20)
     private String signerType;
+
+    @Column(name = "consent_method", length = 30)
+    private String consentMethod;
+
+    @Column(name = "minimum_age_confirmed")
+    private Integer minimumAgeConfirmed;
 
     @Column(name = "signer_phone_last4", length = 4)
     private String signerPhoneLast4;

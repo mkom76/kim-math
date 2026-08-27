@@ -54,6 +54,37 @@ SELECT status, COUNT(*) FROM student_class_enrollments GROUP BY status;
 mysql -u root -p academy < migrations/2026-08-29-01-add-student-class-enrollments_rollback.sql
 ```
 
+## 2026-08-22: 학생 카카오 가입 및 본인 동의
+
+학생 명부와 공통 계정을 연결하고 학생 본인의 가입 동의 증적을 기존 보호자 동의와 구분해 저장합니다.
+아래 SQL은 공통 계정 마이그레이션(`2026-08-22-01`) 적용 후 실행합니다.
+
+```bash
+mysql -u root -p academy < migrations/2026-08-22-02-add-student-kakao-signup.sql
+```
+
+롤백은 학생 카카오 가입을 시작하기 전에만 수행합니다.
+
+```bash
+mysql -u root -p academy < migrations/2026-08-22-02-add-student-kakao-signup_rollback.sql
+```
+
+## 2026-08-22: 공통 계정 및 카카오 로그인 연결
+
+학생·보호자·교사 로그인 주체를 공통 계정으로 확장할 기반 테이블과 교사의 카카오 연결 컬럼을 추가합니다.
+운영 환경은 `ddl-auto: validate`이므로 **코드 배포 전에** 적용해야 합니다.
+
+```bash
+mysql -u root -p academy < migrations/2026-08-22-01-add-accounts-kakao.sql
+```
+
+적용 후 `SHOW CREATE TABLE accounts`, `oauth_identities`, `account_personas`, `teachers`를 확인합니다.
+롤백은 카카오 계정 연결을 시작하기 전에만 아래 파일로 수행합니다.
+
+```bash
+mysql -u root -p academy < migrations/2026-08-22-01-add-accounts-kakao_rollback.sql
+```
+
 ## 2026-08-24: 시험 미입력 답안 허용
 
 학생이 답하지 않은 문항을 `student_submission_details.student_answer = NULL`로 저장하고

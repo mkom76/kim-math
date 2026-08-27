@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { authAPI } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
@@ -10,6 +10,7 @@ import { initPushNotifications } from '@/utils/push'
 import appIconUrl from '@/assets/app-icon.svg'
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
 const nativeApp = isNativeApp()
 const activeTab = ref('student')
@@ -83,7 +84,26 @@ async function clearLegacyQuickLogin(): Promise<void> {
 
 onMounted(() => {
   clearLegacyQuickLogin()
+  const kakao = String(route.query.kakao || '')
+  const reason = String(route.query.reason || '')
+  if (kakao === 'cancelled') {
+    ElMessage.info('카카오 로그인이 취소되었습니다.')
+  } else if (kakao === 'unlinked' || reason === 'KAKAO_NOT_LINKED') {
+    activeTab.value = 'teacher'
+    ElMessage.warning('먼저 기존 선생님 계정으로 로그인한 뒤 설정에서 카카오 계정을 연결해 주세요.')
+  } else if (kakao === 'error') {
+    if (reason === 'GUARDIAN_INVITE_REQUIRED') {
+      activeTab.value = 'guardian'
+      ElMessage.warning('신규 보호자 가입은 학생이 보낸 초대 링크에서 시작해 주세요.')
+    } else {
+      ElMessage.error('카카오 로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.')
+    }
+  }
 })
+
+const handleKakaoLogin = () => window.location.assign(authAPI.kakaoLoginUrl('teacher'))
+const handleStudentKakaoLogin = () => window.location.assign(authAPI.kakaoLoginUrl('student'))
+const handleGuardianKakaoLogin = () => window.location.assign(authAPI.kakaoLoginUrl('guardian'))
 
 const handleTeacherLogin = async () => {
   if (!teacherForm.value.username) {
@@ -154,6 +174,12 @@ const handleTeacherLogin = async () => {
         <el-tabs v-model="activeTab" style="margin-top: 16px">
           <!-- Student Login Tab -->
           <el-tab-pane label="학생 로그인" name="student">
+            <template v-if="!nativeApp">
+              <el-button class="kakao-login-button" style="width: 100%; margin-top: 24px" @click="handleStudentKakaoLogin">
+                카카오로 가입·로그인
+              </el-button>
+              <el-divider>또는 기존 학생 계정</el-divider>
+            </template>
             <el-form
               :model="studentForm"
               label-position="left"
@@ -197,6 +223,10 @@ const handleTeacherLogin = async () => {
 
           <!-- Teacher Login Tab -->
           <el-tab-pane v-if="!nativeApp" label="선생님 로그인" name="teacher">
+            <el-button class="kakao-login-button" style="width: 100%; margin-top: 24px" @click="handleKakaoLogin">
+              카카오로 로그인
+            </el-button>
+            <el-divider>또는 기존 선생님 계정</el-divider>
             <el-form
               :model="teacherForm"
               label-position="left"
@@ -231,12 +261,29 @@ const handleTeacherLogin = async () => {
               </el-form-item>
             </el-form>
           </el-tab-pane>
+
+          <el-tab-pane v-if="!nativeApp" label="보호자 로그인" name="guardian">
+            <div style="margin-top: 24px">
+              <el-button class="kakao-login-button" style="width: 100%" @click="handleGuardianKakaoLogin">
+                카카오로 로그인
+              </el-button>
+              <el-alert title="처음 가입하는 보호자는 학생이 보낸 초대 링크가 필요합니다." type="info" :closable="false" style="margin-top: 16px" />
+            </div>
+          </el-tab-pane>
         </el-tabs>
       </el-card>
       <p style="margin: 14px 0 0; text-align: center; font-size: 13px; color: #909399">
-        로그인하면 서비스 이용 정책에 동의한 것으로 간주됩니다.
         <el-link type="primary" @click="router.push('/privacy')">개인정보처리방침</el-link>
       </p>
     </div>
   </div>
 </template>
+
+<style scoped>
+.kakao-login-button {
+  border-color: #fee500;
+  background: #fee500;
+  color: #191919;
+  font-weight: 700;
+}
+</style>

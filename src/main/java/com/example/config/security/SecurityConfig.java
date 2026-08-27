@@ -56,6 +56,11 @@ public class SecurityConfig {
                     "/api/auth/csrf",
                     "/api/auth/student/login",
                     "/api/auth/teacher/login",
+                    "/api/auth/kakao/login",
+                    "/api/auth/kakao/callback",
+                    "/api/auth/kakao/guardian-invite",
+                    "/api/auth/kakao/student-signup/**",
+                    "/api/auth/kakao/guardian-signup/**",
                     "/api/consents/**",
                     "/error"
                 ).permitAll()

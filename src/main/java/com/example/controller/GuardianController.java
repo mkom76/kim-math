@@ -1,0 +1,70 @@
+package com.example.controller;
+
+import com.example.service.GuardianInvitationService;
+import com.example.service.GuardianReadService;
+import jakarta.servlet.http.HttpSession;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/guardian")
+public class GuardianController {
+    private final GuardianInvitationService invitationService;
+    private final GuardianReadService readService;
+
+    public GuardianController(GuardianInvitationService invitationService, GuardianReadService readService) {
+        this.invitationService = invitationService;
+        this.readService = readService;
+    }
+
+    @PostMapping("/invitations")
+    @PreAuthorize("hasRole('STUDENT')")
+    public GuardianInvitationService.InvitationResponse createInvitation(HttpSession session) {
+        return invitationService.create(session);
+    }
+
+    @GetMapping("/links/status")
+    @PreAuthorize("hasRole('STUDENT')")
+    public java.util.Map<String, Integer> linkStatus(HttpSession session) {
+        return java.util.Map.of("activeCount", invitationService.activeLinkCount(session));
+    }
+
+    @DeleteMapping("/links")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ResponseEntity<Void> revokeStudentLinks(HttpSession session) {
+        invitationService.revokeStudentLinks(session);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/students")
+    @PreAuthorize("hasRole('GUARDIAN')")
+    public List<GuardianReadService.GuardianStudentSummary> students(HttpSession session) {
+        return readService.students(accountId(session));
+    }
+
+    @GetMapping("/students/{studentId}")
+    @PreAuthorize("hasRole('GUARDIAN')")
+    public ResponseEntity<?> overview(@PathVariable Long studentId, HttpSession session) {
+        try {
+            return ResponseEntity.ok(readService.overview(accountId(session), studentId));
+        } catch (SecurityException exception) {
+            return ResponseEntity.status(403).body(java.util.Map.of("message", exception.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/students/{studentId}")
+    @PreAuthorize("hasRole('GUARDIAN')")
+    public ResponseEntity<Void> unlink(@PathVariable Long studentId, HttpSession session) {
+        readService.unlink(accountId(session), studentId);
+        return ResponseEntity.noContent().build();
+    }
+
+    private Long accountId(HttpSession session) {
+        Object id = session.getAttribute("userId");
+        if (!(id instanceof Long accountId)) throw new SecurityException("보호자 로그인이 필요합니다.");
+        return accountId;
+    }
+}

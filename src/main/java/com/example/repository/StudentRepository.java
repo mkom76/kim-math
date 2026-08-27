@@ -30,4 +30,5 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
     Page<Student> findByNameContaining(String name, Pageable pageable);
     List<Student> findAllByOrderByCreatedAtDesc();
     List<Student> findByAcademyClassId(Long classId);
+    Optional<Student> findByAccountId(Long accountId);
 }
