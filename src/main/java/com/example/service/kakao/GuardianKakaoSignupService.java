@@ -62,16 +62,22 @@ public class GuardianKakaoSignupService {
         if (!request.privacyConsent() || !properties.getVersion().equals(request.consentVersion())) {
             throw new KakaoAuthException("GUARDIAN_CONSENT_REQUIRED", "최신 개인정보 동의가 필요합니다.");
         }
-        GuardianInvitation invitation = invitationRepository
-                .findByTokenHash(GuardianInvitationService.hash(pending.invitation()))
+        String tokenHash = GuardianInvitationService.hash(pending.invitation());
+        Long studentId = invitationRepository.findStudentIdByTokenHash(tokenHash)
+                .orElseThrow(() -> invalidInvitation());
+        // Match the merge lock order: student first, then invitation. Never follow a
+        // deleted source student's invitation to the merged target automatically.
+        Student student = studentRepository.findLockedById(studentId)
+                .filter(value -> value.getStatus() == StudentStatus.ACTIVE)
+                .orElseThrow(() -> invalidInvitation());
+        GuardianInvitation invitation = invitationRepository.findByTokenHash(tokenHash)
                 .orElseThrow(() -> invalidInvitation());
         LocalDateTime now = LocalDateTime.now();
         if (invitation.getUsedAt() != null || invitation.getRevokedAt() != null
-                || invitation.getExpiresAt().isBefore(now)) {
+                || !invitation.getExpiresAt().isAfter(now)
+                || !studentId.equals(invitation.getStudentId())) {
             throw invalidInvitation();
         }
-        Student student = studentRepository.findById(invitation.getStudentId())
-                .orElseThrow(() -> invalidInvitation());
         String expected = StudentBulkService.last4Digits(student.getParentPhone());
         if (expected == null || !expected.equals(request.parentPhoneLast4())) {
             kakaoAuthService.recordGuardianSignupFailure(session);

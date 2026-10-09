@@ -7,9 +7,12 @@ import com.example.entity.*;
 import com.example.repository.*;
 import com.example.service.AuthSessionService;
 import com.example.service.GuardianInvitationService;
+import com.example.service.StudentClassContextService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -32,6 +35,7 @@ class GuardianKakaoSignupServiceTest {
     @Mock OAuthIdentityRepository identityRepository;
     @Mock AccountPersonaGrantRepository personaRepository;
     @Mock AccountConsentRepository consentRepository;
+    @Mock StudentClassContextService studentClassContextService;
 
     private GuardianKakaoSignupService service;
 
@@ -39,7 +43,7 @@ class GuardianKakaoSignupServiceTest {
     void setUp() {
         service = new GuardianKakaoSignupService(kakaoAuthService, new GuardianSignupProperties(),
                 invitationRepository, linkRepository, studentRepository, accountRepository,
-                identityRepository, personaRepository, consentRepository, new AuthSessionService());
+                identityRepository, personaRepository, consentRepository, new AuthSessionService(studentClassContextService));
     }
 
     @Test
@@ -53,8 +57,9 @@ class GuardianKakaoSignupServiceTest {
                 .parentPhone("010-1234-5678").status(StudentStatus.ACTIVE).build();
         when(kakaoAuthService.requirePendingGuardianSignup(any()))
                 .thenReturn(new KakaoAuthService.PendingGuardianSignup("subject", token));
+        when(invitationRepository.findStudentIdByTokenHash(GuardianInvitationService.hash(token))).thenReturn(Optional.of(4L));
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(student));
         when(invitationRepository.findByTokenHash(GuardianInvitationService.hash(token))).thenReturn(Optional.of(invitation));
-        when(studentRepository.findById(4L)).thenReturn(Optional.of(student));
         when(identityRepository.findByProviderAndProviderSubject(OAuthProvider.KAKAO, "subject")).thenReturn(Optional.empty());
         when(accountRepository.save(any(Account.class))).thenAnswer(invocationOnMock -> {
             Account account = invocationOnMock.getArgument(0); account.setId(9L); return account;
@@ -71,6 +76,10 @@ class GuardianKakaoSignupServiceTest {
                 && link.getGuardianAccountId().equals(9L) && link.getStatus() == GuardianLinkStatus.ACTIVE));
         verify(consentRepository).save(argThat(consent -> consent.getPersona() == AccountPersona.GUARDIAN
                 && consent.getConsentVersion().equals("guardian-v1")));
+        var lockOrder = inOrder(invitationRepository, studentRepository);
+        lockOrder.verify(invitationRepository).findStudentIdByTokenHash(GuardianInvitationService.hash(token));
+        lockOrder.verify(studentRepository).findLockedById(4L);
+        lockOrder.verify(invitationRepository).findByTokenHash(GuardianInvitationService.hash(token));
     }
 
     @Test
@@ -83,12 +92,134 @@ class GuardianKakaoSignupServiceTest {
         Student student = Student.builder().id(4L).parentPhone("010-1234-5678").build();
         when(kakaoAuthService.requirePendingGuardianSignup(any()))
                 .thenReturn(new KakaoAuthService.PendingGuardianSignup("subject", token));
+        when(invitationRepository.findStudentIdByTokenHash(GuardianInvitationService.hash(token))).thenReturn(Optional.of(4L));
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(student));
         when(invitationRepository.findByTokenHash(GuardianInvitationService.hash(token))).thenReturn(Optional.of(invitation));
-        when(studentRepository.findById(4L)).thenReturn(Optional.of(student));
 
         assertThatThrownBy(() -> service.signup(new GuardianSignupRequest("0000", "guardian-v1", true), http))
                 .isInstanceOf(KakaoAuthException.class).extracting("code").isEqualTo("GUARDIAN_PHONE_INVALID");
         verify(kakaoAuthService).recordGuardianSignupFailure(any());
         verifyNoInteractions(accountRepository);
+    }
+
+    @Test
+    void existingGuardianReusesRelationshipButRecordsFreshVerificationAndConsent() {
+        MockHttpServletRequest http = new MockHttpServletRequest();
+        http.getSession();
+        String token = "new-invitation";
+        GuardianInvitation invitation = GuardianInvitation.builder().id(2L).studentId(4L)
+                .expiresAt(LocalDateTime.now().plusDays(1)).build();
+        Student student = Student.builder().id(4L).parentName("보호자")
+                .parentPhone("010-1234-5678").status(StudentStatus.ACTIVE).build();
+        Account account = Account.builder().id(9L).build();
+        OAuthIdentity identity = OAuthIdentity.builder().account(account).provider(OAuthProvider.KAKAO)
+                .providerSubject("existing-subject").build();
+        StudentGuardianLink existingLink = StudentGuardianLink.builder().id(3L).studentId(4L)
+                .guardianAccountId(9L).status(GuardianLinkStatus.REVOKED).build();
+        when(kakaoAuthService.requirePendingGuardianSignup(any()))
+                .thenReturn(new KakaoAuthService.PendingGuardianSignup("existing-subject", token));
+        when(invitationRepository.findStudentIdByTokenHash(GuardianInvitationService.hash(token))).thenReturn(Optional.of(4L));
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(student));
+        when(invitationRepository.findByTokenHash(GuardianInvitationService.hash(token))).thenReturn(Optional.of(invitation));
+        when(identityRepository.findByProviderAndProviderSubject(OAuthProvider.KAKAO, "existing-subject"))
+                .thenReturn(Optional.of(identity));
+        when(linkRepository.findByGuardianAccountIdAndStudentId(9L, 4L)).thenReturn(Optional.of(existingLink));
+        when(personaRepository.existsByAccount_IdAndPersona(9L, AccountPersona.GUARDIAN)).thenReturn(true);
+
+        AuthResponse response = service.signup(new GuardianSignupRequest("5678", "guardian-v1", true), http);
+
+        assertThat(response.getUserId()).isEqualTo(9L);
+        assertThat(existingLink.getStatus()).isEqualTo(GuardianLinkStatus.ACTIVE);
+        assertThat(existingLink.getVerifiedAt()).isNotNull();
+        verify(linkRepository).save(existingLink);
+        verify(consentRepository).save(argThat(consent -> consent.getAccountId().equals(9L)));
+        verify(personaRepository, never()).save(any());
+        assertThat(invitation.getUsedAt()).isNotNull();
+    }
+
+    @Test
+    void deletedSourceInvitationCannotGrantAccessToMergedTarget() {
+        MockHttpServletRequest http = new MockHttpServletRequest();
+        http.getSession();
+        when(kakaoAuthService.requirePendingGuardianSignup(any()))
+                .thenReturn(new KakaoAuthService.PendingGuardianSignup("subject", "old-invite"));
+        when(invitationRepository.findStudentIdByTokenHash(GuardianInvitationService.hash("old-invite")))
+                .thenReturn(Optional.of(4L));
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.signup(new GuardianSignupRequest("5678", "guardian-v1", true), http))
+                .isInstanceOf(KakaoAuthException.class).extracting("code").isEqualTo("GUARDIAN_INVITATION_INVALID");
+        verify(invitationRepository, never()).findByTokenHash(any());
+        verifyNoInteractions(identityRepository, accountRepository, linkRepository, consentRepository);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = StudentStatus.class, names = {"PENDING_CONSENT", "REVOKED"})
+    void inactiveStudentCannotGrantGuardianAccess(StudentStatus status) {
+        MockHttpServletRequest http = new MockHttpServletRequest();
+        http.getSession();
+        when(kakaoAuthService.requirePendingGuardianSignup(any()))
+                .thenReturn(new KakaoAuthService.PendingGuardianSignup("subject", "invite"));
+        when(invitationRepository.findStudentIdByTokenHash(GuardianInvitationService.hash("invite")))
+                .thenReturn(Optional.of(4L));
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(Student.builder().id(4L).status(status).build()));
+
+        assertThatThrownBy(() -> service.signup(new GuardianSignupRequest("5678", "guardian-v1", true), http))
+                .isInstanceOf(KakaoAuthException.class).extracting("code").isEqualTo("GUARDIAN_INVITATION_INVALID");
+        verify(invitationRepository, never()).findByTokenHash(any());
+        verifyNoInteractions(identityRepository, accountRepository, linkRepository, consentRepository);
+    }
+
+    @Test
+    void revokedInvitationIsRevalidatedAfterStudentLock() {
+        MockHttpServletRequest http = new MockHttpServletRequest();
+        http.getSession();
+        when(kakaoAuthService.requirePendingGuardianSignup(any()))
+                .thenReturn(new KakaoAuthService.PendingGuardianSignup("subject", "invite"));
+        when(invitationRepository.findStudentIdByTokenHash(GuardianInvitationService.hash("invite")))
+                .thenReturn(Optional.of(4L));
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(Student.builder().id(4L).build()));
+        when(invitationRepository.findByTokenHash(GuardianInvitationService.hash("invite"))).thenReturn(Optional.of(
+                GuardianInvitation.builder().studentId(4L).expiresAt(LocalDateTime.now().plusDays(1))
+                        .revokedAt(LocalDateTime.now()).build()));
+
+        assertThatThrownBy(() -> service.signup(new GuardianSignupRequest("5678", "guardian-v1", true), http))
+                .isInstanceOf(KakaoAuthException.class).extracting("code").isEqualTo("GUARDIAN_INVITATION_INVALID");
+        verifyNoInteractions(identityRepository, accountRepository, linkRepository, consentRepository);
+    }
+
+    @Test
+    void invitationCannotBeRetargetedBetweenLookupAndStudentLock() {
+        MockHttpServletRequest http = new MockHttpServletRequest();
+        http.getSession();
+        when(kakaoAuthService.requirePendingGuardianSignup(any()))
+                .thenReturn(new KakaoAuthService.PendingGuardianSignup("subject", "invite"));
+        when(invitationRepository.findStudentIdByTokenHash(GuardianInvitationService.hash("invite")))
+                .thenReturn(Optional.of(4L));
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(Student.builder().id(4L).build()));
+        when(invitationRepository.findByTokenHash(GuardianInvitationService.hash("invite"))).thenReturn(Optional.of(
+                GuardianInvitation.builder().studentId(8L).expiresAt(LocalDateTime.now().plusDays(1)).build()));
+
+        assertThatThrownBy(() -> service.signup(new GuardianSignupRequest("5678", "guardian-v1", true), http))
+                .isInstanceOf(KakaoAuthException.class).extracting("code").isEqualTo("GUARDIAN_INVITATION_INVALID");
+        verifyNoInteractions(identityRepository, accountRepository, linkRepository, consentRepository);
+    }
+
+    @Test
+    void usedInvitationCannotBeConsumedTwice() {
+        MockHttpServletRequest http = new MockHttpServletRequest();
+        http.getSession();
+        when(kakaoAuthService.requirePendingGuardianSignup(any()))
+                .thenReturn(new KakaoAuthService.PendingGuardianSignup("subject", "invite"));
+        when(invitationRepository.findStudentIdByTokenHash(GuardianInvitationService.hash("invite")))
+                .thenReturn(Optional.of(4L));
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(Student.builder().id(4L).build()));
+        when(invitationRepository.findByTokenHash(GuardianInvitationService.hash("invite"))).thenReturn(Optional.of(
+                GuardianInvitation.builder().studentId(4L).expiresAt(LocalDateTime.now().plusDays(1))
+                        .usedAt(LocalDateTime.now()).build()));
+
+        assertThatThrownBy(() -> service.signup(new GuardianSignupRequest("5678", "guardian-v1", true), http))
+                .isInstanceOf(KakaoAuthException.class).extracting("code").isEqualTo("GUARDIAN_INVITATION_INVALID");
+        verifyNoInteractions(identityRepository, accountRepository, linkRepository, consentRepository);
     }
 }

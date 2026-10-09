@@ -180,6 +180,7 @@ export interface StudentMergeStudent {
   parentPhoneMasked?: string;
   contactPhoneMasked?: string;
   status: StudentStatus;
+  accountLinked: boolean;
   enrollments: StudentMergeEnrollment[];
   createdAt?: string;
 }
@@ -861,6 +862,12 @@ export interface GuardianStudentSummary {
 
 export interface GuardianStudentOverview {
   student: GuardianStudentSummary
+  classes: Array<{
+    classId: number
+    className: string
+    status: 'ACTIVE' | 'COMPLETED'
+  }>
+  selectedClassId: number | null
   lessons: Array<{
     lessonDate: string
     attendanceStatus?: string
@@ -888,8 +895,8 @@ export const guardianAPI = {
   getLinkStatus: () => client.get<{ activeCount: number }>('/guardian/links/status'),
   revokeStudentLinks: () => client.delete('/guardian/links'),
   getStudents: () => client.get<GuardianStudentSummary[]>('/guardian/students'),
-  getStudentOverview: (studentId: number) =>
-    client.get<GuardianStudentOverview>(`/guardian/students/${studentId}`),
+  getStudentOverview: (studentId: number, classId?: number) =>
+    client.get<GuardianStudentOverview>(`/guardian/students/${studentId}`, { params: { classId } }),
   unlinkStudent: (studentId: number) => client.delete(`/guardian/students/${studentId}`),
 }
 

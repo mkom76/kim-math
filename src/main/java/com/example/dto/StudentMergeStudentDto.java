@@ -14,6 +14,7 @@ public record StudentMergeStudentDto(
         String parentPhoneMasked,
         String contactPhoneMasked,
         StudentStatus status,
+        boolean accountLinked,
         List<StudentMergeEnrollmentDto> enrollments,
         LocalDateTime createdAt) {
 }

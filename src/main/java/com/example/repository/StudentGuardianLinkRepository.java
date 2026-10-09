@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Optional;
 
 public interface StudentGuardianLinkRepository extends JpaRepository<StudentGuardianLink, Long> {
+    boolean existsByStudentId(Long studentId);
+
     List<StudentGuardianLink> findByGuardianAccountIdAndStatus(Long accountId, GuardianLinkStatus status);
     Optional<StudentGuardianLink> findByGuardianAccountIdAndStudentId(Long accountId, Long studentId);
     boolean existsByGuardianAccountIdAndStatus(Long accountId, GuardianLinkStatus status);

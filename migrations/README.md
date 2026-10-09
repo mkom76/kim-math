@@ -69,6 +69,18 @@ mysql -u root -p academy < migrations/2026-08-22-02-add-student-kakao-signup.sql
 mysql -u root -p academy < migrations/2026-08-22-02-add-student-kakao-signup_rollback.sql
 ```
 
+## 2026-08-22: 보호자 초대 및 학생 열람 연결
+
+공통 계정과 학생 카카오 가입 DDL(`2026-08-22-01`, `2026-08-22-02`)을 적용한 뒤
+`guardian_invitations`, `student_guardian_links`, `account_consents`를 생성합니다.
+
+```bash
+mysql -u root -p academy < migrations/2026-08-22-03-add-guardian-access.sql
+```
+
+이번 카카오·다중 반 통합 작업에서는 이 SQL을 실행하지 않습니다. 배포 전 전체
+확인 목록은 [통합 작업 문서](../docs/kakao-multi-class-integration.md)에 있습니다.
+
 ## 2026-08-22: 공통 계정 및 카카오 로그인 연결
 
 학생·보호자·교사 로그인 주체를 공통 계정으로 확장할 기반 테이블과 교사의 카카오 연결 컬럼을 추가합니다.

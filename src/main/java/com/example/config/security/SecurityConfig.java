@@ -20,6 +20,7 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.expression.WebExpressionAuthorizationManager;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
@@ -66,7 +67,12 @@ public class SecurityConfig {
                 ).permitAll()
                 .requestMatchers("/actuator/health").permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ACADEMY_ADMIN")
-                .requestMatchers("/api/**").authenticated()
+                .requestMatchers("/api/auth/me", "/api/auth/logout").authenticated()
+                .requestMatchers("/api/guardian/**").hasAnyRole("STUDENT", "GUARDIAN")
+                // Older shared read APIs are not a guardian authorization boundary.
+                // Guardians must use the dedicated link- and class-scoped read service.
+                .requestMatchers("/api/**").access(new WebExpressionAuthorizationManager(
+                        "isAuthenticated() and !hasRole('GUARDIAN')"))
                 .requestMatchers("/actuator/**").hasAnyRole("TEACHER", "ACADEMY_ADMIN")
                 .anyRequest().denyAll()
             )

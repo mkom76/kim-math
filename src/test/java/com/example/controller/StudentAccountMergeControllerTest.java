@@ -2,7 +2,13 @@ package com.example.controller;
 
 import com.example.entity.Academy;
 import com.example.entity.AcademyClass;
+import com.example.entity.Account;
+import com.example.entity.AccountStatus;
+import com.example.entity.GuardianInvitation;
+import com.example.entity.GuardianLinkStatus;
 import com.example.entity.Homework;
+import com.example.entity.OAuthIdentity;
+import com.example.entity.OAuthProvider;
 import com.example.entity.RememberMeToken;
 import com.example.entity.Student;
 import com.example.entity.StudentAccountMerge;
@@ -10,6 +16,7 @@ import com.example.entity.StudentClassEnrollment;
 import com.example.entity.StudentClassEnrollmentStatus;
 import com.example.entity.StudentConsent;
 import com.example.entity.StudentHomework;
+import com.example.entity.StudentGuardianLink;
 import com.example.entity.StudentStatus;
 import com.example.entity.Teacher;
 import com.example.entity.TeacherAcademy;
@@ -37,6 +44,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -267,6 +275,208 @@ class StudentAccountMergeControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].students", hasSize(2)));
+    }
+
+    @Test
+    void source_kakao_connection_and_guardians_move_but_unused_invites_are_revoked() throws Exception {
+        Account studentAccount = persistAccount(AccountStatus.ACTIVE);
+        Account guardianAccount = persistAccount(AccountStatus.ACTIVE);
+        em.find(Student.class, source.getId()).setAccountId(studentAccount.getId());
+        OAuthIdentity identity = OAuthIdentity.builder().account(studentAccount)
+                .provider(OAuthProvider.KAKAO).providerSubject("merge-student-sub").build();
+        em.persist(identity);
+        StudentGuardianLink link = persistGuardianLink(source, guardianAccount, GuardianLinkStatus.ACTIVE);
+        GuardianInvitation unused = persistInvitation(source, "unused-invite", false);
+        GuardianInvitation used = persistInvitation(source, "used-invite", true);
+        StudentConsent consent = StudentConsent.builder()
+                .studentId(source.getId()).accountId(studentAccount.getId())
+                .consentVersion("student-v1").consentedAt(LocalDateTime.now())
+                .consentMethod("KAKAO_SELF_SIGNUP").signerType("STUDENT").build();
+        em.persist(consent);
+        em.flush();
+        em.clear();
+
+        mockMvc.perform(post("/api/admin/student-account-merges/preview")
+                        .with(csrf()).session(session(admin, TeacherAcademyRole.ACADEMY_ADMIN))
+                        .contentType("application/json").content(requestBody(target.getId(), source.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mergeable").value(true))
+                .andExpect(jsonPath("$.sources[0].accountLinked").value(true))
+                .andExpect(jsonPath("$.impacts[?(@.key == 'loginAccount')].count").value(1))
+                .andExpect(jsonPath("$.impacts[?(@.key == 'guardianLinks')].count").value(1))
+                .andExpect(jsonPath("$.impacts[?(@.key == 'pendingGuardianInvitations')].count").value(1));
+
+        performMerge(target, source).andExpect(status().isOk());
+        em.flush();
+        em.clear();
+        assertThat(studentRepository.findByAccountId(studentAccount.getId()))
+                .get().extracting(Student::getId).isEqualTo(target.getId());
+        assertThat(studentRepository.findById(source.getId())).isEmpty();
+        assertThat(em.find(OAuthIdentity.class, identity.getId()).getAccount().getId())
+                .isEqualTo(studentAccount.getId());
+        assertThat(em.find(StudentGuardianLink.class, link.getId()).getStudentId()).isEqualTo(target.getId());
+        assertThat(em.find(StudentGuardianLink.class, link.getId()).getStatus()).isEqualTo(GuardianLinkStatus.ACTIVE);
+        assertThat(em.find(StudentConsent.class, consent.getId()).getStudentId()).isEqualTo(target.getId());
+        assertThat(em.find(StudentConsent.class, consent.getId()).getAccountId()).isEqualTo(studentAccount.getId());
+        assertThat(em.find(GuardianInvitation.class, unused.getId()).getStudentId()).isEqualTo(target.getId());
+        assertThat(em.find(GuardianInvitation.class, unused.getId()).getRevokedAt()).isNotNull();
+        assertThat(em.find(GuardianInvitation.class, used.getId()).getRevokedAt()).isNull();
+    }
+
+    @Test
+    void target_kakao_connection_is_preserved_when_sources_are_unlinked() throws Exception {
+        Account account = persistAccount(AccountStatus.ACTIVE);
+        em.find(Student.class, target.getId()).setAccountId(account.getId());
+        em.flush();
+        em.clear();
+
+        performMerge(target, source).andExpect(status().isOk());
+        assertThat(studentRepository.findByAccountId(account.getId()))
+                .get().extracting(Student::getId).isEqualTo(target.getId());
+    }
+
+    @Test
+    void distinct_kakao_accounts_block_merge_without_dropping_connections() throws Exception {
+        Account targetAccount = persistAccount(AccountStatus.ACTIVE);
+        Account sourceAccount = persistAccount(AccountStatus.ACTIVE);
+        em.find(Student.class, target.getId()).setAccountId(targetAccount.getId());
+        em.find(Student.class, source.getId()).setAccountId(sourceAccount.getId());
+        em.flush();
+        em.clear();
+
+        mockMvc.perform(post("/api/admin/student-account-merges/preview")
+                        .with(csrf()).session(session(admin, TeacherAcademyRole.ACADEMY_ADMIN))
+                        .contentType("application/json").content(requestBody(target.getId(), source.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mergeable").value(false))
+                .andExpect(jsonPath("$.conflicts[?(@.key == 'loginAccounts')].conflictCount").value(2));
+        performMerge(target, source).andExpect(status().isBadRequest());
+        assertThat(studentRepository.findById(target.getId()).orElseThrow().getAccountId())
+                .isEqualTo(targetAccount.getId());
+        assertThat(studentRepository.findById(source.getId()).orElseThrow().getAccountId())
+                .isEqualTo(sourceAccount.getId());
+        assertThat(mergeRepository.findAll()).isEmpty();
+    }
+
+    @Test
+    void distinct_source_kakao_accounts_are_also_blocked_for_an_unlinked_target() throws Exception {
+        Student anotherSource = persistStudent("김통합", persistClass("세 번째 반", teacher),
+                "고1", "통합고", "010-1111-2222");
+        persistEnrollment(anotherSource, anotherSource.getAcademyClass());
+        em.find(Student.class, source.getId()).setAccountId(persistAccount(AccountStatus.ACTIVE).getId());
+        anotherSource.setAccountId(persistAccount(AccountStatus.ACTIVE).getId());
+        em.flush();
+        em.clear();
+
+        String request = """
+                {"targetStudentId": %d, "sourceStudentIds": [%d, %d]}
+                """.formatted(target.getId(), source.getId(), anotherSource.getId());
+        mockMvc.perform(post("/api/admin/student-account-merges")
+                        .with(csrf()).session(session(admin, TeacherAcademyRole.ACADEMY_ADMIN))
+                        .contentType("application/json").content(request))
+                .andExpect(status().isBadRequest());
+        assertThat(studentRepository.findById(target.getId()).orElseThrow().getAccountId()).isNull();
+        assertThat(studentRepository.findById(source.getId())).isPresent();
+        assertThat(studentRepository.findById(anotherSource.getId())).isPresent();
+    }
+
+    @Test
+    void inactive_login_account_cannot_be_transferred() throws Exception {
+        Account account = persistAccount(AccountStatus.SUSPENDED);
+        em.find(Student.class, source.getId()).setAccountId(account.getId());
+        em.flush();
+        em.clear();
+
+        mockMvc.perform(post("/api/admin/student-account-merges/preview")
+                        .with(csrf()).session(session(admin, TeacherAcademyRole.ACADEMY_ADMIN))
+                        .contentType("application/json").content(requestBody(target.getId(), source.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mergeable").value(false))
+                .andExpect(jsonPath("$.conflicts[?(@.key == 'loginAccountStatus')].conflictCount").value(1));
+        performMerge(target, source).andExpect(status().isBadRequest());
+        assertThat(studentRepository.findById(source.getId())).isPresent();
+    }
+
+    @Test
+    void overlapping_guardian_links_do_not_restore_revoked_permissions() throws Exception {
+        Account guardian = persistAccount(AccountStatus.ACTIVE);
+        StudentGuardianLink revoked = persistGuardianLink(target, guardian, GuardianLinkStatus.REVOKED);
+        persistGuardianLink(source, guardian, GuardianLinkStatus.ACTIVE);
+        em.flush();
+        em.clear();
+
+        mockMvc.perform(post("/api/admin/student-account-merges/preview")
+                        .with(csrf()).session(session(admin, TeacherAcademyRole.ACADEMY_ADMIN))
+                        .contentType("application/json").content(requestBody(target.getId(), source.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mergeable").value(false))
+                .andExpect(jsonPath("$.conflicts[?(@.key == 'guardianLinks')].conflictCount").value(1));
+        performMerge(target, source).andExpect(status().isBadRequest());
+        assertThat(em.find(StudentGuardianLink.class, revoked.getId()).getStatus()).isEqualTo(GuardianLinkStatus.REVOKED);
+        assertThat(studentRepository.findById(source.getId())).isPresent();
+    }
+
+    @Test
+    void ordinary_admin_delete_does_not_leave_a_linked_kakao_account_without_student_profile() throws Exception {
+        em.find(Student.class, target.getId()).setAccountId(persistAccount(AccountStatus.ACTIVE).getId());
+        em.flush();
+        em.clear();
+        assertOrdinaryDeleteIsBlocked();
+    }
+
+    @Test
+    void ordinary_admin_delete_is_blocked_for_unused_invitation_history() throws Exception {
+        GuardianInvitation invitation = persistInvitation(target, "delete-blocked-invite", false);
+        invitation.setRevokedAt(LocalDateTime.now());
+        em.flush();
+        em.clear();
+        assertOrdinaryDeleteIsBlocked();
+        assertThat(em.find(GuardianInvitation.class, invitation.getId())).isNotNull();
+    }
+
+    @Test
+    void ordinary_admin_delete_is_blocked_for_revoked_guardian_link_history() throws Exception {
+        persistGuardianLink(target, persistAccount(AccountStatus.ACTIVE), GuardianLinkStatus.REVOKED);
+        em.flush();
+        em.clear();
+        assertOrdinaryDeleteIsBlocked();
+    }
+
+    private void assertOrdinaryDeleteIsBlocked() throws Exception {
+        mockMvc.perform(delete("/api/students/{id}", target.getId())
+                        .with(csrf()).session(session(admin, TeacherAcademyRole.ACADEMY_ADMIN)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("일반 삭제할 수 없습니다")));
+        assertThat(studentRepository.findById(target.getId())).isPresent();
+    }
+
+    private Account persistAccount(AccountStatus status) {
+        Account account = Account.builder().status(status).build();
+        em.persist(account);
+        return account;
+    }
+
+    private StudentGuardianLink persistGuardianLink(Student student, Account account, GuardianLinkStatus status) {
+        StudentGuardianLink link = StudentGuardianLink.builder()
+                .studentId(student.getId()).guardianAccountId(account.getId()).status(status)
+                .verificationMethod("INVITATION_PARENT_PHONE_LAST4").verifiedAt(LocalDateTime.now()).build();
+        em.persist(link);
+        return link;
+    }
+
+    private GuardianInvitation persistInvitation(Student student, String token, boolean used) {
+        GuardianInvitation invitation = GuardianInvitation.builder().studentId(student.getId())
+                .tokenHash(com.example.service.GuardianInvitationService.hash(token))
+                .expiresAt(LocalDateTime.now().plusDays(7))
+                .usedAt(used ? LocalDateTime.now() : null).build();
+        em.persist(invitation);
+        return invitation;
+    }
+
+    private org.springframework.test.web.servlet.ResultActions performMerge(Student target, Student source) throws Exception {
+        return mockMvc.perform(post("/api/admin/student-account-merges")
+                .with(csrf()).session(session(admin, TeacherAcademyRole.ACADEMY_ADMIN))
+                .contentType("application/json").content(requestBody(target.getId(), source.getId())));
     }
 
     private Teacher persistTeacher(String username, TeacherAcademyRole role) {

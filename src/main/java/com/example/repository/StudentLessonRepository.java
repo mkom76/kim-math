@@ -16,6 +16,8 @@ public interface StudentLessonRepository extends JpaRepository<StudentLesson, Lo
 
     List<StudentLesson> findByStudentIdOrderByLesson_LessonDateDesc(Long studentId);
 
+    List<StudentLesson> findByStudentIdAndLessonAcademyClassIdOrderByLesson_LessonDateDesc(Long studentId, Long classId);
+
     List<StudentLesson> findByLessonId(Long lessonId);
 
     /** Student ids in a lesson that have a non-empty instructor feedback — push recipients. */

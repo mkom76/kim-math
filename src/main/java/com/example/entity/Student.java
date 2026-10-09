@@ -6,6 +6,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.Filter;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.SqlFragmentAlias;
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.LastModifiedDate;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Entity
+@DynamicUpdate
 @Table(name = "students")
 @EntityListeners(AuditingEntityListener.class)
 @Filter(name = "academyFilter", condition = "academy_id = :academyId")

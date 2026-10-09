@@ -6,6 +6,10 @@ import com.example.entity.GuardianInvitation;
 import com.example.repository.GuardianInvitationRepository;
 import com.example.repository.StudentGuardianLinkRepository;
 import com.example.entity.GuardianLinkStatus;
+import com.example.entity.Student;
+import com.example.entity.StudentStatus;
+import com.example.repository.StudentRepository;
+import com.example.exception.ForbiddenException;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,24 +27,24 @@ public class GuardianInvitationService {
     private final GuardianSignupProperties properties;
     private final KakaoAuthProperties kakaoProperties;
     private final StudentGuardianLinkRepository linkRepository;
+    private final StudentRepository studentRepository;
     private final SecureRandom random = new SecureRandom();
 
     public GuardianInvitationService(GuardianInvitationRepository repository,
                                      GuardianSignupProperties properties,
                                      KakaoAuthProperties kakaoProperties,
-                                     StudentGuardianLinkRepository linkRepository) {
+                                     StudentGuardianLinkRepository linkRepository,
+                                     StudentRepository studentRepository) {
         this.repository = repository;
         this.properties = properties;
         this.kakaoProperties = kakaoProperties;
         this.linkRepository = linkRepository;
+        this.studentRepository = studentRepository;
     }
 
     @Transactional
     public InvitationResponse create(HttpSession session) {
-        if (!"STUDENT".equals(session.getAttribute("userRole"))
-                || !(session.getAttribute("userId") instanceof Long studentId)) {
-            throw new IllegalArgumentException("학생 로그인이 필요합니다.");
-        }
+        Long studentId = requireActiveStudent(session, true).getId();
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -65,22 +69,29 @@ public class GuardianInvitationService {
 
     @Transactional(readOnly = true)
     public int activeLinkCount(HttpSession session) {
-        return linkRepository.findByStudentIdAndStatus(studentId(session), GuardianLinkStatus.ACTIVE).size();
+        return linkRepository.findByStudentIdAndStatus(requireActiveStudent(session, false).getId(), GuardianLinkStatus.ACTIVE).size();
     }
 
     @Transactional
     public void revokeStudentLinks(HttpSession session) {
-        var links = linkRepository.findByStudentIdAndStatus(studentId(session), GuardianLinkStatus.ACTIVE);
+        Long studentId = requireActiveStudent(session, true).getId();
+        var links = linkRepository.findByStudentIdAndStatus(studentId, GuardianLinkStatus.ACTIVE);
         links.forEach(link -> link.setStatus(GuardianLinkStatus.REVOKED));
         linkRepository.saveAll(links);
+        repository.revokeUnusedByStudentId(studentId, LocalDateTime.now());
     }
 
-    private Long studentId(HttpSession session) {
+    private Student requireActiveStudent(HttpSession session, boolean forUpdate) {
+        if (session == null) {
+            throw new ForbiddenException("학생 로그인이 필요합니다.");
+        }
         if (!"STUDENT".equals(session.getAttribute("userRole"))
                 || !(session.getAttribute("userId") instanceof Long studentId)) {
-            throw new IllegalArgumentException("학생 로그인이 필요합니다.");
+            throw new ForbiddenException("학생 로그인이 필요합니다.");
         }
-        return studentId;
+        return (forUpdate ? studentRepository.findLockedById(studentId) : studentRepository.findById(studentId))
+                .filter(student -> student.getStatus() == StudentStatus.ACTIVE)
+                .orElseThrow(() -> new ForbiddenException("학생 계정이 변경되었거나 비활성화되었습니다. 다시 로그인해 주세요."));
     }
 
     public record InvitationResponse(String invitationUrl, LocalDateTime expiresAt) {}

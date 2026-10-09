@@ -133,7 +133,7 @@ const startPreview = async () => {
     </el-card>
 
     <!-- PIN Change Card -->
-    <el-card shadow="never">
+    <el-card v-if="authStore.role === 'STUDENT' || authStore.role === 'TEACHER'" shadow="never">
       <template #header>
         <div style="font-size: 18px; font-weight: 600; color: #303133">
           <el-icon style="margin-right: 8px"><Lock /></el-icon>

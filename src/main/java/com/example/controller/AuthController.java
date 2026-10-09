@@ -318,6 +318,10 @@ public class AuthController {
         if (userId == null || userRole == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+        if (!"STUDENT".equals(userRole) && !"TEACHER".equals(userRole)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(AuthResponse.builder().message("PIN을 사용하는 계정만 변경할 수 있습니다").build());
+        }
 
         String currentPin = request.get("currentPin");
         String newPin = request.get("newPin");

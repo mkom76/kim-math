@@ -21,6 +21,10 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
     Optional<Student> findLockedById(@Param("id") Long id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from Student s where s.accountId = :accountId")
+    Optional<Student> findLockedByAccountId(@Param("accountId") Long accountId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from Student s where s.id in :ids order by s.id")
     List<Student> findAllLockedById(@Param("ids") List<Long> ids);
 

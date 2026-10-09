@@ -154,7 +154,7 @@ const createdAtLabel = (value?: string) => value ? new Date(value).toLocaleDateS
       <template v-else-if="!preview">
         <el-button link type="primary" style="margin-bottom: 12px" @click="resetSelection">← 후보 목록</el-button>
         <el-alert type="warning" :closable="false" style="margin-bottom: 16px">
-          대표 계정의 이름·연락처·로그인 정보가 유지됩니다. 나머지 계정의 소속·학습 기록·동의 이력 등은 대표 계정으로 이동합니다.
+          대표 계정의 이름·연락처·PIN이 유지됩니다. 카카오 연결이 한 계정에만 있으면 대표 계정으로 이전하며, 서로 다른 카카오 계정은 합치지 않습니다.
         </el-alert>
 
         <el-table :data="selectedGroup.students" border>
@@ -177,6 +177,7 @@ const createdAtLabel = (value?: string) => value ? new Date(value).toLocaleDateS
             <template #default="{ row }">
               <strong>{{ row.name }} #{{ row.id }}</strong>
               <div class="subtext">{{ row.school }} · {{ row.grade }} · {{ statusLabel(row.status) }}</div>
+              <div v-if="row.accountLinked" class="subtext">카카오 연결 있음</div>
             </template>
           </el-table-column>
           <el-table-column label="연락처" min-width="140">

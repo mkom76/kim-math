@@ -62,7 +62,10 @@ public class StudentAccountMergeService {
             new StudentReference("deviceTokens", "푸시 기기", "device_tokens", null, null),
             new StudentReference("notifications", "알림", "student_notifications", "source_key",
                     "source_key IS NOT NULL"),
-            new StudentReference("uiFeedback", "UI 의견", "student_ui_feedback", null, null)
+            new StudentReference("uiFeedback", "UI 의견", "student_ui_feedback", null, null),
+            new StudentReference("guardianLinks", "보호자 연결", "student_guardian_links",
+                    "guardian_account_id", null),
+            new StudentReference("guardianInvitations", "보호자 초대 이력", "guardian_invitations", null, null)
     );
 
     private final StudentRepository studentRepository;
@@ -117,6 +120,12 @@ public class StudentAccountMergeService {
     @Transactional
     public StudentAccountMergeResultDto merge(StudentAccountMergeRequest request) {
         Selection selection = loadSelection(request, true);
+        List<Long> accountIds = linkedAccountIds(selection);
+        if (!accountIds.isEmpty()) {
+            jdbc.queryForList("SELECT id FROM accounts WHERE id IN (:accountIds) ORDER BY id FOR UPDATE",
+                    new MapSqlParameterSource("accountIds", accountIds), Long.class);
+        }
+        entityManager.flush();
         StudentAccountMergePreviewDto preview = buildPreview(selection);
         if (!preview.mergeable()) {
             throw new IllegalArgumentException("통합 안전 조건을 충족하지 못했습니다. 미리보기의 차단 항목을 확인해주세요");
@@ -124,10 +133,20 @@ public class StudentAccountMergeService {
 
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("targetId", selection.target().getId())
-                .addValue("sourceIds", selection.sources().stream().map(Student::getId).toList());
+                .addValue("sourceIds", selection.sources().stream().map(Student::getId).toList())
+                .addValue("mergedAt", LocalDateTime.now());
         // A link issued for a deleted profile must never authorize the kept profile.
         jdbc.update("UPDATE student_consents SET token = NULL " +
                 "WHERE student_id IN (:sourceIds) AND consented_at IS NULL AND token IS NOT NULL", parameters);
+        jdbc.update("UPDATE guardian_invitations SET revoked_at = :mergedAt " +
+                "WHERE student_id IN (:sourceIds) AND used_at IS NULL AND revoked_at IS NULL", parameters);
+        if (selection.target().getAccountId() == null && accountIds.size() == 1) {
+            parameters.addValue("accountId", accountIds.get(0));
+            // Release the source's UNIQUE account_id before connecting the canonical student.
+            // The Account/OAuth identity and consent history themselves are not replaced.
+            jdbc.update("UPDATE students SET account_id = NULL WHERE id IN (:sourceIds)", parameters);
+            jdbc.update("UPDATE students SET account_id = :accountId WHERE id = :targetId", parameters);
+        }
         for (StudentReference reference : STUDENT_REFERENCES) {
             jdbc.update("UPDATE " + reference.table() +
                     " SET student_id = :targetId WHERE student_id IN (:sourceIds)", parameters);
@@ -182,6 +201,24 @@ public class StudentAccountMergeService {
             conflicts.add(new StudentAccountMergeConflictDto(
                     "missingEnrollments", "반 소속 행이 없는 계정", missingEnrollments));
         }
+        List<Long> accountIds = linkedAccountIds(selection);
+        if (accountIds.size() > 1) {
+            conflicts.add(new StudentAccountMergeConflictDto(
+                    "loginAccounts", "서로 다른 카카오 로그인 계정 — 자동 통합 불가", accountIds.size()));
+        }
+        if (!accountIds.isEmpty()) {
+            long activeAccounts = count("SELECT COUNT(*) FROM accounts " +
+                            "WHERE id IN (:accountIds) AND status = 'ACTIVE'",
+                    new MapSqlParameterSource("accountIds", accountIds));
+            if (activeAccounts != accountIds.size()) {
+                conflicts.add(new StudentAccountMergeConflictDto(
+                        "loginAccountStatus", "비활성 또는 유실된 로그인 계정", accountIds.size() - activeAccounts));
+            }
+        }
+        long loginAccountsToMove = selection.sources().stream()
+                .filter(student -> student.getAccountId() != null).count();
+        impacts.add(new StudentAccountMergeImpactDto(
+                "loginAccount", "카카오 로그인 연결", loginAccountsToMove, MOVE));
         for (StudentReference reference : STUDENT_REFERENCES) {
             long count = count("SELECT COUNT(*) FROM " + reference.table() +
                     " WHERE student_id IN (:sourceIds)", sourceParameters);
@@ -211,6 +248,11 @@ public class StudentAccountMergeService {
                 sourceParameters);
         impacts.add(new StudentAccountMergeImpactDto(
                 "pendingConsentLinks", "미사용 동의 링크", pendingConsentLinks, DELETE));
+        long pendingGuardianInvitations = count("SELECT COUNT(*) FROM guardian_invitations " +
+                "WHERE student_id IN (:sourceIds) AND used_at IS NULL AND revoked_at IS NULL",
+                sourceParameters);
+        impacts.add(new StudentAccountMergeImpactDto(
+                "pendingGuardianInvitations", "미사용 보호자 초대 무효화", pendingGuardianInvitations, DELETE));
 
         return new StudentAccountMergePreviewDto(
                 toDto(selection.target(), enrollments),
@@ -309,8 +351,16 @@ public class StudentAccountMergeService {
                 maskPhone(student.getParentPhone()),
                 maskPhone(student.getContactPhone()),
                 student.getStatus(),
+                student.getAccountId() != null,
                 memberships,
                 student.getCreatedAt());
+    }
+
+    private List<Long> linkedAccountIds(Selection selection) {
+        List<Student> students = new ArrayList<>(selection.sources());
+        students.add(selection.target());
+        return students.stream().map(Student::getAccountId).filter(java.util.Objects::nonNull)
+                .distinct().sorted().toList();
     }
 
     private List<String> reasonsForGroup(List<Student> group) {

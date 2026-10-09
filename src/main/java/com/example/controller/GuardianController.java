@@ -47,12 +47,10 @@ public class GuardianController {
 
     @GetMapping("/students/{studentId}")
     @PreAuthorize("hasRole('GUARDIAN')")
-    public ResponseEntity<?> overview(@PathVariable Long studentId, HttpSession session) {
-        try {
-            return ResponseEntity.ok(readService.overview(accountId(session), studentId));
-        } catch (SecurityException exception) {
-            return ResponseEntity.status(403).body(java.util.Map.of("message", exception.getMessage()));
-        }
+    public GuardianReadService.GuardianStudentOverview overview(@PathVariable Long studentId,
+                                                               @RequestParam(required = false) Long classId,
+                                                               HttpSession session) {
+        return readService.overview(accountId(session), studentId, classId);
     }
 
     @DeleteMapping("/students/{studentId}")
@@ -60,6 +58,11 @@ public class GuardianController {
     public ResponseEntity<Void> unlink(@PathVariable Long studentId, HttpSession session) {
         readService.unlink(accountId(session), studentId);
         return ResponseEntity.noContent().build();
+    }
+
+    @ExceptionHandler(SecurityException.class)
+    public ResponseEntity<?> forbidden(SecurityException exception) {
+        return ResponseEntity.status(403).body(java.util.Map.of("message", exception.getMessage()));
     }
 
     private Long accountId(HttpSession session) {

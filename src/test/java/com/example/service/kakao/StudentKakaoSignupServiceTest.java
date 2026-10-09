@@ -8,6 +8,7 @@ import com.example.repository.*;
 import com.example.service.AuthSessionService;
 import com.example.service.LoginSecurityService;
 import com.example.service.PinCredentialService;
+import com.example.service.StudentClassContextService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,6 +32,7 @@ class StudentKakaoSignupServiceTest {
     @Mock OAuthIdentityRepository identityRepository;
     @Mock AccountPersonaGrantRepository personaRepository;
     @Mock PinCredentialService pinCredentialService;
+    @Mock StudentClassContextService studentClassContextService;
 
     private StudentKakaoSignupService service;
 
@@ -39,7 +41,7 @@ class StudentKakaoSignupServiceTest {
         StudentSignupProperties properties = new StudentSignupProperties();
         service = new StudentKakaoSignupService(kakaoAuthService, properties, studentRepository,
                 consentRepository, accountRepository, identityRepository, personaRepository,
-                pinCredentialService, new LoginSecurityService(), new AuthSessionService());
+                pinCredentialService, new LoginSecurityService(), new AuthSessionService(studentClassContextService));
     }
 
     @Test
@@ -50,7 +52,7 @@ class StudentKakaoSignupServiceTest {
         Student student = Student.builder().id(4L).name("학생").grade("고1").school("학교")
                 .status(StudentStatus.PENDING_CONSENT).failedLoginCount(0).build();
         when(kakaoAuthService.requirePendingStudentSubject(any())).thenReturn("kakao-subject");
-        when(studentRepository.findById(4L)).thenReturn(Optional.of(student));
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(student));
         when(pinCredentialService.verifyStudentPin(student, "1234")).thenReturn(true);
         when(identityRepository.findByProviderAndProviderSubject(OAuthProvider.KAKAO, "kakao-subject"))
                 .thenReturn(Optional.empty());
@@ -77,6 +79,7 @@ class StudentKakaoSignupServiceTest {
                         && consent.getMinimumAgeConfirmed().equals(15)
                         && consent.getConsentedAt() != null));
         verify(kakaoAuthService).clearPendingStudentSignup(any());
+        verify(studentClassContextService).initialize(http.getSession(), 4L);
     }
 
     @Test
@@ -85,7 +88,7 @@ class StudentKakaoSignupServiceTest {
         http.getSession();
         Student student = Student.builder().id(4L).status(StudentStatus.ACTIVE).failedLoginCount(0).build();
         when(kakaoAuthService.requirePendingStudentSubject(any())).thenReturn("kakao-subject");
-        when(studentRepository.findById(4L)).thenReturn(Optional.of(student));
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(student));
         when(pinCredentialService.verifyStudentPin(student, "1234")).thenReturn(false);
 
         assertThatThrownBy(() -> service.signup(request(true, true), http))
@@ -105,6 +108,54 @@ class StudentKakaoSignupServiceTest {
                 .isInstanceOf(KakaoAuthException.class)
                 .extracting("code").isEqualTo("CONSENT_REQUIRED");
         verifyNoInteractions(studentRepository);
+    }
+
+    @Test
+    void deletedSourceIdCannotLinkToMergedStudentAutomatically() {
+        MockHttpServletRequest http = new MockHttpServletRequest();
+        http.getSession();
+        when(kakaoAuthService.requirePendingStudentSubject(any())).thenReturn("kakao-subject");
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.signup(request(true, true), http))
+                .isInstanceOf(KakaoAuthException.class).extracting("code").isEqualTo("STUDENT_CREDENTIAL_INVALID");
+        verifyNoInteractions(identityRepository, accountRepository, consentRepository, studentClassContextService);
+        assertThat(http.getSession().getAttribute("userId")).isNull();
+    }
+
+    @Test
+    void alreadyLinkedStudentCannotSilentlyAddAnotherKakaoIdentity() {
+        MockHttpServletRequest http = new MockHttpServletRequest();
+        http.getSession();
+        Student student = Student.builder().id(4L).accountId(9L).status(StudentStatus.ACTIVE).build();
+        when(kakaoAuthService.requirePendingStudentSubject(any())).thenReturn("other-kakao-subject");
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(student));
+        when(pinCredentialService.verifyStudentPin(student, "1234")).thenReturn(true);
+        when(identityRepository.findByProviderAndProviderSubject(OAuthProvider.KAKAO, "other-kakao-subject"))
+                .thenReturn(Optional.empty());
+        when(identityRepository.findByAccount_IdAndProvider(9L, OAuthProvider.KAKAO))
+                .thenReturn(Optional.of(OAuthIdentity.builder().providerSubject("original-subject").build()));
+
+        assertThatThrownBy(() -> service.signup(request(true, true), http))
+                .isInstanceOf(KakaoAuthException.class).extracting("code").isEqualTo("STUDENT_ALREADY_LINKED");
+        verifyNoInteractions(accountRepository, consentRepository, studentClassContextService);
+        verify(identityRepository, never()).save(any());
+        assertThat(student.getAccountId()).isEqualTo(9L);
+    }
+
+    @Test
+    void revokedStudentCannotReactivateThroughKakaoSignup() {
+        MockHttpServletRequest http = new MockHttpServletRequest();
+        http.getSession();
+        Student student = Student.builder().id(4L).status(StudentStatus.REVOKED).build();
+        when(kakaoAuthService.requirePendingStudentSubject(any())).thenReturn("kakao-subject");
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(student));
+        when(pinCredentialService.verifyStudentPin(student, "1234")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.signup(request(true, true), http))
+                .isInstanceOf(KakaoAuthException.class).extracting("code").isEqualTo("STUDENT_REVOKED");
+        verifyNoInteractions(identityRepository, accountRepository, consentRepository, studentClassContextService);
+        assertThat(student.getStatus()).isEqualTo(StudentStatus.REVOKED);
     }
 
     private StudentKakaoSignupRequest request(boolean age, boolean consent) {

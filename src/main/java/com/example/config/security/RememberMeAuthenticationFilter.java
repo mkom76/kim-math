@@ -33,7 +33,12 @@ public class RememberMeAuthenticationFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
         HttpSession existing = request.getSession(false);
-        if (existing == null || existing.getAttribute("userId") == null) {
+        boolean pendingKakaoAuthentication = existing != null &&
+                (existing.getAttribute("kakaoOAuthState") != null ||
+                 existing.getAttribute("kakaoStudentSignupSubject") != null ||
+                 existing.getAttribute("kakaoGuardianSignupSubject") != null);
+        // A PIN remember-me cookie must not replace the Kakao identity being confirmed.
+        if (!pendingKakaoAuthentication && (existing == null || existing.getAttribute("userId") == null)) {
             rememberMeService.consume(request, response)
                     .ifPresent(login -> restoreSession(request, response, login));
         }

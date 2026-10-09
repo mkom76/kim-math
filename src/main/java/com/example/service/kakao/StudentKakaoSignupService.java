@@ -66,7 +66,7 @@ public class StudentKakaoSignupService {
             throw new StudentSignupValidationException("CONSENT_VERSION_CHANGED", "동의서가 변경되었습니다. 내용을 다시 확인해 주세요.");
         }
 
-        Student student = studentRepository.findById(request.studentId())
+        Student student = studentRepository.findLockedById(request.studentId())
                 .orElseThrow(() -> invalidCredential());
         LocalDateTime now = LocalDateTime.now();
         if (loginSecurityService.isLocked(student, now)) {
@@ -86,6 +86,9 @@ public class StudentKakaoSignupService {
         if (identity != null) {
             account = identity.getAccount();
         } else if (student.getAccountId() != null) {
+            if (identityRepository.findByAccount_IdAndProvider(student.getAccountId(), OAuthProvider.KAKAO).isPresent()) {
+                throw new KakaoAuthException("STUDENT_ALREADY_LINKED", "이미 다른 카카오 계정에 연결된 학생입니다.");
+            }
             account = accountRepository.findById(student.getAccountId())
                     .orElseThrow(() -> new KakaoAuthException("ACCOUNT_NOT_FOUND", "연결 계정을 찾을 수 없습니다."));
             identity = OAuthIdentity.builder().account(account).provider(OAuthProvider.KAKAO)

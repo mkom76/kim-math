@@ -103,13 +103,27 @@ public class KakaoAuthService {
         String state = randomValue();
         String nonce = randomValue();
         HttpSession session = request.getSession(true);
+        String invitation = guardianInvite;
+        if ("GUARDIAN".equals(persona) && (invitation == null || invitation.isBlank())) {
+            invitation = (String) session.getAttribute(GUARDIAN_INVITE);
+        }
+        if ("LOGIN".equals(flow)) {
+            // A role switch must not carry the old tenant into the callback request.
+            authSessionService.clearAuthenticationContext(session);
+        } else {
+            // Teacher linking still needs the authenticated teacher in the callback.
+            clearPendingStudentSignup(session);
+            clearPendingGuardianSignup(session);
+        }
         session.setAttribute(STATE, state);
         session.setAttribute(NONCE, nonce);
         session.setAttribute(FLOW, flow);
         session.setAttribute(PERSONA, persona);
         if ("GUARDIAN".equals(persona)) {
-            if (guardianInvite != null && !guardianInvite.isBlank() && guardianInvite.length() <= 128) {
-                session.setAttribute(GUARDIAN_INVITE, guardianInvite);
+            if (invitation != null && !invitation.isBlank() && invitation.length() <= 128) {
+                session.setAttribute(GUARDIAN_INVITE, invitation);
+            } else {
+                session.removeAttribute(GUARDIAN_INVITE);
             }
         } else {
             session.removeAttribute(GUARDIAN_INVITE);
@@ -139,18 +153,19 @@ public class KakaoAuthService {
         }
         if ("STUDENT".equals(pending.persona())) {
             if (!loginStudentIfLinked(request, subject)) {
-                prepareStudentSignup(request.getSession(), subject);
+                prepareStudentSignup(authSessionService.startAuthenticatedSession(request), subject);
                 return frontendUrl("/signup/student");
             }
             return frontendUrl("/student/dashboard");
         }
         if ("GUARDIAN".equals(pending.persona())) {
-            if (!loginGuardianIfLinked(request, subject)) {
-                if (pending.guardianInvite() == null || pending.guardianInvite().isBlank()) {
-                    throw new KakaoAuthException("GUARDIAN_INVITE_REQUIRED", "학생이 보낸 보호자 초대 링크가 필요합니다.");
-                }
-                prepareGuardianSignup(request.getSession(), subject, pending.guardianInvite());
+            // A new invitation must be verified and consented to even by an existing guardian.
+            if (pending.guardianInvite() != null && !pending.guardianInvite().isBlank()) {
+                prepareGuardianSignup(authSessionService.startAuthenticatedSession(request), subject, pending.guardianInvite());
                 return frontendUrl("/signup/guardian");
+            }
+            if (!loginGuardianIfLinked(request, subject)) {
+                throw new KakaoAuthException("GUARDIAN_INVITE_REQUIRED", "학생이 보낸 보호자 초대 링크가 필요합니다.");
             }
             return frontendUrl("/guardian");
         }
@@ -160,6 +175,8 @@ public class KakaoAuthService {
 
     public String cancel(HttpServletRequest request) {
         clearPending(request.getSession(false));
+        clearPendingStudentSignup(request.getSession(false));
+        clearPendingGuardianSignup(request.getSession(false));
         return frontendUrl("/login?kakao=cancelled");
     }
 
@@ -230,7 +247,7 @@ public class KakaoAuthService {
                 || !teacherId.equals(current.getAttribute("userId"))) {
             throw new KakaoAuthException("SESSION_CHANGED", "교사 로그인 상태가 변경되었습니다.");
         }
-        Teacher teacher = teacherRepository.findById(teacherId)
+        Teacher teacher = teacherRepository.findLockedById(teacherId)
                 .orElseThrow(() -> new KakaoAuthException("TEACHER_NOT_FOUND", "교사 계정을 찾을 수 없습니다."));
 
         OAuthIdentity identity = identityRepository
@@ -239,6 +256,9 @@ public class KakaoAuthService {
         if (identity != null) {
             account = identity.getAccount();
         } else if (teacher.getAccountId() != null) {
+            if (identityRepository.findByAccount_IdAndProvider(teacher.getAccountId(), OAuthProvider.KAKAO).isPresent()) {
+                throw new KakaoAuthException("TEACHER_ALREADY_LINKED", "이미 다른 카카오 계정에 연결된 교사입니다.");
+            }
             account = accountRepository.findById(teacher.getAccountId())
                     .orElseThrow(() -> new KakaoAuthException("ACCOUNT_NOT_FOUND", "연결 계정을 찾을 수 없습니다."));
             identity = OAuthIdentity.builder().account(account).provider(OAuthProvider.KAKAO)
@@ -299,7 +319,7 @@ public class KakaoAuthService {
         if (identity == null) return false;
         Account account = identity.getAccount();
         assertActive(account);
-        Student student = studentRepository.findByAccountId(account.getId()).orElse(null);
+        Student student = studentRepository.findLockedByAccountId(account.getId()).orElse(null);
         if (student == null) return false;
         if (student.getStatus() != StudentStatus.ACTIVE) {
             throw new KakaoAuthException("STUDENT_INACTIVE", "이용할 수 없는 학생 계정입니다.");
@@ -336,11 +356,13 @@ public class KakaoAuthService {
     }
 
     private void prepareStudentSignup(HttpSession session, String subject) {
+        authSessionService.clearAuthenticationContext(session);
         session.setAttribute(SIGNUP_SUBJECT, subject);
         session.setAttribute(SIGNUP_STARTED_AT, Instant.now().toEpochMilli());
     }
 
     private void prepareGuardianSignup(HttpSession session, String subject, String invitation) {
+        authSessionService.clearAuthenticationContext(session);
         session.setAttribute(GUARDIAN_SIGNUP_SUBJECT, subject);
         session.setAttribute(GUARDIAN_SIGNUP_INVITE, invitation);
         session.setAttribute(GUARDIAN_SIGNUP_STARTED_AT, Instant.now().toEpochMilli());
