@@ -1,10 +1,12 @@
 package com.example.config.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.repository.AccountRepository;
 import com.example.repository.StudentRepository;
 import com.example.repository.TeacherRepository;
 import com.example.service.AuthSessionService;
 import com.example.service.RememberMeService;
+import com.example.service.StudentReconsentService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -49,6 +51,8 @@ public class SecurityConfig {
                                            RememberMeService rememberMeService,
                                            AuthSessionService authSessionService,
                                            StudentRepository studentRepository,
+                                           AccountRepository accountRepository,
+                                           StudentReconsentService studentReconsentService,
                                            TeacherRepository teacherRepository) throws Exception {
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
@@ -68,6 +72,8 @@ public class SecurityConfig {
                 .requestMatchers("/actuator/health").permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ACADEMY_ADMIN")
                 .requestMatchers("/api/auth/me", "/api/auth/logout").authenticated()
+                .requestMatchers("/api/auth/student-consent", "/api/auth/student-consent/agree")
+                    .hasRole("STUDENT")
                 .requestMatchers("/api/guardian/**").hasAnyRole("STUDENT", "GUARDIAN")
                 // Older shared read APIs are not a guardian authorization boundary.
                 // Guardians must use the dedicated link- and class-scoped read service.
@@ -82,7 +88,8 @@ public class SecurityConfig {
                             studentRepository,
                             teacherRepository),
                     UsernamePasswordAuthenticationFilter.class)
-            .addFilterAfter(new SessionAuthenticationFilter(),
+            .addFilterAfter(new SessionAuthenticationFilter(
+                            studentRepository, accountRepository, rememberMeService, studentReconsentService),
                     RememberMeAuthenticationFilter.class)
             .exceptionHandling(ex -> ex
                 .authenticationEntryPoint((request, response, authException) -> {

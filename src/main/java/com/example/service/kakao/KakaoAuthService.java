@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.nio.charset.StandardCharsets;
@@ -46,6 +47,7 @@ public class KakaoAuthService {
     private final TeacherAcademyRepository membershipRepository;
     private final StudentGuardianLinkRepository guardianLinkRepository;
     private final AuthSessionService authSessionService;
+    private final KakaoUnlinkService kakaoUnlinkService;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public KakaoAuthService(KakaoAuthProperties properties,
@@ -58,7 +60,8 @@ public class KakaoAuthService {
                             StudentRepository studentRepository,
                             TeacherAcademyRepository membershipRepository,
                             StudentGuardianLinkRepository guardianLinkRepository,
-                            AuthSessionService authSessionService) {
+                            AuthSessionService authSessionService,
+                            KakaoUnlinkService kakaoUnlinkService) {
         this.properties = properties;
         this.tokenClient = tokenClient;
         this.idTokenVerifier = idTokenVerifier;
@@ -70,6 +73,7 @@ public class KakaoAuthService {
         this.membershipRepository = membershipRepository;
         this.guardianLinkRepository = guardianLinkRepository;
         this.authSessionService = authSessionService;
+        this.kakaoUnlinkService = kakaoUnlinkService;
     }
 
     public String startLogin(HttpServletRequest request) {
@@ -141,12 +145,13 @@ public class KakaoAuthService {
                 .build().encode().toUriString();
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String complete(HttpServletRequest request, String code, String returnedState) {
         assertConfigured();
         HttpSession session = request.getSession(false);
         PendingFlow pending = consumeAndValidate(session, returnedState);
         String subject = idTokenVerifier.verifyAndGetSubject(tokenClient.exchange(code).idToken(), pending.nonce());
+        kakaoUnlinkService.assertNotPending(subject);
         if ("LINK_TEACHER".equals(pending.flow())) {
             linkTeacher(request, pending.teacherId(), subject);
             return frontendUrl("/settings?kakao=linked");
@@ -197,6 +202,7 @@ public class KakaoAuthService {
             clearPendingStudentSignup(session);
             throw new KakaoAuthException("KAKAO_SIGNUP_EXPIRED", "카카오 가입 요청이 만료되었습니다.");
         }
+        kakaoUnlinkService.assertNotPending(subject);
         return subject;
     }
 
@@ -216,6 +222,7 @@ public class KakaoAuthService {
             clearPendingGuardianSignup(session);
             throw guardianSignupExpired();
         }
+        kakaoUnlinkService.assertNotPending(subject);
         return new PendingGuardianSignup(subject, invite);
     }
 
@@ -254,12 +261,13 @@ public class KakaoAuthService {
                 .findByProviderAndProviderSubject(OAuthProvider.KAKAO, subject).orElse(null);
         Account account;
         if (identity != null) {
-            account = identity.getAccount();
+            account = accountRepository.findLockedById(identity.getAccount().getId())
+                    .orElseThrow(() -> new KakaoAuthException("ACCOUNT_NOT_FOUND", "연결 계정이 삭제되었습니다. 로그인부터 다시 시작해 주세요."));
         } else if (teacher.getAccountId() != null) {
             if (identityRepository.findByAccount_IdAndProvider(teacher.getAccountId(), OAuthProvider.KAKAO).isPresent()) {
                 throw new KakaoAuthException("TEACHER_ALREADY_LINKED", "이미 다른 카카오 계정에 연결된 교사입니다.");
             }
-            account = accountRepository.findById(teacher.getAccountId())
+            account = accountRepository.findLockedById(teacher.getAccountId())
                     .orElseThrow(() -> new KakaoAuthException("ACCOUNT_NOT_FOUND", "연결 계정을 찾을 수 없습니다."));
             identity = OAuthIdentity.builder().account(account).provider(OAuthProvider.KAKAO)
                     .providerSubject(subject).build();
@@ -269,6 +277,7 @@ public class KakaoAuthService {
                     .providerSubject(subject).build();
         }
 
+        kakaoUnlinkService.assertNotPending(subject);
         teacherRepository.findByAccountId(account.getId())
                 .filter(other -> !other.getId().equals(teacherId))
                 .ifPresent(other -> { throw new KakaoAuthException("KAKAO_ALREADY_LINKED", "다른 교사 계정에 연결된 카카오 계정입니다."); });

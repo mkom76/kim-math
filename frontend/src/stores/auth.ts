@@ -17,6 +17,7 @@ export const useAuthStore = defineStore('auth', () => {
   const studentClasses = ref<StudentClassMembership[]>([])
   const activeStudentClassId = ref<number | null>(null)
   const studentClassReadOnly = ref(false)
+  const studentConsentRequired = ref(false)
 
   const isAdmin = computed(() => activeRole.value === 'ACADEMY_ADMIN')
   const isAssistant = computed(() => activeRole.value === 'ASSISTANT')
@@ -40,6 +41,7 @@ export const useAuthStore = defineStore('auth', () => {
     studentClasses.value = data.studentClasses ?? []
     activeStudentClassId.value = data.activeStudentClassId ?? null
     studentClassReadOnly.value = data.studentClassReadOnly ?? false
+    studentConsentRequired.value = data.role === 'STUDENT' && (data.studentConsentRequired ?? false)
     return data
   }
 
@@ -89,6 +91,7 @@ export const useAuthStore = defineStore('auth', () => {
     studentClasses.value = []
     activeStudentClassId.value = null
     studentClassReadOnly.value = false
+    studentConsentRequired.value = false
     // localStorage.lastAcademyId는 유지 (다음 로그인 기본값)
     // Clear stored biometric quick-login credential — logout is the explicit
     // "switch user / hand off device" signal.
@@ -97,7 +100,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     userId, name, role, memberships, activeAcademyId, activeRole, studentUiDefaultMode,
-    studentClasses, activeStudentClassId, studentClassReadOnly,
+    studentClasses, activeStudentClassId, studentClassReadOnly, studentConsentRequired,
     isAdmin, isAssistant, activeAcademy, activeStudentClass,
     loadCurrentUser, ensureActiveAcademy, switchAcademy, switchStudentClass, logout
   }

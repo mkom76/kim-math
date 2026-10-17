@@ -21,7 +21,7 @@ public class StudentConsentIssuer {
 
     private final StudentConsentRepository studentConsentRepository;
 
-    @Value("${app.consent.version:v1}")
+    @Value("${app.consent.version:v2}")
     private String currentConsentVersion;
 
     public String issue(Student student, LocalDateTime issuedAt) {

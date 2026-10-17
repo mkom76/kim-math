@@ -38,12 +38,14 @@ class GuardianKakaoSignupServiceTest {
     @Mock StudentClassContextService studentClassContextService;
 
     private GuardianKakaoSignupService service;
+    @Mock KakaoUnlinkService kakaoUnlinkService;
 
     @BeforeEach
     void setUp() {
         service = new GuardianKakaoSignupService(kakaoAuthService, new GuardianSignupProperties(),
                 invitationRepository, linkRepository, studentRepository, accountRepository,
-                identityRepository, personaRepository, consentRepository, new AuthSessionService(studentClassContextService));
+                identityRepository, personaRepository, consentRepository,
+                new AuthSessionService(studentClassContextService), kakaoUnlinkService);
     }
 
     @Test
@@ -123,6 +125,7 @@ class GuardianKakaoSignupServiceTest {
         when(invitationRepository.findByTokenHash(GuardianInvitationService.hash(token))).thenReturn(Optional.of(invitation));
         when(identityRepository.findByProviderAndProviderSubject(OAuthProvider.KAKAO, "existing-subject"))
                 .thenReturn(Optional.of(identity));
+        when(accountRepository.findLockedById(9L)).thenReturn(Optional.of(account));
         when(linkRepository.findByGuardianAccountIdAndStudentId(9L, 4L)).thenReturn(Optional.of(existingLink));
         when(personaRepository.existsByAccount_IdAndPersona(9L, AccountPersona.GUARDIAN)).thenReturn(true);
 

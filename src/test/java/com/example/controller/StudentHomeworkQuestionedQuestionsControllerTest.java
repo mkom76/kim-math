@@ -123,10 +123,13 @@ class StudentHomeworkQuestionedQuestionsControllerTest {
 
     @Test
     void other_student_session_is_rejected() throws Exception {
-        // path studentId is `student.getId()`, but session userId is a different student
+        Student otherStudent = Student.builder().name("다른 학생").grade("고1").school("고등학교")
+                .academy(academy).academyClass(student.getAcademyClass()).build();
+        em.persist(otherStudent);
+        em.flush();
         mockMvc.perform(put("/api/student-homeworks/student/{sid}/homework/{hid}/questioned-questions",
                         student.getId(), homework.getId())
-                        .session(studentSession(student.getId() + 999, academy.getId()))
+                        .session(studentSession(otherStudent.getId(), academy.getId()))
                         .contentType("application/json")
                         .content("{\"questionedQuestions\":\"1\"}"))
                 .andExpect(status().isForbidden());

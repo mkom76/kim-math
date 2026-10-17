@@ -12,6 +12,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.time.LocalDateTime;
 
@@ -27,6 +28,7 @@ public class StudentKakaoSignupService {
     private final PinCredentialService pinCredentialService;
     private final LoginSecurityService loginSecurityService;
     private final AuthSessionService authSessionService;
+    private final KakaoUnlinkService kakaoUnlinkService;
 
     public StudentKakaoSignupService(KakaoAuthService kakaoAuthService,
                                      StudentSignupProperties properties,
@@ -37,7 +39,8 @@ public class StudentKakaoSignupService {
                                      AccountPersonaGrantRepository personaRepository,
                                      PinCredentialService pinCredentialService,
                                      LoginSecurityService loginSecurityService,
-                                     AuthSessionService authSessionService) {
+                                     AuthSessionService authSessionService,
+                                     KakaoUnlinkService kakaoUnlinkService) {
         this.kakaoAuthService = kakaoAuthService;
         this.properties = properties;
         this.studentRepository = studentRepository;
@@ -48,6 +51,7 @@ public class StudentKakaoSignupService {
         this.pinCredentialService = pinCredentialService;
         this.loginSecurityService = loginSecurityService;
         this.authSessionService = authSessionService;
+        this.kakaoUnlinkService = kakaoUnlinkService;
     }
 
     public SignupStatus status(HttpSession session) {
@@ -55,7 +59,7 @@ public class StudentKakaoSignupService {
         return new SignupStatus(true, properties.getVersion(), properties.getMinimumAge());
     }
 
-    @Transactional(noRollbackFor = StudentSignupValidationException.class)
+    @Transactional(noRollbackFor = StudentSignupValidationException.class, isolation = Isolation.REPEATABLE_READ)
     public AuthResponse signup(StudentKakaoSignupRequest request, HttpServletRequest http) {
         HttpSession session = http.getSession(false);
         String subject = kakaoAuthService.requirePendingStudentSubject(session);
@@ -79,17 +83,19 @@ public class StudentKakaoSignupService {
         if (student.getStatus() == StudentStatus.REVOKED) {
             throw new StudentSignupValidationException("STUDENT_REVOKED", "비활성화된 학생입니다. 학원에 문의해 주세요.");
         }
+        kakaoUnlinkService.assertNotPending(subject);
 
         OAuthIdentity identity = identityRepository
                 .findByProviderAndProviderSubject(OAuthProvider.KAKAO, subject).orElse(null);
         Account account;
         if (identity != null) {
-            account = identity.getAccount();
+            account = accountRepository.findLockedById(identity.getAccount().getId())
+                    .orElseThrow(() -> new KakaoAuthException("ACCOUNT_NOT_FOUND", "연결 계정이 삭제되었습니다. 로그인부터 다시 시작해 주세요."));
         } else if (student.getAccountId() != null) {
             if (identityRepository.findByAccount_IdAndProvider(student.getAccountId(), OAuthProvider.KAKAO).isPresent()) {
                 throw new KakaoAuthException("STUDENT_ALREADY_LINKED", "이미 다른 카카오 계정에 연결된 학생입니다.");
             }
-            account = accountRepository.findById(student.getAccountId())
+            account = accountRepository.findLockedById(student.getAccountId())
                     .orElseThrow(() -> new KakaoAuthException("ACCOUNT_NOT_FOUND", "연결 계정을 찾을 수 없습니다."));
             identity = OAuthIdentity.builder().account(account).provider(OAuthProvider.KAKAO)
                     .providerSubject(subject).build();
@@ -99,6 +105,8 @@ public class StudentKakaoSignupService {
                     .providerSubject(subject).build();
         }
 
+        // Recheck after a potentially contended Account lock before granting a new role.
+        kakaoUnlinkService.assertNotPending(subject);
         studentRepository.findByAccountId(account.getId())
                 .filter(other -> !other.getId().equals(student.getId()))
                 .ifPresent(other -> { throw new KakaoAuthException("KAKAO_ALREADY_LINKED", "다른 학생에게 연결된 카카오 계정입니다."); });

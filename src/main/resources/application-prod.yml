@@ -53,13 +53,18 @@ logging:
 # CORS configuration
 app:
   consent:
+    reconsent-required: ${STUDENT_RECONSENT_REQUIRED:true}
+    version: ${STUDENT_CONSENT_VERSION:v2}
     guardian-signup:
       version: ${GUARDIAN_SIGNUP_CONSENT_VERSION:guardian-v1}
       invitation-ttl-days: 7
     student-signup:
-      version: ${STUDENT_SIGNUP_CONSENT_VERSION:student-v1}
+      version: ${STUDENT_SIGNUP_CONSENT_VERSION:student-v2}
       minimum-age: 15
   auth:
+    kakao-unlink:
+      enabled: ${KAKAO_UNLINK_ENABLED:false}
+      admin-key: ${KAKAO_ADMIN_KEY:}
     kakao:
       client-id: ${KAKAO_CLIENT_ID:}
       client-secret: ${KAKAO_CLIENT_SECRET:}

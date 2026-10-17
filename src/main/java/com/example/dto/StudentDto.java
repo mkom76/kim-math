@@ -32,6 +32,8 @@ public class StudentDto {
     private String contactPhone;
     private StudentStatus status;
     private Boolean hideScoresFromStudent;
+    private LocalDateTime withdrawnAt;
+    private LocalDateTime purgeAfter;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -50,6 +52,8 @@ public class StudentDto {
                 .contactPhone(student.getContactPhone())
                 .status(student.getStatus())
                 .hideScoresFromStudent(Boolean.TRUE.equals(student.getHideScoresFromStudent()))
+                .withdrawnAt(student.getWithdrawnAt())
+                .purgeAfter(student.getWithdrawnAt() == null ? null : student.getWithdrawnAt().plusYears(3))
                 .createdAt(student.getCreatedAt())
                 .updatedAt(student.getUpdatedAt())
                 .build();

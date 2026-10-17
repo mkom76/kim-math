@@ -14,8 +14,6 @@ import com.example.exception.ForbiddenException;
 import com.example.repository.AcademyRepository;
 import com.example.repository.AcademyClassRepository;
 import com.example.repository.StudentRepository;
-import com.example.repository.GuardianInvitationRepository;
-import com.example.repository.StudentGuardianLinkRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -29,8 +27,6 @@ import java.time.LocalDateTime;
 @Transactional
 public class StudentService {
     private final StudentRepository studentRepository;
-    private final GuardianInvitationRepository guardianInvitationRepository;
-    private final StudentGuardianLinkRepository guardianLinkRepository;
     private final AcademyRepository academyRepository;
     private final AcademyClassRepository academyClassRepository;
     private final AuthorizationService authorizationService;
@@ -139,12 +135,8 @@ public class StudentService {
         Student student = studentRepository.findLockedById(id)
                 .orElseThrow(() -> new ForbiddenException("학생을 찾을 수 없습니다"));
         authorizationService.assertCanAccessStudent(student);
-        if (student.getAccountId() != null || guardianInvitationRepository.existsByStudentId(id)
-                || guardianLinkRepository.existsByStudentId(id)) {
-            throw new IllegalArgumentException("카카오 또는 보호자 연결 이력이 있는 학생은 일반 삭제할 수 없습니다. " +
-                    "반의 수강 종료 기능을 사용하고 개인정보 삭제는 별도 계정 정리 절차로 처리해야 합니다.");
-        }
-        studentRepository.delete(student);
+        throw new IllegalArgumentException("학생 개인정보는 일반 삭제할 수 없습니다. " +
+                "개인정보 관리에서 본인 확인과 파기 미리보기를 거쳐 삭제해주세요.");
     }
 
     public StudentDto resetPin(Long id, String newPin) {

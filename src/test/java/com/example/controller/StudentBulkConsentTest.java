@@ -173,7 +173,8 @@ class StudentBulkConsentTest {
         assertThat(created.getParentPhone()).isEqualTo("010-1111-4321");
         assertThat(created.getPin()).isNull();
         assertThat(created.getPinHash()).isNotBlank();
-        assertThat(studentConsentRepository.findByToken(token)).isPresent();
+        assertThat(studentConsentRepository.findByToken(token))
+                .hasValueSatisfying(consent -> assertThat(consent.getConsentVersion()).isEqualTo("v2"));
         assertThat(studentClassEnrollmentRepository.findByStudentIdAndAcademyClassId(
                 created.getId(), clazz.getId()))
                 .hasValueSatisfying(enrollment -> assertThat(enrollment.getStatus())
@@ -286,6 +287,7 @@ class StudentBulkConsentTest {
         mockMvc.perform(get("/api/consents/{t}", token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.studentName").value("김철수"))
+                .andExpect(jsonPath("$.consentVersion").value("v2"))
                 .andExpect(jsonPath("$.parentPhoneMasked").value("010-****-5678"))
                 .andExpect(jsonPath("$.alreadyConsented").value(false))
                 .andExpect(jsonPath("$.expired").value(false));
@@ -310,6 +312,32 @@ class StudentBulkConsentTest {
 
         // Token must be invalidated after consent
         assertThat(studentConsentRepository.findByToken(token)).isEmpty();
+    }
+
+    @Test
+    void existing_v1_link_keeps_its_original_version_after_agreement() throws Exception {
+        String token = bulkCreateOne("기존동의", "010-1234-5678");
+        StudentConsent consent = studentConsentRepository.findByToken(token).orElseThrow();
+        consent.setConsentVersion("v1");
+        studentConsentRepository.save(consent);
+        em.flush();
+        Long consentId = consent.getId();
+
+        mockMvc.perform(get("/api/consents/{t}", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.consentVersion").value("v1"));
+        mockMvc.perform(post("/api/consents/{t}/agree", token)
+                        .contentType("application/json")
+                        .content("{\"parentPhoneLast4\":\"5678\"}"))
+                .andExpect(status().isOk());
+        em.flush();
+        em.clear();
+
+        assertThat(studentConsentRepository.findById(consentId)).hasValueSatisfying(saved -> {
+            assertThat(saved.getConsentVersion()).isEqualTo("v1");
+            assertThat(saved.getConsentedAt()).isNotNull();
+            assertThat(saved.getToken()).isNull();
+        });
     }
 
     @Test

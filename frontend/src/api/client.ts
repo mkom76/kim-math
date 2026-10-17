@@ -61,6 +61,13 @@ client.interceptors.request.use(async config => {
 });
 
 client.interceptors.response.use(undefined, async (error: AxiosError) => {
+  const errorCode = (error.response?.data as { code?: string } | undefined)?.code;
+  if (error.response?.status === 403 && errorCode === 'STUDENT_CONSENT_REQUIRED') {
+    // Keep the HTTP layer independent of the router/store (both import this
+    // module). This is a policy gate, not an expired CSRF token to retry.
+    window.dispatchEvent(new Event('student-consent-required'));
+    throw error;
+  }
   const config = error.config as (InternalAxiosRequestConfig & { _csrfRetry?: boolean }) | undefined;
   if (error.response?.status === 403 && config && isUnsafeMethod(config.method) && !config._csrfRetry) {
     config._csrfRetry = true;
@@ -120,6 +127,8 @@ interface Student {
   contactPhone?: string;
   status?: StudentStatus;
   hideScoresFromStudent?: boolean;
+  withdrawnAt?: string;
+  purgeAfter?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -220,6 +229,60 @@ export interface StudentAccountMergeResult {
   targetStudentId: number;
   mergedSourceStudentIds: number[];
   impacts: StudentAccountMergeImpact[];
+}
+
+export type StudentPrivacyReason = 'USER_REQUEST' | 'RETENTION_EXPIRED';
+
+export interface StudentPrivacyPreviewRequest {
+  reason: StudentPrivacyReason;
+  identityVerified?: boolean;
+  confirmationStudentId?: number;
+}
+
+export interface StudentPrivacyPurgeRequest {
+  reason: StudentPrivacyReason;
+  identityVerified: boolean;
+  confirmationStudentId: number;
+}
+
+export interface StudentPrivacyImpact {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export interface StudentPrivacyPreview {
+  studentId: number;
+  studentName: string;
+  reason: StudentPrivacyReason;
+  withdrawnAt?: string;
+  purgeAfter?: string;
+  impacts: StudentPrivacyImpact[];
+  blockers: string[];
+  eligible: boolean;
+  accountWillBeDeleted: boolean;
+  accountRetentionReason?: string;
+  kakaoUnlinkRequired: boolean;
+}
+
+export interface StudentPrivacyPurgeResult {
+  studentId: number;
+  impacts: StudentPrivacyImpact[];
+  accountDeleted: boolean;
+  kakaoUnlinkRequests: number;
+}
+
+export interface KakaoUnlinkJob {
+  id: number;
+  createdAt: string;
+  attempts: number;
+  lastFailure: string | null;
+}
+
+export interface KakaoUnlinkResult {
+  jobId: number;
+  completed: boolean;
+  lastFailure: string | null;
 }
 
 export interface ConsentInfo {
@@ -407,7 +470,14 @@ interface AuthResponse {
   studentClasses?: StudentClassMembership[];
   activeStudentClassId?: number;
   studentClassReadOnly?: boolean;
+  studentConsentRequired?: boolean;
   message?: string;
+}
+
+export interface StudentConsentStatus {
+  required: boolean;
+  consentVersion: string;
+  minimumAge: number;
 }
 
 interface ListQueryParams {
@@ -464,6 +534,24 @@ export const studentAccountMergeAPI = {
     client.post<StudentAccountMergePreview>('/admin/student-account-merges/preview', data),
   merge: (data: StudentAccountMergeRequest) =>
     client.post<StudentAccountMergeResult>('/admin/student-account-merges', data),
+};
+
+export const studentPrivacyAPI = {
+  withdraw: (id: number, confirmationStudentId: number) =>
+    client.post<Student>(`/admin/students/${id}/withdraw`, { confirmationStudentId }),
+  restore: (id: number, confirmationStudentId: number) =>
+    client.post<Student>(`/admin/students/${id}/restore`, { confirmationStudentId }),
+  getExpired: () => client.get<Student[]>('/admin/student-privacy/expired'),
+  preview: (id: number, data: StudentPrivacyPreviewRequest) =>
+    client.post<StudentPrivacyPreview>(`/admin/student-privacy/${id}/preview`, data),
+  purge: (id: number, data: StudentPrivacyPurgeRequest) =>
+    client.post<StudentPrivacyPurgeResult>(`/admin/student-privacy/${id}/purge`, data),
+};
+
+export const kakaoUnlinkAPI = {
+  getJobs: () => client.get<KakaoUnlinkJob[]>('/admin/kakao-unlinks'),
+  retry: (jobId: number, confirmationJobId: number) =>
+    client.post<KakaoUnlinkResult>(`/admin/kakao-unlinks/${jobId}/retry`, { confirmationJobId }),
 };
 
 // Public consent API (no auth — token-gated)
@@ -818,6 +906,12 @@ export const authAPI = {
     client.post<AuthResponse>('/auth/teacher/login', { username, pin, rememberMe }),
   logout: () => client.post('/auth/logout'),
   getCurrentUser: () => client.get<AuthResponse>('/auth/me'),
+  getStudentConsentStatus: () => client.get<StudentConsentStatus>('/auth/student-consent'),
+  agreeStudentConsent: (data: {
+    consentVersion: string
+    minimumAgeConfirmed: boolean
+    privacyConsent: boolean
+  }) => client.post<StudentConsentStatus>('/auth/student-consent/agree', data),
   switchAcademy: (academyId: number) =>
     client.post<AuthResponse>('/auth/switch-academy', { academyId }),
   switchStudentClass: (classId: number) =>

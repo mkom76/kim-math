@@ -2,6 +2,8 @@ package com.example.service;
 
 import com.example.entity.DeviceToken;
 import com.example.repository.DeviceTokenRepository;
+import com.example.repository.StudentRepository;
+import com.example.entity.StudentStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,6 +17,7 @@ import java.util.Optional;
 public class DeviceTokenService {
 
     private final DeviceTokenRepository deviceTokenRepository;
+    private final StudentRepository studentRepository;
 
     /**
      * Upsert a (student, token) registration. If the token is already known
@@ -22,6 +25,9 @@ public class DeviceTokenService {
      * siblings) ownership transfers to the calling student.
      */
     public void register(Long studentId, String token, String platform, String appVersion) {
+        studentRepository.findLockedById(studentId)
+                .filter(student -> student.getStatus() == StudentStatus.ACTIVE)
+                .orElseThrow(() -> new IllegalArgumentException("학생 정보를 찾을 수 없습니다"));
         LocalDateTime now = LocalDateTime.now();
         Optional<DeviceToken> existing = deviceTokenRepository.findByToken(token);
         if (existing.isPresent()) {

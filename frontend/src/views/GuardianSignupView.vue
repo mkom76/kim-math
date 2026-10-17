@@ -14,7 +14,10 @@ const loadError = ref('')
 const consentVersion = ref('')
 const phoneLast4 = ref('')
 const privacyConsent = ref(false)
-const canSubmit = computed(() => /^\d{4}$/.test(phoneLast4.value) && privacyConsent.value && !submitting.value)
+const canSubmit = computed(() =>
+  !loading.value && !loadError.value && consentVersion.value === GUARDIAN_SIGNUP_CONSENT.version
+  && /^\d{4}$/.test(phoneLast4.value) && privacyConsent.value && !submitting.value,
+)
 
 onMounted(async () => {
   try {

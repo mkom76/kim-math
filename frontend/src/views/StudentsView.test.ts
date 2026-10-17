@@ -9,6 +9,8 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/api/client', () => ({
   studentAPI: { getStudents: vi.fn(), updateStudent: vi.fn(), resetPin: vi.fn() },
   studentAccountMergeAPI: { getCandidates: vi.fn(), preview: vi.fn(), merge: vi.fn() },
+  studentPrivacyAPI: { getExpired: vi.fn(), preview: vi.fn(), purge: vi.fn(), withdraw: vi.fn(), restore: vi.fn() },
+  kakaoUnlinkAPI: { getJobs: vi.fn(), retry: vi.fn() },
   academyAPI: { getAcademies: vi.fn() },
   academyClassAPI: { getAcademyClasses: vi.fn() },
 }))
@@ -40,6 +42,8 @@ async function mountView(role: 'TEACHER' | 'ACADEMY_ADMIN' | 'ASSISTANT' = 'TEAC
         StudentBulkImportDialog: true,
         StudentEnrollmentDialog: true,
         StudentAccountMergeDialog: true,
+        StudentPrivacyDialog: true,
+        KakaoUnlinkDialog: true,
         ElCard: slotStub, ElRow: slotStub, ElCol: slotStub, ElIcon: slotStub, ElTag: slotStub,
         ElTable: slotStub,
         ElTableColumn: { setup: () => ({ student }), template: '<div><slot :row="student" /></div>' },
@@ -79,17 +83,34 @@ describe('StudentsView enrollment management', () => {
     expect(studentAPI.getStudents).toHaveBeenCalledTimes(2)
   })
 
-  it('limits full-account deletion to academy admins', async () => {
+  it('limits privacy management and expired student lookup to academy admins', async () => {
     const teacher = await mountView()
     const admin = await mountView('ACADEMY_ADMIN')
-    expect(teacher.find('[data-test="delete-student"]').exists()).toBe(false)
-    expect(admin.find('[data-test="delete-student"]').exists()).toBe(true)
+    expect(teacher.find('[data-test="student-privacy"]').exists()).toBe(false)
+    expect(teacher.find('[data-test="expired-students"]').exists()).toBe(false)
+    expect(admin.find('[data-test="student-privacy"]').exists()).toBe(true)
+    expect(admin.find('[data-test="expired-students"]').exists()).toBe(true)
+    expect(admin.find('[data-test="delete-student"]').exists()).toBe(false)
+    await admin.get('[data-test="student-privacy"]').trigger('click')
+    expect(admin.findComponent({ name: 'StudentPrivacyDialog' }).props()).toMatchObject({ visible: true, student })
+    await admin.get('[data-test="expired-students"]').trigger('click')
+    expect(admin.findComponent({ name: 'StudentPrivacyDialog' }).props()).toMatchObject({ visible: true, student: null })
   })
 
   it('shows a read-only membership action and hides basic edits for assistants', async () => {
     const wrapper = await mountView('ASSISTANT')
     expect(wrapper.text()).toContain('소속 보기')
     expect(wrapper.find('[data-test="edit-student"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="delete-student"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="student-privacy"]').exists()).toBe(false)
+  })
+
+  it('offers Kakao unlink queue management only to academy admins', async () => {
+    const admin = await mountView('ACADEMY_ADMIN')
+    const teacher = await mountView('TEACHER')
+    const assistant = await mountView('ASSISTANT')
+    expect(teacher.find('[data-test="kakao-unlink-jobs"]').exists()).toBe(false)
+    expect(assistant.find('[data-test="kakao-unlink-jobs"]').exists()).toBe(false)
+    await admin.get('[data-test="kakao-unlink-jobs"]').trigger('click')
+    expect(admin.findComponent({ name: 'KakaoUnlinkDialog' }).props('visible')).toBe(true)
   })
 })

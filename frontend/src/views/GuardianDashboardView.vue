@@ -8,6 +8,7 @@ import {
   type GuardianStudentSummary,
 } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
+import { GUARDIAN_RETENTION } from '@/consents/guardianRetention'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -75,7 +76,7 @@ const unlink = async () => {
   if (!selectedId.value) return
   const studentId = selectedId.value
   try {
-    await ElMessageBox.confirm('이 학생과의 연결을 해제할까요?', '학생 연결 해제', {
+    await ElMessageBox.confirm(`이 학생과의 연결을 해제할까요? ${GUARDIAN_RETENTION.unlink}`, '학생 연결 해제', {
       type: 'warning',
     })
   } catch {
@@ -113,7 +114,11 @@ const attendanceLabel = (status?: string) =>
       </div>
       <el-button @click="logout">로그아웃</el-button>
     </header>
-    <el-empty v-if="!loading && students.length === 0" description="연결된 학생이 없습니다." />
+    <div v-if="!loading && students.length === 0" class="empty-state">
+      <el-empty description="연결된 학생이 없습니다." />
+      <p>보호자 계정은 유지됩니다. 학생을 다시 연결하려면 새 초대를 받아 확인해 주세요.</p>
+      <router-link to="/privacy">계정 보유 기준·삭제 요청 안내</router-link>
+    </div>
     <template v-else-if="students.length > 0">
       <div class="student-tabs">
         <el-button
@@ -289,6 +294,14 @@ header p,
   padding: 24px 0;
   color: #909399;
   text-align: center;
+}
+.empty-state {
+  color: #606266;
+  font-size: 13px;
+  text-align: center;
+}
+.empty-state p {
+  margin: 0 0 8px;
 }
 section {
   margin-top: 26px;

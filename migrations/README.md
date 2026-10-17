@@ -2,6 +2,56 @@
 
 이 디렉토리의 SQL은 운영자가 직접 실행하는 일회성 마이그레이션입니다. 자동 마이그레이션 도구(예: Flyway, Liquibase)는 사용하지 않습니다.
 
+## 2026-10-11: 카카오 연결 해제 대기
+
+푸시·배포 전에 `2026-10-11-01-add-kakao-unlink-jobs.sql`을 운영자가 적용합니다.
+단독 학생 로그인 계정의 서비스 DB 파기와 같은 트랜잭션에서 최소 카카오 식별자를
+대기 테이블에 저장합니다. 학생/계정 FK가 없는 것은 삭제 이후에도 외부 해제 요청을
+마칠 수 있게 하기 위한 의도입니다. 식별자는 외부 처리가 완료되면 대기 행과 함께 삭제합니다.
+
+```sql
+SHOW CREATE TABLE kakao_unlink_jobs;
+SHOW INDEX FROM kakao_unlink_jobs;
+SELECT COUNT(*) AS pending_unlink_count FROM kakao_unlink_jobs;
+```
+
+재동의 API는 기존 `student_consents`를 재사용하므로 별도 DDL이 없습니다. 기존 카카오
+컬럼·테이블 및 아래 최종 퇴원일 DDL은 여전히 필요하며 적용된 파일을 다시 실행하지 않습니다.
+실제 카카오 API는 기본값이 꺼져 있고 서버 어드민 키 설정 후 관리자가 건별 재시도합니다.
+대기 작업이 남았는데 테이블을 삭제하면 외부 해제 대상 식별자를 잃습니다. 롤백 파일은
+따라서 점검 쿼리만 제공하며, 코드 복귀·대기 0건·보존 불필요 확인 후에만 별도로 제거합니다.
+이번 개발에서는 운영 DDL이나 카카오 API를 실행하지 않았습니다.
+
+## 2026-10-10: 학생 최종 퇴원일과 3년 보유 기준
+
+개별 반의 종강과 구분되는 `students.withdrawn_at DATETIME(6) NULL` 및 학원별 만료
+대상 조회용 `idx_students_academy_withdrawn` 인덱스를 추가합니다. **푸시·배포 전에**
+운영자가 `2026-10-10-01-add-student-withdrawn-at.sql`을 적용하고 확인해야 합니다.
+이번 로컬 작업에서는 SQL을 실행하지 않습니다. 카카오·다중 반·학생 통합 DDL도
+아직 미적용이라면 먼저 기존 적용 순서를 확인합니다.
+
+```sql
+ALTER TABLE students
+    ADD COLUMN withdrawn_at DATETIME(6) NULL,
+    ADD INDEX idx_students_academy_withdrawn (academy_id, withdrawn_at, id);
+
+SHOW COLUMNS FROM students LIKE 'withdrawn_at';
+SHOW INDEX FROM students WHERE Key_name = 'idx_students_academy_withdrawn';
+```
+
+기존 학생의 퇴원일은 `NULL`로 유지합니다. 마지막 로그인·프로필 수정·반 종강일로
+추정 백필하지 않습니다. 운영자는 종료된 소속을 확인한 뒤 학생별 최종 퇴원을 확정합니다.
+기간 만료 자동 삭제 스케줄은 없고, 관리자 미리보기·학생 ID 확인을 거쳐 개별 실행합니다.
+
+운영 파기를 사용하기 전 실제 학생 ID 참조 테이블 목록을
+`StudentPrivacyPurgeService`의 고정 목록과 대조합니다. FK의 `DELETE_RULE`과 FK 없는
+학생 ID 컬럼도 확인해야 합니다. 알 수 없는 RESTRICT/NO ACTION FK는 삭제 실패 시
+전체 롤백을 유도하지만, CASCADE나 FK 없는 테이블의 누락까지 탐지해주지는 않습니다.
+
+롤백 파일은 이전 코드로 복귀한 후, 기록된 퇴원일을 보존할 필요가 없음을 확인한 경우에만
+사용합니다. 실제 파기한 개인정보는 DDL 롤백으로 복구되지 않습니다. 운영 실행 전 백업
+보관·복구 시 재파기 절차까지 정해야 하며, 본 코드 테스트에서 운영 개인정보는 삭제하지 않습니다.
+
 ## 2026-09-20: 학생 계정 통합 감사 이력
 
 반별로 따로 생성했던 중복 학생 ID를 한 대표 학생 ID로 통합할 때, 삭제된 원본 ID와

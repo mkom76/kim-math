@@ -4,18 +4,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GuardianStudentOverview } from '@/api/client'
 import GuardianDashboardView from './GuardianDashboardView.vue'
 
-const { getStudents, getStudentOverview, unlinkStudent, errorMessage, confirm } = vi.hoisted(
+const { getStudents, getStudentOverview, unlinkStudent, errorMessage, confirm, logout } = vi.hoisted(
   () => ({
     getStudents: vi.fn(),
     getStudentOverview: vi.fn(),
     unlinkStudent: vi.fn(),
     errorMessage: vi.fn(),
     confirm: vi.fn(),
+    logout: vi.fn(),
   }),
 )
 
 vi.mock('@/api/client', () => ({ guardianAPI: { getStudents, getStudentOverview, unlinkStudent } }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ logout: vi.fn() }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ logout }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ replace: vi.fn() }) }))
 vi.mock('element-plus', () => ({ ElMessage: { error: errorMessage }, ElMessageBox: { confirm } }))
 
@@ -44,6 +45,7 @@ function mountView() {
         ElCard: { template: '<div><slot /></div>' },
         ElEmpty: { props: ['description'], template: '<div>{{ description }}</div>' },
         ElTag: { template: '<span><slot /></span>' },
+        RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
       },
     },
   })
@@ -56,6 +58,7 @@ describe('GuardianDashboardView', () => {
     unlinkStudent.mockReset().mockResolvedValue(undefined)
     errorMessage.mockReset()
     confirm.mockReset().mockResolvedValue(undefined)
+    logout.mockReset()
   })
 
   it('shows compact class choices including completed history', async () => {
@@ -167,5 +170,54 @@ describe('GuardianDashboardView', () => {
 
     expect(wrapper.find('select').exists()).toBe(false)
     expect(wrapper.get('.class-context').text()).toContain('기본반')
+  })
+
+  it('explains account retention when no student is linked and links to the public policy', async () => {
+    getStudents.mockResolvedValueOnce({ data: [] })
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('연결된 학생이 없습니다.')
+    expect(wrapper.text()).toContain('보호자 계정은 유지됩니다.')
+    expect(wrapper.text()).toContain('새 초대를 받아 확인해 주세요.')
+    expect(wrapper.get('a').attributes('href')).toBe('/privacy')
+    expect(getStudentOverview).not.toHaveBeenCalled()
+    expect(logout).not.toHaveBeenCalled()
+  })
+
+  it('clears access to the last student after unlink without deleting or logging out the account', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const unlinkButton = wrapper.findAll('button').find(button => button.text() === '연결 해제')!
+    await unlinkButton.trigger('click')
+    await flushPromises()
+
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringContaining('학생 연결 해제는 보호자 회원 탈퇴가 아닙니다.'),
+      '학생 연결 해제', expect.objectContaining({ type: 'warning' }),
+    )
+    expect(unlinkStudent).toHaveBeenCalledExactlyOnceWith(4)
+    expect(wrapper.text()).toContain('보호자 계정은 유지됩니다.')
+    expect(wrapper.text()).not.toContain('기본반 숙제')
+    expect(wrapper.find('.profile').exists()).toBe(false)
+    expect(logout).not.toHaveBeenCalled()
+  })
+
+  it('preserves the student and account when unlink is cancelled or fails', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const unlinkButton = wrapper.findAll('button').find(button => button.text() === '연결 해제')!
+    confirm.mockRejectedValueOnce('cancel')
+    await unlinkButton.trigger('click')
+    await flushPromises()
+    expect(unlinkStudent).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('기본반 숙제')
+
+    unlinkStudent.mockRejectedValueOnce(new Error('network'))
+    await unlinkButton.trigger('click')
+    await flushPromises()
+    expect(errorMessage).toHaveBeenCalledWith('학생 연결을 해제하지 못했습니다.')
+    expect(wrapper.text()).toContain('기본반 숙제')
+    expect(logout).not.toHaveBeenCalled()
   })
 })

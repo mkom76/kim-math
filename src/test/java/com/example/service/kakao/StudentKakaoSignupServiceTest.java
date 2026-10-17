@@ -33,6 +33,7 @@ class StudentKakaoSignupServiceTest {
     @Mock AccountPersonaGrantRepository personaRepository;
     @Mock PinCredentialService pinCredentialService;
     @Mock StudentClassContextService studentClassContextService;
+    @Mock KakaoUnlinkService kakaoUnlinkService;
 
     private StudentKakaoSignupService service;
 
@@ -41,7 +42,8 @@ class StudentKakaoSignupServiceTest {
         StudentSignupProperties properties = new StudentSignupProperties();
         service = new StudentKakaoSignupService(kakaoAuthService, properties, studentRepository,
                 consentRepository, accountRepository, identityRepository, personaRepository,
-                pinCredentialService, new LoginSecurityService(), new AuthSessionService(studentClassContextService));
+                pinCredentialService, new LoginSecurityService(), new AuthSessionService(studentClassContextService),
+                kakaoUnlinkService);
     }
 
     @Test
@@ -73,7 +75,7 @@ class StudentKakaoSignupServiceTest {
         verify(consentRepository).save(argThat(consent ->
                 consent.getStudentId().equals(4L)
                         && consent.getAccountId().equals(9L)
-                        && consent.getConsentVersion().equals("student-v1")
+                        && consent.getConsentVersion().equals("student-v2")
                         && consent.getSignerType().equals("STUDENT")
                         && consent.getConsentMethod().equals("KAKAO_SELF_SIGNUP")
                         && consent.getMinimumAgeConfirmed().equals(15)
@@ -108,6 +110,20 @@ class StudentKakaoSignupServiceTest {
                 .isInstanceOf(KakaoAuthException.class)
                 .extracting("code").isEqualTo("CONSENT_REQUIRED");
         verifyNoInteractions(studentRepository);
+    }
+
+    @Test
+    void oldConsentVersionCannotAcceptTheNewRetentionPolicy() {
+        MockHttpServletRequest http = new MockHttpServletRequest();
+        http.getSession();
+        when(kakaoAuthService.requirePendingStudentSubject(any())).thenReturn("kakao-subject");
+
+        assertThat(service.status(http.getSession()).consentVersion()).isEqualTo("student-v2");
+        assertThatThrownBy(() -> service.signup(
+                new StudentKakaoSignupRequest(4L, "1234", "student-v1", true, true), http))
+                .isInstanceOf(KakaoAuthException.class)
+                .extracting("code").isEqualTo("CONSENT_VERSION_CHANGED");
+        verifyNoInteractions(studentRepository, accountRepository, consentRepository);
     }
 
     @Test
@@ -158,7 +174,27 @@ class StudentKakaoSignupServiceTest {
         assertThat(student.getStatus()).isEqualTo(StudentStatus.REVOKED);
     }
 
+    @Test
+    void disappearedLoginAccountCannotBeRecreatedByStaleKakaoIdentity() {
+        MockHttpServletRequest http = new MockHttpServletRequest();
+        http.getSession();
+        Student student = Student.builder().id(4L).status(StudentStatus.ACTIVE).build();
+        Account deleted = Account.builder().id(9L).build();
+        when(kakaoAuthService.requirePendingStudentSubject(any())).thenReturn("existing-subject");
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(student));
+        when(pinCredentialService.verifyStudentPin(student, "1234")).thenReturn(true);
+        when(identityRepository.findByProviderAndProviderSubject(OAuthProvider.KAKAO, "existing-subject"))
+                .thenReturn(Optional.of(OAuthIdentity.builder().account(deleted).build()));
+        when(accountRepository.findLockedById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.signup(request(true, true), http))
+                .isInstanceOf(KakaoAuthException.class).extracting("code").isEqualTo("ACCOUNT_NOT_FOUND");
+        verify(accountRepository, never()).save(any());
+        verifyNoInteractions(personaRepository, consentRepository, studentClassContextService);
+        assertThat(student.getAccountId()).isNull();
+    }
+
     private StudentKakaoSignupRequest request(boolean age, boolean consent) {
-        return new StudentKakaoSignupRequest(4L, "1234", "student-v1", age, consent);
+        return new StudentKakaoSignupRequest(4L, "1234", "student-v2", age, consent);
     }
 }

@@ -29,20 +29,23 @@ const isTeacherRoute = computed(
   () => currentUser.value.role === 'TEACHER' && !isLoginPage.value && !isExamTimer.value,
 )
 const isStudentRoute = computed(() => currentUser.value.role === 'STUDENT')
+const isStudentConsentGate = computed(
+  () => route.name === 'student-consent' || authStore.studentConsentRequired,
+)
 const isStudentV2 = computed(
   () =>
     studentUiMode.value === 'v2' &&
-    isStudentRoute.value &&
+    isStudentRoute.value && !isStudentConsentGate.value &&
     (route.path.startsWith('/student/') || route.path === '/settings'),
 )
 // Test-taking screen wants the full viewport; suppress bottom nav there.
 const isTestTaking = computed(() => /^\/student\/tests\/[^/]+$/.test(route.path))
 const showStudentNav = computed(
-  () => isStudentRoute.value && route.path.startsWith('/student/') && !isTestTaking.value,
+  () => isStudentRoute.value && !isStudentConsentGate.value && route.path.startsWith('/student/') && !isTestTaking.value,
 )
 const showStudentClassSwitcher = computed(
   () =>
-    isStudentRoute.value &&
+    isStudentRoute.value && !isStudentConsentGate.value &&
     route.path.startsWith('/student/') &&
     !isTestTaking.value &&
     !isStudentV2.value,
@@ -79,14 +82,26 @@ const handleLogout = async () => {
   }
 }
 
-onMounted(async () => {
-  await fetchCurrentUser()
-  if (currentUser.value.role === 'STUDENT') {
+const handleStudentConsentRequired = () => {
+  authStore.studentConsentRequired = true
+  if (route.name !== 'student-consent') void router.replace('/student/consent')
+}
+
+onMounted(() => {
+  window.addEventListener('student-consent-required', handleStudentConsentRequired)
+  void fetchCurrentUser()
+})
+
+watch(
+  () => authStore.role === 'STUDENT' && !isStudentConsentGate.value,
+  (canRegister) => {
+    if (!canRegister) return
     initPushNotifications(router).catch(() => {
       /* best effort */
     })
-  }
-})
+  },
+  { immediate: true },
+)
 
 // Refetch user when route changes (e.g., after login)
 watch(
@@ -107,6 +122,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  window.removeEventListener('student-consent-required', handleStudentConsentRequired)
   document.getElementById('app')?.classList.remove('student-ui-v2-root')
 })
 </script>

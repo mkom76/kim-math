@@ -4,6 +4,8 @@ import com.example.dto.StudentNotificationDto;
 import com.example.entity.StudentNotification;
 import com.example.exception.ForbiddenException;
 import com.example.repository.StudentNotificationRepository;
+import com.example.repository.StudentRepository;
+import com.example.entity.StudentStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -18,6 +20,7 @@ public class StudentNotificationService {
     private static final int INBOX_LIMIT = 100;
 
     private final StudentNotificationRepository repository;
+    private final StudentRepository studentRepository;
 
     @Transactional
     public void createForStudents(List<Long> studentIds,
@@ -26,7 +29,14 @@ public class StudentNotificationService {
                                   String body,
                                   String targetPath,
                                   String sourceKey) {
-        for (Long studentId : studentIds.stream().distinct().toList()) {
+        if (studentIds == null || studentIds.isEmpty()) return;
+        // The same sorted profile locks are used by merge/purge. A delayed producer
+        // must not recreate a notification after the student's deletion commits.
+        var ids = studentIds.stream().filter(java.util.Objects::nonNull).distinct().sorted().toList();
+        if (ids.isEmpty()) return;
+        for (var student : studentRepository.findAllLockedById(ids)) {
+            if (student.getStatus() != StudentStatus.ACTIVE) continue;
+            Long studentId = student.getId();
             if (sourceKey != null && repository.existsByStudentIdAndSourceKey(studentId, sourceKey)) {
                 continue;
             }

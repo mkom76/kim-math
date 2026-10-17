@@ -470,16 +470,16 @@ class StudentEnrollmentControllerTest {
     }
 
     @Test
-    void academy_admin_can_delete_student_and_enrollments() throws Exception {
+    void academy_admin_must_use_verified_privacy_purge_instead_of_legacy_delete() throws Exception {
         persistEnrollment(student, otherOwnerClass);
         flushAndClear();
 
         mockMvc.perform(delete("/api/students/{id}", student.getId()).with(csrf()).session(adminSession()))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isBadRequest());
 
         flushAndClear();
-        assertThat(em.find(Student.class, student.getId())).isNull();
-        assertThat(enrollmentRepository.findByStudentIdOrderByStartedAtDescIdDesc(student.getId())).isEmpty();
+        assertThat(em.find(Student.class, student.getId())).isNotNull();
+        assertThat(enrollmentRepository.findByStudentIdOrderByStartedAtDescIdDesc(student.getId())).hasSize(2);
     }
 
     @Test

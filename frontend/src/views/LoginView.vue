@@ -6,7 +6,6 @@ import { authAPI } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { isNativeApp } from '@/utils/platform'
 import { clearCredential } from '@/utils/credentialStore'
-import { initPushNotifications } from '@/utils/push'
 import appIconUrl from '@/assets/app-icon.svg'
 
 const router = useRouter()
@@ -61,12 +60,7 @@ async function doStudentLogin(
     await authStore.loadCurrentUser()
     ElMessage.success(data.message || '로그인 성공')
 
-    // Request push permission and register device token (no-op on web).
-    initPushNotifications(router).catch(() => {
-      /* best effort */
-    })
-
-    router.push('/student/dashboard')
+    router.push(authStore.studentConsentRequired ? '/student/consent' : '/student/dashboard')
     return true
   } catch (error: any) {
     const message = error.response?.data?.message || '로그인에 실패했습니다'

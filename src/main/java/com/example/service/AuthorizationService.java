@@ -132,6 +132,10 @@ public class AuthorizationService {
         if (ctx == null || ctx.role() != null) {
             return;
         }
+        if (studentRepository.findById(ctx.teacherId())
+                .map(student -> student.getWithdrawnAt() != null).orElse(true)) {
+            throw new ForbiddenException("최종 퇴원한 학생은 학습 이력을 조회만 할 수 있습니다");
+        }
         if (ctx.studentClassReadOnly()) {
             throw new ForbiddenException("종강한 반은 조회만 할 수 있습니다");
         }

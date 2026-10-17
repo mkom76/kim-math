@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { consentAPI, type ConsentInfo } from '@/api/client'
 import { CONSENT_V1 } from '@/consents/v1'
+import { CONSENT_V2 } from '@/consents/v2'
 
 const route = useRoute()
 const token = computed(() => String(route.params.token ?? ''))
@@ -16,6 +17,11 @@ const loadError = ref<string | null>(null)
 const phoneLast4 = ref('')
 const acknowledged = ref(false)
 const completed = ref(false)
+const consentDocument = computed(() => {
+  if (info.value?.consentVersion === CONSENT_V1.version) return CONSENT_V1
+  if (info.value?.consentVersion === CONSENT_V2.version) return CONSENT_V2
+  return null
+})
 
 const canSubmit = computed(() =>
   acknowledged.value && /^\d{4}$/.test(phoneLast4.value) && !submitting.value
@@ -29,6 +35,8 @@ async function loadInfo() {
     info.value = res.data
     if (info.value.alreadyConsented) {
       completed.value = true
+    } else if (!consentDocument.value) {
+      loadError.value = '지원하지 않는 동의서 버전입니다. 학원에 링크 재발급을 요청해 주세요.'
     }
   } catch (e: any) {
     loadError.value = e.response?.data?.message || '유효하지 않거나 만료된 링크입니다.'
@@ -38,7 +46,7 @@ async function loadInfo() {
 }
 
 async function submit() {
-  if (!canSubmit.value) return
+  if (!canSubmit.value || !consentDocument.value || loadError.value) return
   submitting.value = true
   try {
     await consentAPI.agree(token.value, phoneLast4.value)
@@ -57,7 +65,7 @@ onMounted(loadInfo)
 <template>
   <div class="consent-page">
     <div class="card" v-loading="loading">
-      <h1>{{ CONSENT_V1.title }}</h1>
+      <h1>{{ consentDocument?.title || '개인정보 수집·이용 동의서' }}</h1>
 
       <!-- Error / expired / already-done states -->
       <el-alert v-if="loadError" type="error" :title="loadError" :closable="false" show-icon />
@@ -77,8 +85,8 @@ onMounted(loadInfo)
       />
 
       <!-- Consent body -->
-      <template v-if="info && !loadError && !info.expired && !completed">
-        <p class="intro">{{ CONSENT_V1.intro }}</p>
+      <template v-if="info && consentDocument && !loadError && !info.expired && !completed">
+        <p class="intro">{{ consentDocument.intro }}</p>
 
         <div class="meta-box">
           <div><strong>학원</strong> {{ info.academyName || '—' }}</div>
@@ -87,7 +95,7 @@ onMounted(loadInfo)
           <div><strong>보호자</strong> {{ info.parentName }} ({{ info.parentPhoneMasked }})</div>
         </div>
 
-        <section v-for="(sec, i) in CONSENT_V1.sections" :key="i" class="section">
+        <section v-for="(sec, i) in consentDocument.sections" :key="i" class="section">
           <h3>{{ sec.heading }}</h3>
           <table class="kv">
             <tr v-for="(r, j) in sec.rows" :key="j">
@@ -99,7 +107,7 @@ onMounted(loadInfo)
 
         <div class="form">
           <el-checkbox v-model="acknowledged">
-            {{ CONSENT_V1.acknowledgementLabel }}
+            {{ consentDocument.acknowledgementLabel }}
           </el-checkbox>
 
           <div class="phone-row">

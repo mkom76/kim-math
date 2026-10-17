@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { authAPI } from '@/api/client'
-import { STUDENT_SIGNUP_CONSENT } from '@/consents/studentSignupV1'
+import { STUDENT_SIGNUP_CONSENT } from '@/consents/studentSignupV2'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()

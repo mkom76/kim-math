@@ -12,6 +12,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.time.LocalDateTime;
 
@@ -27,6 +28,7 @@ public class GuardianKakaoSignupService {
     private final AccountPersonaGrantRepository personaRepository;
     private final AccountConsentRepository consentRepository;
     private final AuthSessionService authSessionService;
+    private final KakaoUnlinkService kakaoUnlinkService;
 
     public GuardianKakaoSignupService(KakaoAuthService kakaoAuthService,
                                       GuardianSignupProperties properties,
@@ -37,7 +39,8 @@ public class GuardianKakaoSignupService {
                                       OAuthIdentityRepository identityRepository,
                                       AccountPersonaGrantRepository personaRepository,
                                       AccountConsentRepository consentRepository,
-                                      AuthSessionService authSessionService) {
+                                      AuthSessionService authSessionService,
+                                      KakaoUnlinkService kakaoUnlinkService) {
         this.kakaoAuthService = kakaoAuthService;
         this.properties = properties;
         this.invitationRepository = invitationRepository;
@@ -48,6 +51,7 @@ public class GuardianKakaoSignupService {
         this.personaRepository = personaRepository;
         this.consentRepository = consentRepository;
         this.authSessionService = authSessionService;
+        this.kakaoUnlinkService = kakaoUnlinkService;
     }
 
     public SignupStatus status(HttpSession session) {
@@ -55,7 +59,7 @@ public class GuardianKakaoSignupService {
         return new SignupStatus(true, properties.getVersion());
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public AuthResponse signup(GuardianSignupRequest request, HttpServletRequest http) {
         HttpSession session = http.getSession(false);
         KakaoAuthService.PendingGuardianSignup pending = kakaoAuthService.requirePendingGuardianSignup(session);
@@ -70,6 +74,7 @@ public class GuardianKakaoSignupService {
         Student student = studentRepository.findLockedById(studentId)
                 .filter(value -> value.getStatus() == StudentStatus.ACTIVE)
                 .orElseThrow(() -> invalidInvitation());
+        kakaoUnlinkService.assertNotPending(pending.subject());
         GuardianInvitation invitation = invitationRepository.findByTokenHash(tokenHash)
                 .orElseThrow(() -> invalidInvitation());
         LocalDateTime now = LocalDateTime.now();
@@ -92,11 +97,13 @@ public class GuardianKakaoSignupService {
             identity = OAuthIdentity.builder().account(account).provider(OAuthProvider.KAKAO)
                     .providerSubject(pending.subject()).build();
         } else {
-            account = identity.getAccount();
+            account = accountRepository.findLockedById(identity.getAccount().getId())
+                    .orElseThrow(() -> new KakaoAuthException("ACCOUNT_NOT_FOUND", "연결 계정이 삭제되었습니다. 로그인부터 다시 시작해 주세요."));
         }
         if (account.getStatus() != AccountStatus.ACTIVE) {
             throw new KakaoAuthException("ACCOUNT_INACTIVE", "사용할 수 없는 계정입니다.");
         }
+        kakaoUnlinkService.assertNotPending(pending.subject());
 
         StudentGuardianLink link = linkRepository
                 .findByGuardianAccountIdAndStudentId(account.getId(), student.getId())

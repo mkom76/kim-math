@@ -184,6 +184,12 @@ const router = createRouter({
       meta: { requiresAuth: true, requiresRole: 'TEACHER' }
     },
     {
+      path: '/student/consent',
+      name: 'student-consent',
+      component: () => import('../views/StudentConsentView.vue'),
+      meta: { requiresAuth: true, requiresRole: 'STUDENT' }
+    },
+    {
       path: '/student/dashboard',
       name: 'student-dashboard',
       component: () => import('../views/StudentUiView.vue'),
@@ -303,6 +309,15 @@ router.beforeEach(async (to, from, next) => {
     }
     if (!authStore.userId) {
       next('/login')
+      return
+    }
+
+    if (authStore.role === 'STUDENT' && authStore.studentConsentRequired && to.name !== 'student-consent') {
+      next('/student/consent')
+      return
+    }
+    if (authStore.role === 'STUDENT' && !authStore.studentConsentRequired && to.name === 'student-consent') {
+      next('/student/dashboard')
       return
     }
 

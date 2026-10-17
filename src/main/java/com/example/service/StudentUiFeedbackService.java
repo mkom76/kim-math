@@ -57,7 +57,9 @@ public class StudentUiFeedbackService {
             throw new IllegalArgumentException("의견을 너무 자주 보내고 있어요. 잠시 후 다시 시도해주세요");
         }
 
-        Student student = studentRepository.findById(studentId)
+        // Serialize inserts into this scalar-ID table with student privacy purge.
+        Student student = studentRepository.findLockedById(studentId)
+                .filter(value -> value.getStatus() == com.example.entity.StudentStatus.ACTIVE)
                 .orElseThrow(() -> new IllegalArgumentException("학생 정보를 찾을 수 없습니다"));
 
         StudentUiFeedback saved = feedbackRepository.save(StudentUiFeedback.builder()

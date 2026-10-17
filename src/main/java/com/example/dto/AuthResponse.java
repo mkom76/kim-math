@@ -23,4 +23,5 @@ public class AuthResponse {
     private List<StudentClassMembershipDto> studentClasses;
     private Long activeStudentClassId;
     private Boolean studentClassReadOnly;
+    private Boolean studentConsentRequired;
 }

@@ -1,5 +1,13 @@
 package com.example.controller;
 
+import com.example.entity.Account;
+import com.example.entity.Academy;
+import com.example.entity.AcademyClass;
+import com.example.entity.Student;
+import com.example.entity.Teacher;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -7,6 +15,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -15,8 +24,29 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@Transactional
 class KakaoRoleBoundaryControllerTest {
     @Autowired private MockMvc mockMvc;
+    @PersistenceContext private EntityManager em;
+    private Student student;
+    private Teacher teacher;
+    private Account guardian;
+
+    @BeforeEach
+    void setUp() {
+        Academy academy = Academy.builder().name("역할 경계 학원").build();
+        em.persist(academy);
+        AcademyClass academyClass = AcademyClass.builder().name("역할 경계 반").academy(academy).build();
+        em.persist(academyClass);
+        student = Student.builder().name("역할 경계 학생").school("고등학교").grade("고1")
+                .academy(academy).academyClass(academyClass).build();
+        em.persist(student);
+        teacher = Teacher.builder().name("역할 경계 선생님").username("role-boundary-teacher").build();
+        em.persist(teacher);
+        guardian = Account.builder().build();
+        em.persist(guardian);
+        em.flush();
+    }
 
     @Test
     void guardian_cannot_access_teacher_lists_even_with_leftover_academy_context() throws Exception {
@@ -54,7 +84,12 @@ class KakaoRoleBoundaryControllerTest {
 
     private MockHttpSession session(String role) {
         MockHttpSession session = new MockHttpSession();
-        session.setAttribute("userId", 1L);
+        session.setAttribute("userId", switch (role) {
+            case "STUDENT" -> student.getId();
+            case "TEACHER" -> teacher.getId();
+            case "GUARDIAN" -> guardian.getId();
+            default -> throw new IllegalArgumentException(role);
+        });
         session.setAttribute("userRole", role);
         session.setAttribute("userName", "역할 경계 테스트");
         return session;

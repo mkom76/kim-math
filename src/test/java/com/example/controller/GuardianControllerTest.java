@@ -16,7 +16,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -115,14 +119,47 @@ class GuardianControllerTest {
     }
 
     @Test
+    void unlinkingLastStudentRevokesAccessButPreservesGuardianAccountAndSession() throws Exception {
+        Account account = em.find(Account.class, guardian.getId());
+        OAuthIdentity identity = OAuthIdentity.builder().account(account).provider(OAuthProvider.KAKAO)
+                .providerSubject("guardian-retained-after-unlink").build();
+        em.persist(identity);
+        em.persist(AccountPersonaGrant.builder().account(account).persona(AccountPersona.GUARDIAN).build());
+        flushAndClear();
+        MockHttpSession session = guardianSession();
+
+        mockMvc.perform(delete("/api/guardian/students/{id}", student.getId()).session(session).with(csrf()))
+                .andExpect(status().isNoContent());
+        flushAndClear();
+
+        assertThat(em.find(Account.class, guardian.getId()).getStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(em.find(OAuthIdentity.class, identity.getId())).isNotNull();
+        assertThat(em.find(Student.class, student.getId())).isNotNull();
+        assertThat(em.createQuery("select l.status from StudentGuardianLink l where l.guardianAccountId = :accountId and l.studentId = :studentId", GuardianLinkStatus.class)
+                .setParameter("accountId", guardian.getId()).setParameter("studentId", student.getId())
+                .getSingleResult()).isEqualTo(GuardianLinkStatus.REVOKED);
+        mockMvc.perform(get("/api/guardian/students").session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
+        mockMvc.perform(get("/api/guardian/students/{id}", student.getId()).session(session))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/auth/me").session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("GUARDIAN"));
+        assertThat(session.getAttribute("userId")).isEqualTo(guardian.getId());
+    }
+
+    @Test
     void stopsReadingWhenGuardianAccountIsSuspended() throws Exception {
         em.find(Account.class, guardian.getId()).setStatus(AccountStatus.SUSPENDED);
         flushAndClear();
 
-        mockMvc.perform(get("/api/guardian/students").session(guardianSession()))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(get("/api/guardian/students/{id}", student.getId()).session(guardianSession()))
-                .andExpect(status().isForbidden());
+        MockHttpSession session = guardianSession();
+        mockMvc.perform(get("/api/guardian/students").session(session))
+                .andExpect(status().isUnauthorized());
+        assertNull(session.getAttribute("userId"));
+        assertNull(session.getAttribute("role"));
+        assertNull(session.getAttribute("SPRING_SECURITY_CONTEXT"));
+        mockMvc.perform(get("/api/guardian/students/{id}", student.getId()).session(session))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

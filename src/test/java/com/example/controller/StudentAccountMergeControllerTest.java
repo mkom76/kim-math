@@ -450,6 +450,21 @@ class StudentAccountMergeControllerTest {
         assertThat(studentRepository.findById(target.getId())).isPresent();
     }
 
+    @Test
+    void withdrawnProfileCannotLoseItsRetentionBoundaryThroughMerge() throws Exception {
+        em.find(Student.class, source.getId()).setWithdrawnAt(LocalDateTime.now().minusYears(2));
+        em.flush();
+        em.clear();
+        mockMvc.perform(post("/api/admin/student-account-merges/preview")
+                        .with(csrf()).session(session(admin, TeacherAcademyRole.ACADEMY_ADMIN))
+                        .contentType("application/json").content(requestBody(target.getId(), source.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mergeable").value(false))
+                .andExpect(jsonPath("$.conflicts[?(@.key == 'withdrawnProfiles')].conflictCount").value(1));
+        performMerge(target, source).andExpect(status().isBadRequest());
+        assertThat(studentRepository.findById(source.getId())).isPresent();
+    }
+
     private Account persistAccount(AccountStatus status) {
         Account account = Account.builder().status(status).build();
         em.persist(account);

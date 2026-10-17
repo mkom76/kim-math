@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Search, User, UserFilled } from '@element-plus/icons-vue'
 import {
   studentAPI,
@@ -17,6 +17,8 @@ import { useAuthStore } from '@/stores/auth'
 import StudentBulkImportDialog from '../components/StudentBulkImportDialog.vue'
 import StudentEnrollmentDialog from '../components/StudentEnrollmentDialog.vue'
 import StudentAccountMergeDialog from '../components/StudentAccountMergeDialog.vue'
+import StudentPrivacyDialog from '../components/StudentPrivacyDialog.vue'
+import KakaoUnlinkDialog from '../components/KakaoUnlinkDialog.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -30,6 +32,9 @@ const dialogVisible = ref(false)
 const bulkDialogVisible = ref(false)
 const enrollmentDialogVisible = ref(false)
 const accountMergeDialogVisible = ref(false)
+const privacyDialogVisible = ref(false)
+const privacyStudent = ref<Student | null>(null)
+const kakaoUnlinkDialogVisible = ref(false)
 const enrollmentStudent = ref<Student | null>(null)
 const consentDialogVisible = ref(false)
 const createdConsent = ref<StudentCreateResponse | null>(null)
@@ -87,6 +92,11 @@ const currentClassNames = (student: Student) => student.enrollments
 const openEnrollmentDialog = (student: Student) => {
   enrollmentStudent.value = student
   enrollmentDialogVisible.value = true
+}
+
+const openPrivacyDialog = (student: Student | null = null) => {
+  privacyStudent.value = student
+  privacyDialogVisible.value = true
 }
 
 watch(() => currentStudent.value.academyId, () => {
@@ -211,30 +221,6 @@ const copyConsentLink = async () => {
   }
 }
 
-const handleDelete = async (student: Student) => {
-  if (!student.id) return
-
-  try {
-    await ElMessageBox.confirm(
-      `${student.name} 학생을 삭제하시겠습니까?`,
-      '삭제 확인',
-      {
-        confirmButtonText: '삭제',
-        cancelButtonText: '취소',
-        type: 'warning',
-      }
-    )
-
-    await studentAPI.deleteStudent(student.id)
-    ElMessage.success('학생이 삭제되었습니다.')
-    fetchStudents()
-  } catch (error) {
-    if (error !== 'cancel') {
-      ElMessage.error('삭제에 실패했습니다.')
-    }
-  }
-}
-
 const navigateToDetail = (studentId: number) => {
   router.push(`/students/${studentId}`)
 }
@@ -302,6 +288,15 @@ onMounted(() => {
       @merged="fetchStudents"
     />
 
+    <StudentPrivacyDialog
+      v-if="authStore.isAdmin"
+      v-model:visible="privacyDialogVisible"
+      :student="privacyStudent"
+      @updated="fetchStudents"
+    />
+
+    <KakaoUnlinkDialog v-if="authStore.isAdmin" v-model:visible="kakaoUnlinkDialogVisible" />
+
     <!-- Search and Filters -->
     <el-card shadow="never" style="margin-bottom: 24px">
       <el-row :gutter="16" align="middle">
@@ -314,10 +309,18 @@ onMounted(() => {
             size="large"
           />
         </el-col>
-        <el-col :span="4">
+        <el-col :span="16">
           <el-button @click="fetchStudents" :icon="Refresh" size="large">
             새로고침
           </el-button>
+          <el-button
+            v-if="authStore.isAdmin" link type="info" data-test="expired-students"
+            @click="openPrivacyDialog()"
+          >보유기간 만료 대상</el-button>
+          <el-button
+            v-if="authStore.isAdmin" link type="info" data-test="kakao-unlink-jobs"
+            @click="kakaoUnlinkDialogVisible = true"
+          >카카오 해제 대기</el-button>
         </el-col>
       </el-row>
     </el-card>
@@ -393,7 +396,7 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="작업" width="100" fixed="right">
+        <el-table-column label="작업" width="145" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="!authStore.isAssistant"
@@ -408,12 +411,12 @@ onMounted(() => {
             <el-button
               v-if="authStore.isAdmin"
               size="small"
-              type="danger"
-              data-test="delete-student"
-              circle
-              @click="handleDelete(row)"
+              link
+              type="info"
+              data-test="student-privacy"
+              @click="openPrivacyDialog(row)"
             >
-              <el-icon><Delete /></el-icon>
+              개인정보
             </el-button>
           </template>
         </el-table-column>

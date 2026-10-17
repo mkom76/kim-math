@@ -189,6 +189,12 @@ public class StudentAccountMergeService {
 
         List<StudentAccountMergeImpactDto> impacts = new ArrayList<>();
         List<StudentAccountMergeConflictDto> conflicts = new ArrayList<>();
+        long withdrawnProfiles = selection.sources().stream().filter(student -> student.getWithdrawnAt() != null)
+                .count() + (selection.target().getWithdrawnAt() == null ? 0 : 1);
+        if (withdrawnProfiles > 0) {
+            conflicts.add(new StudentAccountMergeConflictDto(
+                    "withdrawnProfiles", "최종 퇴원 계정 — 재원 복귀 확인 후 통합", withdrawnProfiles));
+        }
         long inactiveAccounts = selection.sources().stream()
                 .filter(student -> student.getStatus() != StudentStatus.ACTIVE)
                 .count() + (selection.target().getStatus() == StudentStatus.ACTIVE ? 0 : 1);

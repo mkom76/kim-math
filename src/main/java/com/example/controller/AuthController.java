@@ -20,6 +20,7 @@ import com.example.service.RememberMeService;
 import com.example.service.StudentUiPolicyService;
 import com.example.service.StudentClassContextService;
 import com.example.service.StudentClassEnrollmentService;
+import com.example.service.StudentReconsentService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -52,6 +53,7 @@ public class AuthController {
     private final StudentUiPolicyService studentUiPolicyService;
     private final StudentClassContextService studentClassContextService;
     private final StudentClassEnrollmentService studentClassEnrollmentService;
+    private final StudentReconsentService studentReconsentService;
 
     @GetMapping("/csrf")
     public ResponseEntity<Map<String, String>> csrf(CsrfToken token) {
@@ -72,7 +74,7 @@ public class AuthController {
                                                      HttpServletResponse response) {
         Optional<Student> studentOpt = loginDto.getStudentId() == null
                 ? Optional.empty()
-                : studentRepository.findById(loginDto.getStudentId());
+                : studentRepository.findLockedById(loginDto.getStudentId());
 
         if (studentOpt.isEmpty()) {
             log.warn("[auth] student login failed: unknown id={}", loginDto.getStudentId());
@@ -127,6 +129,7 @@ public class AuthController {
                 .userId(student.getId())
                 .name(student.getName())
                 .role("STUDENT")
+                .studentConsentRequired(studentReconsentService.required(student.getId()))
                 .studentUiDefaultMode(studentUiPolicyService.defaultModeForStudent(student))
                 .studentClasses(studentClassEnrollmentService.getMemberships(student.getId()))
                 .activeStudentClassId(activeClass.getClassId())
@@ -293,16 +296,13 @@ public class AuthController {
                 builder.activeRole(activeRole);
             }
         } else if ("STUDENT".equals(userRole)) {
+            builder.studentConsentRequired(studentReconsentService.required(userId));
             builder.studentUiDefaultMode(studentUiPolicyService.defaultModeForAcademy(
                     (Long) session.getAttribute("studentAcademyId")));
-            // Keep the existing UI-policy response usable for a stale/test session,
-            // while real students receive the class context below.
-            if (studentRepository.existsById(userId)) {
-                StudentClassMembershipDto activeClass = studentClassContextService.current(session, userId);
-                builder.studentClasses(studentClassEnrollmentService.getMemberships(userId));
-                builder.activeStudentClassId(activeClass.getClassId());
-                builder.studentClassReadOnly(activeClass.isReadOnly());
-            }
+            StudentClassMembershipDto activeClass = studentClassContextService.current(session, userId);
+            builder.studentClasses(studentClassEnrollmentService.getMemberships(userId));
+            builder.activeStudentClassId(activeClass.getClassId());
+            builder.studentClassReadOnly(activeClass.isReadOnly());
         }
 
         return ResponseEntity.ok(builder.build());

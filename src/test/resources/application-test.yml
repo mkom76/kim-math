@@ -20,6 +20,9 @@ spring:
       password: test
 
 app:
+  consent:
+    # Existing feature fixtures do not model consent evidence. Dedicated renewal tests enable this.
+    reconsent-required: false
   security:
     csrf:
       enabled: false

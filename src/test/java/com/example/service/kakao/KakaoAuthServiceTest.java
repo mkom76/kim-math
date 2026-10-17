@@ -35,6 +35,7 @@ class KakaoAuthServiceTest {
     @Mock StudentGuardianLinkRepository guardianLinkRepository;
     @Mock TeacherAcademyRepository membershipRepository;
     @Mock StudentClassContextService studentClassContextService;
+    @Mock KakaoUnlinkService kakaoUnlinkService;
 
     private KakaoAuthService service;
 
@@ -45,7 +46,8 @@ class KakaoAuthServiceTest {
         properties.setClientSecret("client-secret");
         service = new KakaoAuthService(properties, tokenClient, idTokenVerifier,
                 accountRepository, identityRepository, personaRepository, teacherRepository,
-                studentRepository, membershipRepository, guardianLinkRepository, new AuthSessionService(studentClassContextService));
+                studentRepository, membershipRepository, guardianLinkRepository,
+                new AuthSessionService(studentClassContextService), kakaoUnlinkService);
     }
 
     @Test
@@ -361,6 +363,25 @@ class KakaoAuthServiceTest {
         assertThat(request.getSession().getAttribute("kakaoOAuthTeacherId")).isEqualTo(3L);
         assertThat(request.getSession().getAttribute("kakaoOAuthFlow")).isEqualTo("LINK_TEACHER");
         assertThat(request.getSession().getAttribute("kakaoOAuthState")).isEqualTo(state);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"student", "guardian", "teacher"})
+    void pending_unlink_blocks_every_kakao_persona_before_account_lookup(String persona) {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        String state = query(service.startLogin(request, persona), "state");
+        when(tokenClient.exchange("code")).thenReturn(new KakaoTokenResponse(null, null, null, null, "id-token"));
+        when(idTokenVerifier.verifyAndGetSubject(eq("id-token"), any())).thenReturn("123456789");
+        doThrow(new KakaoAuthException("KAKAO_UNLINK_PENDING", "연결 해제 대기"))
+                .when(kakaoUnlinkService).assertNotPending("123456789");
+
+        assertThatThrownBy(() -> service.complete(request, "code", state))
+                .isInstanceOf(KakaoAuthException.class)
+                .extracting("code").isEqualTo("KAKAO_UNLINK_PENDING");
+        verifyNoInteractions(identityRepository, accountRepository, studentRepository, teacherRepository);
+        assertThat(request.getSession().getAttribute("userId")).isNull();
+        assertThat(request.getSession().getAttribute("kakaoStudentSignupSubject")).isNull();
+        assertThat(request.getSession().getAttribute("kakaoGuardianSignupSubject")).isNull();
     }
 
     private String query(String url, String name) {

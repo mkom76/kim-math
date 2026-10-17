@@ -31,6 +31,9 @@ public class StudentClassEnrollmentService {
             AcademyClass academyClass,
             Long createdByTeacherId) {
         requireSameAcademy(student, academyClass);
+        if (student.getWithdrawnAt() != null) {
+            throw new IllegalArgumentException("최종 퇴원한 학생은 재원 복귀 확인 후 반에 배정할 수 있습니다");
+        }
 
         StudentClassEnrollment enrollment = enrollmentRepository
                 .findByStudentIdAndAcademyClassId(student.getId(), academyClass.getId())
@@ -125,10 +128,16 @@ public class StudentClassEnrollmentService {
     }
 
     public void reopenClassEnrollments(Long classId) {
+        // Read identifiers first, then lock profiles before loading mutable enrollments.
+        // A concurrent final withdrawal/purge must not be undone by reopening a class.
+        List<Long> ids = enrollmentRepository.findCompletedStudentIds(classId);
+        if (ids.isEmpty()) return;
+        studentRepository.findAllLockedById(ids);
         List<StudentClassEnrollment> completedEnrollments = enrollmentRepository
                 .findByAcademyClassIdAndStatus(classId, StudentClassEnrollmentStatus.COMPLETED);
         completedEnrollments.stream()
                 .filter(enrollment -> CLASS_ENDED_REASON.equals(enrollment.getEndReason()))
+                .filter(enrollment -> enrollment.getStudent().getWithdrawnAt() == null)
                 .forEach(enrollment -> {
                     enrollment.setStatus(StudentClassEnrollmentStatus.ACTIVE);
                     enrollment.setEndedAt(null);

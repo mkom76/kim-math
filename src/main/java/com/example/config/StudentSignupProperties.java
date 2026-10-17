@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = "app.consent.student-signup")
 public class StudentSignupProperties {
-    private String version = "student-v1";
+    private String version = "student-v2";
     private int minimumAge = 15;
 
     public String getVersion() { return version; }

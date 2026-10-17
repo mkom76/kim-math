@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft } from '@element-plus/icons-vue'
+import { STUDENT_RETENTION } from '@/consents/studentRetention'
+import { GUARDIAN_RETENTION } from '@/consents/guardianRetention'
 
 const router = useRouter()
 const contactEmail = (import.meta.env.VITE_PRIVACY_CONTACT_EMAIL || '').trim()
@@ -18,7 +20,7 @@ const contactLabel = computed(() =>
         <div>
           <p class="eyebrow">킴매스 학생</p>
           <h1>개인정보처리방침</h1>
-          <p class="effective-date">시행일: 2026년 8월 22일</p>
+          <p class="effective-date">개정일: 2026년 10월 11일</p>
         </div>
       </header>
 
@@ -33,6 +35,7 @@ const contactLabel = computed(() =>
         <ul>
           <li>학생 정보: 이름, 학년, 학교, 학생 연락처(선택), 소속 학원·반</li>
           <li>보호자 정보: 보호자 이름과 연락처</li>
+          <li>보호자 연결 정보: 학생과의 연결 관계, 연결 확인 시각과 방법</li>
           <li>계정·보안 정보: 학생 ID, 암호화된 PIN, 카카오 서비스 사용자 식별자, 로그인 기록, 세션 정보</li>
           <li>학습 정보: 시험 답안·점수·오답, 숙제, 출결, 수업 피드백, 영상 학습 진도</li>
           <li>
@@ -48,6 +51,8 @@ const contactLabel = computed(() =>
           <li>학생 본인 확인과 로그인 상태 유지</li>
           <li>수업, 시험, 숙제, 출결, 클리닉 및 학습 진도 관리</li>
           <li>학생·보호자에게 학습 피드백과 알림 제공</li>
+          <li>과거 학습 이력 조회 및 재수강 시 학습 연속성 유지</li>
+          <li>{{ GUARDIAN_RETENTION.purpose }}</li>
           <li>서비스 보안, 장애 대응 및 부정 이용 방지</li>
         </ul>
       </section>
@@ -55,10 +60,24 @@ const contactLabel = computed(() =>
       <section>
         <h2>3. 보유 기간</h2>
         <p>
-          개인정보는 학습 관리 서비스 제공에 필요한 기간 동안 보관하고, 처리 목적이
-          달성되거나 삭제 요청 처리가 완료되면 지체 없이 안전하게 삭제합니다. 법령상
-          보존 의무가 있거나 진행 중인 분쟁·민원 처리에 필요한 기록은 다른 정보와
-          분리하여 해당 법정 또는 처리 기간까지만 보관한 뒤 삭제합니다.
+          학생 기본정보와 계정 정보, 학생 명부에 등록된 학생·보호자 연락처, 학습 기록과
+          관련 동의 증빙은 {{ STUDENT_RETENTION.period }} 동안 보관합니다. 퇴원 후에는 과거 학습
+          이력 조회와 재수강 시 학습 연속성 유지를 위해 필요한 범위에서만 이용합니다.
+          보유 기간이 끝나거나 처리 목적이 달성되면 지체 없이 안전하게 삭제합니다.
+        </p>
+        <p>{{ STUDENT_RETENTION.withdrawal }}</p>
+        <p>보호자 로그인 계정의 보유 기준은 다음과 같습니다: {{ GUARDIAN_RETENTION.period }}.</p>
+        <p>{{ GUARDIAN_RETENTION.unlink }}</p>
+        <p>{{ GUARDIAN_RETENTION.scope }}</p>
+        <p>{{ GUARDIAN_RETENTION.deletion }}</p>
+        <p>
+          세션·자동 로그인 토큰 등 임시 인증 정보에는 학생·보호자 계정의
+          3년 보유 기간을 적용하지 않고 각 유효기간과 로그아웃·철회 기준을 적용합니다.
+        </p>
+        <p>
+          {{ STUDENT_RETENTION.deletion }} 법령상 별도 보존 의무가 있는 정보는 해당
+          법정 기간까지만 다른 정보와 분리하여 보관합니다. 현재 서비스에는 결제·정산
+          기능이 없으며, 회계 자료를 이유로 모든 개인정보를 5년 보관하지 않습니다.
         </p>
       </section>
 
@@ -107,8 +126,8 @@ const contactLabel = computed(() =>
           정지를 요청할 수 있습니다. 카카오 가입 학생은 카카오 계정 연결 해제와 서비스
           계정 삭제도 함께 요청할 수 있습니다.
           요청자의 신원을 확인한 뒤 학생·보호자 기본정보, 계정·세션 정보, 시험·숙제·출결·
-          피드백·영상 진도 등 학습 기록을 삭제합니다. 동의 증빙이나 법령상 보존이
-          필요한 기록은 위 보유 기간에 따라 분리 보관할 수 있습니다.
+          피드백·영상 진도 등 학습 기록을 삭제합니다. 동의 증빙도 삭제 검토 대상이며,
+          법령상 보존 의무가 있는 기록에 한해서만 해당 법정 기간 동안 분리 보관합니다.
         </p>
       </section>
 

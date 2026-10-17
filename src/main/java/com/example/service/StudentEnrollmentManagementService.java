@@ -110,6 +110,9 @@ public class StudentEnrollmentManagementService {
         Student student = studentRepository.findLockedById(studentId)
                 .orElseThrow(() -> new ForbiddenException("학생에 접근할 수 없습니다"));
         authorizationService.assertCanAccessStudent(student);
+        if (student.getWithdrawnAt() != null) {
+            throw new IllegalArgumentException("최종 퇴원한 학생입니다. 관리자가 재원 복귀를 확인한 뒤 반 소속을 변경해주세요");
+        }
         return student;
     }
 

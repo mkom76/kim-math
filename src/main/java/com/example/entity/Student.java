@@ -92,6 +92,9 @@ public class Student {
     @Builder.Default
     private Boolean hideScoresFromStudent = false;
 
+    @Column(name = "withdrawn_at")
+    private LocalDateTime withdrawnAt;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "academy_id", nullable = false)
     private Academy academy;
