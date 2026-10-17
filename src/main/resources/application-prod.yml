@@ -53,6 +53,7 @@ logging:
 # CORS configuration
 app:
   consent:
+    parent-required: ${PARENT_CONSENT_REQUIRED:false}
     reconsent-required: ${STUDENT_RECONSENT_REQUIRED:true}
     version: ${STUDENT_CONSENT_VERSION:v2}
     guardian-signup:

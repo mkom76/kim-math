@@ -45,11 +45,15 @@ describe('StudentBulkImportDialog registration results', () => {
     expect(wrapper.emitted('imported')).toHaveLength(1)
     const copyButton = wrapper.findAll('button').find(button => button.text().startsWith('전체 명단'))!
     await copyButton.trigger('click')
+    expect(wrapper.text()).toContain('첫 로그인 후 학생 본인 동의 화면이 안내되면 동의를 완료해야 서비스를 이용할 수 있습니다')
+    expect(wrapper.text()).toContain('학부모 동의와 학생 본인 동의는 별도 절차입니다')
+    expect(wrapper.text()).not.toContain('바로 로그인')
     if (consentToken) {
+      expect(wrapper.text()).toContain('학부모가 동의를 완료하면 학생이 로그인할 수 있습니다')
       expect(copyButton.text()).toBe('전체 명단·링크 복사')
       expect(writeText).toHaveBeenCalledWith(`김학생 (학부모 보호자 010-1234-5678)\n${window.location.origin}/consent/parent-token`)
     } else {
-      expect(wrapper.text()).toContain('바로 로그인할 수 있습니다')
+      expect(wrapper.text()).toContain('학부모 동의 링크 없이 학생 ID와 초기 PIN으로 로그인할 수 있습니다')
       expect(copyButton.text()).toBe('전체 명단·로그인 정보 복사')
       expect(writeText).toHaveBeenCalledWith('김학생\n학생 ID: 7\n초기 PIN: 5678')
     }

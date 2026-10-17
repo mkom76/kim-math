@@ -49,6 +49,12 @@ flowchart LR
 ### 학생
 
 - 기존 방식: 학생 ID + PIN. PIN은 BCrypt 해시로 검증하고 실패 횟수와 잠금을 적용합니다.
+- 학부모 링크 대기는 `PARENT_CONSENT_REQUIRED=false`가 기본입니다. 신규 학생은 `ACTIVE`로
+  등록하고 기존 `PENDING_CONSENT`는 올바른 PIN 인증 후 활성화합니다. 이는 동의 증빙을
+  만들거나 학생 본인 동의를 생략하는 처리가 아닙니다.
+- 기본 `STUDENT_RECONSENT_REQUIRED=true`에서는 현재 본인 동의가 없으면 로그인 세션은
+  만들되 동의 화면으로 안내하고 일반 API를 차단합니다. 학부모 링크 요구를 켜더라도
+  부모 동의만으로 학생 본인 `student-v2` 증빙을 대체하지 않습니다.
 - 카카오 신규가입: 만 15세 이상 확인과 학생 본인 개인정보 동의 후 학생 프로필 및 `STUDENT` 페르소나를 연결합니다.
 - 기존 학생 연결: 학원이 만든 학생 레코드를 학생 ID + PIN으로 확인한 뒤 카카오 계정에 연결합니다.
 - 세션의 `userId`는 학생 ID이고 `userRole`은 `STUDENT`입니다.

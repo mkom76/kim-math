@@ -140,15 +140,19 @@ describe('StudentsView enrollment management', () => {
     await flushPromises()
 
     expect(studentAPI.createStudent).toHaveBeenCalledOnce()
+    const registrationResult = wrapper.get(`section[aria-label="${consentToken ? '보호자 동의 링크' : '학생 등록 완료'}"]`)
+    expect(registrationResult.text()).toContain('첫 로그인 후 학생 본인 동의 화면이 안내되면 동의를 완료해야 서비스를 이용할 수 있습니다')
+    expect(registrationResult.text()).toContain('학부모 동의와 학생 본인 동의는 별도 절차입니다')
+    expect(registrationResult.text()).not.toContain('바로 로그인')
     if (consentToken) {
-      expect(wrapper.get('section[aria-label="보호자 동의 링크"]').text()).toContain('아래 링크를 보호자에게 전달하세요')
+      expect(registrationResult.text()).toContain('아래 링크를 보호자에게 전달하세요')
+      expect(registrationResult.text()).toContain('학부모 동의 후 학생이 로그인할 수 있습니다')
       expect(wrapper.get('input[readonly]').element).toHaveProperty('value', `${window.location.origin}/consent/parent-token`)
     } else {
-      const result = wrapper.get('section[aria-label="학생 등록 완료"]')
-      expect(result.text()).toContain('바로 로그인할 수 있습니다')
-      expect(result.text()).toContain('학생 ID: 4')
-      expect(result.text()).toContain('초기 PIN: 5678')
-      expect(result.find('input[readonly]').exists()).toBe(false)
+      expect(registrationResult.text()).toContain('학부모 동의 링크 없이 학생 ID와 초기 PIN으로 로그인할 수 있습니다')
+      expect(registrationResult.text()).toContain('학생 ID: 4')
+      expect(registrationResult.text()).toContain('초기 PIN: 5678')
+      expect(registrationResult.find('input[readonly]').exists()).toBe(false)
       expect(wrapper.text()).not.toContain('/consent/null')
     }
   })

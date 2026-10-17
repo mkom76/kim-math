@@ -4,10 +4,10 @@ package com.example.entity;
  * Lifecycle state of a student account.
  *
  * <ul>
- *   <li>{@code PENDING_CONSENT} — created via bulk import; cannot log in until
- *       guardian completes the online consent flow.</li>
- *   <li>{@code ACTIVE} — consent recorded (online or legacy offline); login OK.</li>
- *   <li>{@code REVOKED} — guardian withdrew consent; account frozen.</li>
+ *   <li>{@code PENDING_CONSENT} — awaiting an optional parent consent link. When
+ *       the parent gate is disabled, a valid PIN login may activate the student.</li>
+ *   <li>{@code ACTIVE} — eligible to log in; current student self-consent is checked separately.</li>
+ *   <li>{@code REVOKED} — consent withdrawn; account frozen.</li>
  * </ul>
  */
 public enum StudentStatus {

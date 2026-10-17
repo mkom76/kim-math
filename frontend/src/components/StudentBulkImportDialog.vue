@@ -82,7 +82,7 @@ async function submit() {
     })
     results.value = res.data.created
     ElMessage.success(`${res.data.created.length}명 등록 완료. ${requiresParentConsent.value
-      ? '동의 링크를 학부모에게 전달하세요.' : '바로 로그인할 수 있습니다.'}`)
+      ? '동의 링크와 첫 로그인 안내를 확인하세요.' : '로그인 정보와 첫 로그인 동의 안내를 확인하세요.'}`)
     emit('imported')
   } catch (e: any) {
     ElMessage.error(e.response?.data?.message || '일괄 등록에 실패했습니다')
@@ -256,9 +256,13 @@ async function copyAll() {
         :title="`${results.length}명이 등록되었습니다.`"
         :description="requiresParentConsent
           ? '아래 동의 링크를 학부모에게 전달해 주세요. 학부모가 동의를 완료하면 학생이 로그인할 수 있습니다.'
-          : '학생 ID와 초기 PIN으로 바로 로그인할 수 있습니다. 로그인 정보를 학생에게 전달해 주세요.'"
+          : '학부모 동의 링크 없이 학생 ID와 초기 PIN으로 로그인할 수 있습니다. 로그인 정보를 학생에게 전달해 주세요.'"
         style="margin-bottom: 14px;"
       />
+      <p style="color: #606266; font-size: 14px; line-height: 1.6;">
+        첫 로그인 후 학생 본인 동의 화면이 안내되면 동의를 완료해야 서비스를 이용할 수 있습니다.
+        학부모 동의와 학생 본인 동의는 별도 절차입니다.
+      </p>
       <div style="margin-bottom: 8px; text-align: right;">
         <el-button size="small" :icon="DocumentCopy" @click="copyAll">
           {{ requiresParentConsent ? '전체 명단·링크 복사' : '전체 명단·로그인 정보 복사' }}

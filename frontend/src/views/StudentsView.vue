@@ -203,8 +203,8 @@ const handleSubmit = async () => {
       createdConsent.value = response.data
       consentDialogVisible.value = true
       ElMessage.success(response.data.consentToken
-        ? '학생이 추가되었습니다. 동의 링크를 보호자에게 전달하세요.'
-        : '학생이 추가되었습니다. 바로 로그인할 수 있습니다.')
+        ? '학생이 추가되었습니다. 동의 링크와 첫 로그인 안내를 확인하세요.'
+        : '학생이 추가되었습니다. 로그인 정보와 첫 로그인 동의 안내를 확인하세요.')
     }
     dialogVisible.value = false
     fetchStudents()
@@ -572,8 +572,12 @@ onMounted(() => {
     >
       <el-alert type="success" :closable="false" style="margin-bottom: 16px">
         {{ createdConsent?.name }} 학생이 등록되었습니다.
-        {{ consentLink ? '아래 링크를 보호자에게 전달하세요.' : '학생 ID와 초기 PIN으로 바로 로그인할 수 있습니다.' }}
+        {{ consentLink ? '아래 링크를 보호자에게 전달하세요. 학부모 동의 후 학생이 로그인할 수 있습니다.' : '학부모 동의 링크 없이 학생 ID와 초기 PIN으로 로그인할 수 있습니다.' }}
       </el-alert>
+      <p style="color: #606266; font-size: 14px; line-height: 1.6;">
+        첫 로그인 후 학생 본인 동의 화면이 안내되면 동의를 완료해야 서비스를 이용할 수 있습니다.
+        학부모 동의와 학생 본인 동의는 별도 절차입니다.
+      </p>
       <el-input v-if="consentLink" :model-value="consentLink" readonly>
         <template #append>
           <el-button @click="copyConsentLink">복사</el-button>
