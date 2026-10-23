@@ -6,6 +6,7 @@ import com.example.entity.Student;
 import com.example.entity.StudentStatus;
 import com.example.entity.TeacherAcademyRole;
 import com.example.repository.AccountRepository;
+import com.example.repository.GuardianAccountLifecycleRepository;
 import com.example.repository.StudentRepository;
 import com.example.service.RememberMeService;
 import com.example.service.StudentReconsentService;
@@ -34,6 +35,7 @@ import static org.mockito.Mockito.*;
 class SessionAuthenticationFilterTest {
     private StudentRepository studentRepository;
     private AccountRepository accountRepository;
+    private GuardianAccountLifecycleRepository lifecycleRepository;
     private RememberMeService rememberMeService;
     private SessionAuthenticationFilter filter;
     private MockHttpServletRequest request;
@@ -43,9 +45,10 @@ class SessionAuthenticationFilterTest {
     void setUp() {
         studentRepository = mock(StudentRepository.class);
         accountRepository = mock(AccountRepository.class);
+        lifecycleRepository = mock(GuardianAccountLifecycleRepository.class);
         rememberMeService = mock(RememberMeService.class);
         filter = new SessionAuthenticationFilter(studentRepository, accountRepository, rememberMeService,
-                mock(StudentReconsentService.class));
+                mock(StudentReconsentService.class), lifecycleRepository);
         request = new MockHttpServletRequest();
         response = new MockHttpServletResponse();
         SecurityContextHolder.clearContext();
@@ -125,6 +128,7 @@ class SessionAuthenticationFilterTest {
     void active_guardian_account_stays_authenticated_without_requiring_any_particular_student_link() throws Exception {
         session("GUARDIAN");
         when(accountRepository.findById(42L)).thenReturn(Optional.of(Account.builder().id(42L).build()));
+        when(lifecycleRepository.isActiveSession(42L, 71L)).thenReturn(true);
 
         filter.doFilter(request, response, (req, res) -> {
             assertThat(SecurityContextHolder.getContext().getAuthentication().getAuthorities())
@@ -133,6 +137,30 @@ class SessionAuthenticationFilterTest {
         });
 
         verifyNoInteractions(studentRepository, rememberMeService);
+    }
+
+    @Test
+    void active_account_without_a_matching_guardian_generation_cannot_restore_an_old_session() throws Exception {
+        MockHttpSession session = session("GUARDIAN");
+        when(accountRepository.findById(42L)).thenReturn(Optional.of(Account.builder().id(42L).build()));
+        when(lifecycleRepository.isActiveSession(42L, 71L)).thenReturn(false);
+
+        filter.doFilter(request, response, assertUnauthenticated());
+
+        assertThat(session.getAttribute("guardianLifecycleId")).isNull();
+        verify(rememberMeService).clear(request, response);
+    }
+
+    @Test
+    void guardian_session_without_a_generation_is_not_silently_migrated() throws Exception {
+        MockHttpSession session = session("GUARDIAN");
+        session.removeAttribute("guardianLifecycleId");
+        when(accountRepository.findById(42L)).thenReturn(Optional.of(Account.builder().id(42L).build()));
+
+        filter.doFilter(request, response, assertUnauthenticated());
+
+        assertThat(session.getAttribute("userId")).isNull();
+        verify(rememberMeService).clear(request, response);
     }
 
     @ParameterizedTest
@@ -200,6 +228,7 @@ class SessionAuthenticationFilterTest {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("userId", 42L);
         session.setAttribute("userRole", role);
+        if ("GUARDIAN".equals(role)) session.setAttribute("guardianLifecycleId", 71L);
         session.setAttribute("userName", "로그인 사용자");
         request.setSession(session);
         return session;

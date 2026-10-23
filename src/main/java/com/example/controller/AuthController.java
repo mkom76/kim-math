@@ -21,6 +21,7 @@ import com.example.service.StudentUiPolicyService;
 import com.example.service.StudentClassContextService;
 import com.example.service.StudentClassEnrollmentService;
 import com.example.service.StudentReconsentService;
+import com.example.service.GuardianPrivacyOperatorService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -55,6 +56,7 @@ public class AuthController {
     private final StudentClassContextService studentClassContextService;
     private final StudentClassEnrollmentService studentClassEnrollmentService;
     private final StudentReconsentService studentReconsentService;
+    private final GuardianPrivacyOperatorService guardianPrivacyOperatorService;
 
     @Value("${app.consent.parent-required:false}")
     private boolean parentConsentRequired;
@@ -199,6 +201,7 @@ public class AuthController {
 
         return ResponseEntity.ok(AuthResponse.builder()
                 .userId(teacher.getId())
+                .guardianPrivacyOperator(guardianPrivacyOperatorService.isOperatorTeacher(teacher.getId()))
                 .name(teacher.getName())
                 .role("TEACHER")
                 .memberships(memberships)
@@ -295,6 +298,7 @@ public class AuthController {
                 .role(userRole);
 
         if ("TEACHER".equals(userRole)) {
+            builder.guardianPrivacyOperator(guardianPrivacyOperatorService.isOperator());
             builder.memberships(membershipService.getMembershipsForTeacher(userId));
             Long activeAcademyId = (Long) session.getAttribute("activeAcademyId");
             String activeRole = (String) session.getAttribute("activeRole");

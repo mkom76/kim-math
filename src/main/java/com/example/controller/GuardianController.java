@@ -56,7 +56,9 @@ public class GuardianController {
     @DeleteMapping("/students/{studentId}")
     @PreAuthorize("hasRole('GUARDIAN')")
     public ResponseEntity<Void> unlink(@PathVariable Long studentId, HttpSession session) {
-        readService.unlink(accountId(session), studentId);
+        Object generation = session.getAttribute("guardianLifecycleId");
+        if (!(generation instanceof Long lifecycleId)) throw new SecurityException("보호자 재로그인이 필요합니다.");
+        readService.unlink(accountId(session), studentId, lifecycleId);
         return ResponseEntity.noContent().build();
     }
 

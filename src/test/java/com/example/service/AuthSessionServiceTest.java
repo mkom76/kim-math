@@ -79,10 +79,11 @@ class AuthSessionServiceTest {
     void guardianLoginClearsStudentClassTeacherTenantAndPendingOAuth() {
         MockHttpSession session = previousRoleSession();
 
-        service.bindGuardian(session, 8L, "보호자");
+        service.bindGuardian(session, 8L, "보호자", 18L);
 
         assertThat(session.getAttribute("userRole")).isEqualTo("GUARDIAN");
         assertThat(session.getAttribute("userId")).isEqualTo(8L);
+        assertThat(session.getAttribute("guardianLifecycleId")).isEqualTo(18L);
         assertNoStudentOrTeacherContext(session);
         assertNoPendingOAuth(session);
     }

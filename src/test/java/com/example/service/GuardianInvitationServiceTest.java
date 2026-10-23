@@ -30,12 +30,13 @@ class GuardianInvitationServiceTest {
     @Mock GuardianInvitationRepository repository;
     @Mock StudentGuardianLinkRepository linkRepository;
     @Mock StudentRepository studentRepository;
+    @Mock GuardianLifecycleService lifecycleService;
 
     @Test
     void storesOnlyHashOfOneTimeInvitation() {
         KakaoAuthProperties kakao = new KakaoAuthProperties();
         GuardianInvitationService service = new GuardianInvitationService(repository,
-                new GuardianSignupProperties(), kakao, linkRepository, studentRepository);
+                new GuardianSignupProperties(), kakao, linkRepository, studentRepository, lifecycleService);
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("userRole", "STUDENT");
         session.setAttribute("userId", 4L);
@@ -55,7 +56,7 @@ class GuardianInvitationServiceTest {
     @Test
     void staleDeletedStudentSessionCannotCreateOrRevokeGuardianLinks() {
         GuardianInvitationService service = new GuardianInvitationService(repository,
-                new GuardianSignupProperties(), new KakaoAuthProperties(), linkRepository, studentRepository);
+                new GuardianSignupProperties(), new KakaoAuthProperties(), linkRepository, studentRepository, lifecycleService);
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("userRole", "STUDENT");
         session.setAttribute("userId", 4L);
@@ -70,7 +71,7 @@ class GuardianInvitationServiceTest {
     @Test
     void inactiveStudentSessionCannotCreateInvitation() {
         GuardianInvitationService service = new GuardianInvitationService(repository,
-                new GuardianSignupProperties(), new KakaoAuthProperties(), linkRepository, studentRepository);
+                new GuardianSignupProperties(), new KakaoAuthProperties(), linkRepository, studentRepository, lifecycleService);
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("userRole", "STUDENT");
         session.setAttribute("userId", 4L);
@@ -84,19 +85,22 @@ class GuardianInvitationServiceTest {
     @Test
     void revokingGuardianAccessAlsoInvalidatesOutstandingInvitations() {
         GuardianInvitationService service = new GuardianInvitationService(repository,
-                new GuardianSignupProperties(), new KakaoAuthProperties(), linkRepository, studentRepository);
+                new GuardianSignupProperties(), new KakaoAuthProperties(), linkRepository, studentRepository, lifecycleService);
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("userRole", "STUDENT");
         session.setAttribute("userId", 4L);
         StudentGuardianLink link = StudentGuardianLink.builder().id(2L).studentId(4L)
                 .guardianAccountId(9L).status(GuardianLinkStatus.ACTIVE).build();
         when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(Student.builder().id(4L).build()));
-        when(linkRepository.findByStudentIdAndStatus(4L, GuardianLinkStatus.ACTIVE)).thenReturn(List.of(link));
+        when(linkRepository.findGuardianAccountIdsByStudentIdAndStatus(4L, GuardianLinkStatus.ACTIVE)).thenReturn(List.of(9L));
+        when(linkRepository.findLockedByGuardianAccountIdAndStudentId(9L, 4L)).thenReturn(Optional.of(link));
 
         service.revokeStudentLinks(session);
 
         assertThat(link.getStatus()).isEqualTo(GuardianLinkStatus.REVOKED);
-        verify(linkRepository).saveAll(List.of(link));
+        verify(linkRepository).saveAllAndFlush(List.of(link));
+        verify(lifecycleService).lockAccounts(List.of(9L));
+        verify(lifecycleService).disconnected(eq(List.of(9L)), any(java.time.LocalDateTime.class));
         verify(repository).revokeUnusedByStudentId(eq(4L), any(java.time.LocalDateTime.class));
     }
 }

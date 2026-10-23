@@ -23,6 +23,7 @@ public class GuardianReadService {
     private final StudentHomeworkRepository homeworkRepository;
     private final StudentSubmissionRepository submissionRepository;
     private final StudentClassEnrollmentService enrollmentService;
+    private final GuardianLifecycleService guardianLifecycleService;
 
     public GuardianReadService(AccountRepository accountRepository,
                                StudentGuardianLinkRepository linkRepository,
@@ -30,7 +31,8 @@ public class GuardianReadService {
                                StudentLessonRepository lessonRepository,
                                StudentHomeworkRepository homeworkRepository,
                                StudentSubmissionRepository submissionRepository,
-                               StudentClassEnrollmentService enrollmentService) {
+                               StudentClassEnrollmentService enrollmentService,
+                               GuardianLifecycleService guardianLifecycleService) {
         this.accountRepository = accountRepository;
         this.linkRepository = linkRepository;
         this.studentRepository = studentRepository;
@@ -38,6 +40,7 @@ public class GuardianReadService {
         this.homeworkRepository = homeworkRepository;
         this.submissionRepository = submissionRepository;
         this.enrollmentService = enrollmentService;
+        this.guardianLifecycleService = guardianLifecycleService;
     }
 
     @Transactional(readOnly = true)
@@ -93,16 +96,19 @@ public class GuardianReadService {
     }
 
     @Transactional
-    public void unlink(Long guardianAccountId, Long studentId) {
+    public void unlink(Long guardianAccountId, Long studentId, Long lifecycleId) {
         requireActiveGuardian(guardianAccountId);
         // Serialize with merge/signup before loading a mutable link. Otherwise a
         // stale full-row update could restore the deleted source student_id.
         studentRepository.findLockedById(studentId)
                 .orElseThrow(() -> new SecurityException("학생 연결을 찾을 수 없습니다."));
-        StudentGuardianLink link = linkRepository.findByGuardianAccountIdAndStudentId(guardianAccountId, studentId)
+        guardianLifecycleService.assertCurrent(guardianAccountId, lifecycleId);
+        StudentGuardianLink link = linkRepository.findLockedByGuardianAccountIdAndStudentId(guardianAccountId, studentId)
                 .orElseThrow(() -> new SecurityException("학생 연결을 찾을 수 없습니다."));
+        if (link.getStatus() != GuardianLinkStatus.ACTIVE) return;
         link.setStatus(GuardianLinkStatus.REVOKED);
-        linkRepository.save(link);
+        linkRepository.saveAndFlush(link);
+        guardianLifecycleService.disconnected(List.of(guardianAccountId), java.time.LocalDateTime.now());
     }
 
     private void requireActiveGuardian(Long guardianAccountId) {

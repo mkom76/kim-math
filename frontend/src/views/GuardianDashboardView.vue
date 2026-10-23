@@ -4,11 +4,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import {
   guardianAPI,
+  guardianAccountAPI,
+  type GuardianAccountStatus,
   type GuardianStudentOverview,
   type GuardianStudentSummary,
 } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { GUARDIAN_RETENTION } from '@/consents/guardianRetention'
+import GuardianPrivacyDialog from '@/components/GuardianPrivacyDialog.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -17,6 +20,11 @@ const detailLoading = ref(false)
 const students = ref<GuardianStudentSummary[]>([])
 const selectedId = ref<number>()
 const overview = ref<GuardianStudentOverview>()
+const accountStatus = ref<GuardianAccountStatus | null>(null)
+const accountLoading = ref(false)
+const activityLoading = ref(false)
+const showWithdrawal = ref(false)
+const accountError = ref('')
 const classes = ref<GuardianStudentOverview['classes']>([])
 const selectedClassId = ref<number>()
 const selectedStudent = computed(() =>
@@ -26,8 +34,10 @@ const selectedClass = computed(() =>
   classes.value.find((membership) => membership.classId === selectedClassId.value),
 )
 let overviewRequest = 0
+let accountRequest = 0
 
-const selectStudent = async (id: number, classId?: number) => {
+const selectStudent = async (id: number, classId?: number, userInitiated = false) => {
+  if (userInitiated) void recordActivity()
   const request = ++overviewRequest
   if (selectedId.value !== id) classes.value = []
   selectedId.value = id
@@ -49,14 +59,16 @@ const selectStudent = async (id: number, classId?: number) => {
 
 const selectClass = (event: Event) => {
   if (selectedId.value)
-    void selectStudent(selectedId.value, Number((event.target as HTMLSelectElement).value))
+    void selectStudent(selectedId.value, Number((event.target as HTMLSelectElement).value), true)
 }
 
 onUnmounted(() => {
   overviewRequest++
+  accountRequest++
 })
 
 onMounted(async () => {
+  void loadAccountStatus()
   try {
     students.value = (await guardianAPI.getStudents()).data
     if (students.value[0]) await selectStudent(students.value[0].id)
@@ -67,9 +79,41 @@ onMounted(async () => {
   }
 })
 
+async function loadAccountStatus() {
+  const request = ++accountRequest
+  accountLoading.value = true
+  accountError.value = ''
+  try {
+    const { data } = await guardianAccountAPI.getStatus()
+    if (request === accountRequest) accountStatus.value = data
+  } catch {
+    if (request === accountRequest) accountError.value = '계정 보유 상태를 불러오지 못했습니다.'
+  } finally { if (request === accountRequest) accountLoading.value = false }
+}
+
+async function recordActivity() {
+  if (activityLoading.value) return
+  const request = ++accountRequest
+  accountLoading.value = false
+  activityLoading.value = true
+  accountError.value = ''
+  try {
+    const { data } = await guardianAccountAPI.recordActivity()
+    if (request === accountRequest) accountStatus.value = data
+  } catch {
+    if (request === accountRequest) accountError.value = '이용 기록을 저장하지 못했습니다. 계정 계속 이용을 다시 눌러 주세요.'
+  } finally { activityLoading.value = false }
+}
+
 const logout = async () => {
   await authStore.logout()
   await router.replace('/login')
+}
+
+const afterWithdrawal = async () => {
+  // The server revokes this guardian session even when another role keeps the account.
+  try { await authStore.logout() } catch { await authStore.clearLocalSession() }
+  finally { await router.replace('/login') }
 }
 
 const unlink = async () => {
@@ -88,6 +132,7 @@ const unlink = async () => {
     ElMessage.error('학생 연결을 해제하지 못했습니다.')
     return
   }
+  void loadAccountStatus()
   overviewRequest++
   students.value = students.value.filter((student) => student.id !== studentId)
   selectedId.value = undefined
@@ -125,7 +170,7 @@ const attendanceLabel = (status?: string) =>
           v-for="student in students"
           :key="student.id"
           :type="selectedId === student.id ? 'primary' : 'default'"
-          @click="selectStudent(student.id)"
+          @click="selectStudent(student.id, undefined, true)"
           >{{ student.name }}</el-button
         >
       </div>
@@ -162,7 +207,7 @@ const attendanceLabel = (status?: string) =>
       </div>
       <div v-else-if="!overview" class="detail-state">
         <p>학습 정보를 불러오지 못했습니다.</p>
-        <el-button size="small" @click="selectedId && selectStudent(selectedId, selectedClassId)"
+        <el-button size="small" @click="selectedId && selectStudent(selectedId, selectedClassId, true)"
           >다시 시도</el-button
         >
       </div>
@@ -227,6 +272,22 @@ const attendanceLabel = (status?: string) =>
         </section>
       </template>
     </template>
+    <section class="account-settings" aria-label="보호자 계정 관리" v-loading="accountLoading">
+      <h2>보호자 계정</h2>
+      <p v-if="accountError" role="alert">{{ accountError }}</p>
+      <template v-if="accountStatus">
+        <p v-if="accountStatus.activeLinkCount > 0">학생 연결 {{ accountStatus.activeLinkCount }}건이 있어 계정을 유지합니다.</p>
+        <p v-else-if="accountStatus.purgeAfter">연결과 이용이 없으면 {{ new Date(accountStatus.purgeAfter).toLocaleDateString('ko-KR') }}부터 보유기간 만료 대상입니다.</p>
+        <p v-else>보유기간 기준 시각을 확인하고 있습니다. 필요한 경우 운영자에게 문의해 주세요.</p>
+        <p>학생 연결 해제와 보호자 탈퇴는 다릅니다. 화면을 자동으로 불러오는 것만으로는 보유기간이 연장되지 않습니다.</p>
+        <div class="account-actions">
+          <el-button :disabled="activityLoading || accountLoading" :loading="activityLoading" data-test="guardian-continue" @click="recordActivity">계정 계속 이용</el-button>
+          <el-button :disabled="activityLoading || accountLoading" data-test="guardian-withdraw" @click="showWithdrawal = true">보호자 탈퇴</el-button>
+        </div>
+      </template>
+      <el-button v-if="accountError" :disabled="accountLoading" data-test="guardian-status-retry" @click="loadAccountStatus">보유 상태 다시 확인</el-button>
+    </section>
+    <GuardianPrivacyDialog v-model:visible="showWithdrawal" :account="accountStatus" @completed="afterWithdrawal" />
   </main>
 </template>
 
@@ -237,6 +298,10 @@ const attendanceLabel = (status?: string) =>
   margin: 0 auto;
   padding: 28px 18px 60px;
 }
+.account-settings { margin-top: 40px; border-top: 1px solid var(--el-border-color-lighter); padding-top: 20px; }
+.account-settings h2 { font-size: 16px; }
+.account-settings p { color: var(--el-text-color-secondary); font-size: 13px; line-height: 1.7; }
+.account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 header {
   display: flex;
   justify-content: space-between;

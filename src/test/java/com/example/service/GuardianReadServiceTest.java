@@ -2,6 +2,7 @@ package com.example.service;
 
 import com.example.dto.StudentClassMembershipDto;
 import com.example.entity.*;
+import com.example.exception.ForbiddenException;
 import com.example.repository.AccountRepository;
 import com.example.repository.StudentGuardianLinkRepository;
 import com.example.repository.StudentHomeworkRepository;
@@ -30,12 +31,13 @@ class GuardianReadServiceTest {
     @Mock StudentHomeworkRepository homeworkRepository;
     @Mock StudentSubmissionRepository submissionRepository;
     @Mock StudentClassEnrollmentService enrollmentService;
+    @Mock GuardianLifecycleService lifecycleService;
     private GuardianReadService service;
 
     @BeforeEach
     void setUp() {
         service = new GuardianReadService(accountRepository, linkRepository, studentRepository,
-                lessonRepository, homeworkRepository, submissionRepository, enrollmentService);
+                lessonRepository, homeworkRepository, submissionRepository, enrollmentService, lifecycleService);
     }
 
     @Test
@@ -148,7 +150,7 @@ class GuardianReadServiceTest {
 
         assertThatThrownBy(() -> service.students(9L)).isInstanceOf(SecurityException.class);
         assertThatThrownBy(() -> service.overview(9L, 4L, 20L)).isInstanceOf(SecurityException.class);
-        assertThatThrownBy(() -> service.unlink(9L, 4L)).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> service.unlink(9L, 4L, 71L)).isInstanceOf(SecurityException.class);
         verifyNoInteractions(linkRepository, studentRepository, enrollmentService,
                 lessonRepository, homeworkRepository, submissionRepository);
     }
@@ -231,14 +233,16 @@ class GuardianReadServiceTest {
         when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(Student.builder().id(4L).build()));
         StudentGuardianLink link = StudentGuardianLink.builder().studentId(4L).guardianAccountId(9L)
                 .status(GuardianLinkStatus.ACTIVE).build();
-        when(linkRepository.findByGuardianAccountIdAndStudentId(9L, 4L)).thenReturn(Optional.of(link));
+        when(linkRepository.findLockedByGuardianAccountIdAndStudentId(9L, 4L)).thenReturn(Optional.of(link));
 
-        service.unlink(9L, 4L);
+        service.unlink(9L, 4L, 71L);
 
-        var order = inOrder(studentRepository, linkRepository);
+        var order = inOrder(studentRepository, lifecycleService, linkRepository);
         order.verify(studentRepository).findLockedById(4L);
-        order.verify(linkRepository).findByGuardianAccountIdAndStudentId(9L, 4L);
-        order.verify(linkRepository).save(link);
+        order.verify(lifecycleService).assertCurrent(9L, 71L);
+        order.verify(linkRepository).findLockedByGuardianAccountIdAndStudentId(9L, 4L);
+        order.verify(linkRepository).saveAndFlush(link);
+        verify(lifecycleService).disconnected(eq(List.of(9L)), any(java.time.LocalDateTime.class));
         assertThat(link.getStatus()).isEqualTo(GuardianLinkStatus.REVOKED);
     }
 
@@ -247,8 +251,21 @@ class GuardianReadServiceTest {
         activeGuardian();
         when(studentRepository.findLockedById(4L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.unlink(9L, 4L)).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> service.unlink(9L, 4L, 71L)).isInstanceOf(SecurityException.class);
         verifyNoInteractions(linkRepository);
+    }
+
+    @Test
+    void delayed_old_guardian_generation_cannot_unlink_a_recreated_roles_student() {
+        activeGuardian();
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(Student.builder().id(4L).build()));
+        doThrow(new ForbiddenException("보호자 역할이 변경되었습니다"))
+                .when(lifecycleService).assertCurrent(9L, 70L);
+
+        assertThatThrownBy(() -> service.unlink(9L, 4L, 70L)).isInstanceOf(ForbiddenException.class);
+
+        verifyNoInteractions(linkRepository);
+        verify(lifecycleService, never()).disconnected(any(), any());
     }
 
     private void activeGuardian() {

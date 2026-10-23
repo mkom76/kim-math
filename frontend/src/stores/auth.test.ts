@@ -47,4 +47,31 @@ describe('auth student policy state', () => {
     expect(store.studentConsentRequired).toBe(false)
     expect(clearCredential).toHaveBeenCalledOnce()
   })
+
+  it('hydrates operator permission only for teachers and clears it on logout', async () => {
+    const store = useAuthStore()
+    getCurrentUser.mockResolvedValue({ data: { role: 'TEACHER', guardianPrivacyOperator: true } })
+    await store.loadCurrentUser()
+    expect(store.guardianPrivacyOperator).toBe(true)
+    await store.logout()
+    expect(store.guardianPrivacyOperator).toBe(false)
+  })
+
+  it.each(['STUDENT', 'GUARDIAN', undefined])('rejects a stale operator flag for %s', async role => {
+    const store = useAuthStore()
+    getCurrentUser.mockResolvedValue({ data: { role, guardianPrivacyOperator: true } })
+    await store.loadCurrentUser()
+    expect(store.guardianPrivacyOperator).toBe(false)
+  })
+
+  it('can clear a successfully deleted guardian session locally without another server request', async () => {
+    const store = useAuthStore()
+    store.userId = 12
+    store.role = 'GUARDIAN'
+    await store.clearLocalSession()
+    expect(store.userId).toBeNull()
+    expect(store.role).toBeNull()
+    expect(clearCredential).toHaveBeenCalledOnce()
+    expect(logout).not.toHaveBeenCalled()
+  })
 })

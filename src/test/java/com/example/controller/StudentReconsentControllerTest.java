@@ -1,6 +1,9 @@
 package com.example.controller;
 
 import com.example.entity.Account;
+import com.example.entity.AccountPersona;
+import com.example.entity.AccountPersonaGrant;
+import com.example.entity.GuardianAccountLifecycle;
 import com.example.entity.Academy;
 import com.example.entity.AcademyClass;
 import com.example.entity.Student;
@@ -57,6 +60,7 @@ class StudentReconsentControllerTest {
     private Student otherStudent;
     private Teacher teacher;
     private Account guardian;
+    private GuardianAccountLifecycle guardianLifecycle;
 
     @BeforeEach
     void setUp() {
@@ -70,6 +74,10 @@ class StudentReconsentControllerTest {
         em.persist(teacher);
         guardian = Account.builder().build();
         em.persist(guardian);
+        em.persist(AccountPersonaGrant.builder().account(guardian).persona(AccountPersona.GUARDIAN).build());
+        guardianLifecycle = GuardianAccountLifecycle.builder().accountId(guardian.getId())
+                .lastUsedAt(LocalDateTime.now()).build();
+        em.persist(guardianLifecycle);
         em.flush();
     }
 
@@ -415,6 +423,7 @@ class StudentReconsentControllerTest {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("userId", userId);
         session.setAttribute("userRole", role);
+        if ("GUARDIAN".equals(role)) session.setAttribute("guardianLifecycleId", guardianLifecycle.getId());
         session.setAttribute("userName", "재동의 경계 테스트");
         return session;
     }

@@ -4,6 +4,7 @@ import com.example.config.KakaoAuthProperties;
 import com.example.entity.*;
 import com.example.repository.*;
 import com.example.service.AuthSessionService;
+import com.example.service.GuardianLifecycleService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.stereotype.Service;
@@ -48,6 +49,7 @@ public class KakaoAuthService {
     private final StudentGuardianLinkRepository guardianLinkRepository;
     private final AuthSessionService authSessionService;
     private final KakaoUnlinkService kakaoUnlinkService;
+    private final GuardianLifecycleService guardianLifecycleService;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public KakaoAuthService(KakaoAuthProperties properties,
@@ -61,7 +63,8 @@ public class KakaoAuthService {
                             TeacherAcademyRepository membershipRepository,
                             StudentGuardianLinkRepository guardianLinkRepository,
                             AuthSessionService authSessionService,
-                            KakaoUnlinkService kakaoUnlinkService) {
+                            KakaoUnlinkService kakaoUnlinkService,
+                            GuardianLifecycleService guardianLifecycleService) {
         this.properties = properties;
         this.tokenClient = tokenClient;
         this.idTokenVerifier = idTokenVerifier;
@@ -74,6 +77,7 @@ public class KakaoAuthService {
         this.guardianLinkRepository = guardianLinkRepository;
         this.authSessionService = authSessionService;
         this.kakaoUnlinkService = kakaoUnlinkService;
+        this.guardianLifecycleService = guardianLifecycleService;
     }
 
     public String startLogin(HttpServletRequest request) {
@@ -348,10 +352,12 @@ public class KakaoAuthService {
         OAuthIdentity identity = identityRepository
                 .findByProviderAndProviderSubject(OAuthProvider.KAKAO, subject).orElse(null);
         if (identity == null) return false;
-        Account account = identity.getAccount();
+        Account account = accountRepository.findLockedById(identity.getAccount().getId())
+                .orElseThrow(() -> new KakaoAuthException("ACCOUNT_NOT_FOUND", "연결 계정을 찾을 수 없습니다."));
         assertActive(account);
         if (!personaRepository.existsByAccount_IdAndPersona(account.getId(), AccountPersona.GUARDIAN)) return false;
         LocalDateTime now = LocalDateTime.now();
+        var lifecycle = guardianLifecycleService.registerUse(account, now);
         account.setLastLoginAt(now);
         identity.setLastUsedAt(now);
         accountRepository.save(account);
@@ -360,7 +366,8 @@ public class KakaoAuthService {
                 .findByGuardianAccountIdAndStatus(account.getId(), GuardianLinkStatus.ACTIVE).stream()
                 .findFirst().flatMap(link -> studentRepository.findById(link.getStudentId()))
                 .map(Student::getParentName).orElse("보호자");
-        authSessionService.bindGuardian(authSessionService.startAuthenticatedSession(request), account.getId(), displayName);
+        authSessionService.bindGuardian(authSessionService.startAuthenticatedSession(request), account.getId(), displayName,
+                lifecycle.getId());
         return true;
     }
 

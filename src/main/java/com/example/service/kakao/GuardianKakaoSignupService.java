@@ -7,6 +7,7 @@ import com.example.entity.*;
 import com.example.repository.*;
 import com.example.service.AuthSessionService;
 import com.example.service.GuardianInvitationService;
+import com.example.service.GuardianLifecycleService;
 import com.example.service.StudentBulkService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
@@ -29,6 +30,7 @@ public class GuardianKakaoSignupService {
     private final AccountConsentRepository consentRepository;
     private final AuthSessionService authSessionService;
     private final KakaoUnlinkService kakaoUnlinkService;
+    private final GuardianLifecycleService guardianLifecycleService;
 
     public GuardianKakaoSignupService(KakaoAuthService kakaoAuthService,
                                       GuardianSignupProperties properties,
@@ -40,7 +42,8 @@ public class GuardianKakaoSignupService {
                                       AccountPersonaGrantRepository personaRepository,
                                       AccountConsentRepository consentRepository,
                                       AuthSessionService authSessionService,
-                                      KakaoUnlinkService kakaoUnlinkService) {
+                                      KakaoUnlinkService kakaoUnlinkService,
+                                      GuardianLifecycleService guardianLifecycleService) {
         this.kakaoAuthService = kakaoAuthService;
         this.properties = properties;
         this.invitationRepository = invitationRepository;
@@ -52,6 +55,7 @@ public class GuardianKakaoSignupService {
         this.consentRepository = consentRepository;
         this.authSessionService = authSessionService;
         this.kakaoUnlinkService = kakaoUnlinkService;
+        this.guardianLifecycleService = guardianLifecycleService;
     }
 
     public SignupStatus status(HttpSession session) {
@@ -106,7 +110,7 @@ public class GuardianKakaoSignupService {
         kakaoUnlinkService.assertNotPending(pending.subject());
 
         StudentGuardianLink link = linkRepository
-                .findByGuardianAccountIdAndStudentId(account.getId(), student.getId())
+                .findLockedByGuardianAccountIdAndStudentId(account.getId(), student.getId())
                 .orElseGet(() -> StudentGuardianLink.builder()
                         .guardianAccountId(account.getId()).studentId(student.getId()).build());
         link.setStatus(GuardianLinkStatus.ACTIVE);
@@ -127,8 +131,10 @@ public class GuardianKakaoSignupService {
         invitation.setUsedAt(now);
         invitationRepository.save(invitation);
 
+        var lifecycle = guardianLifecycleService.registerUse(account, now);
         kakaoAuthService.clearPendingGuardianSignup(session);
-        authSessionService.bindGuardian(authSessionService.startAuthenticatedSession(http), account.getId(), student.getParentName());
+        authSessionService.bindGuardian(authSessionService.startAuthenticatedSession(http), account.getId(), student.getParentName(),
+                lifecycle.getId());
         return AuthResponse.builder().userId(account.getId()).name(student.getParentName())
                 .role("GUARDIAN").message("보호자 계정 연결이 완료되었습니다.").build();
     }

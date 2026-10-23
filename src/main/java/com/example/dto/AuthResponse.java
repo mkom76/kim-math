@@ -24,4 +24,5 @@ public class AuthResponse {
     private Long activeStudentClassId;
     private Boolean studentClassReadOnly;
     private Boolean studentConsentRequired;
+    private Boolean guardianPrivacyOperator;
 }

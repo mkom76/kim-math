@@ -33,7 +33,8 @@ public class KakaoUnlinkJob {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "academy_id", nullable = false)
+    /** Null means service-operator scope, never a wildcard for academy administrators. */
+    @Column(name = "academy_id")
     private Long academyId;
 
     @Column(name = "provider_subject", nullable = false, length = 191)

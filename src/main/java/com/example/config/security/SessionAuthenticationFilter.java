@@ -4,6 +4,7 @@ import com.example.entity.AccountStatus;
 import com.example.entity.StudentStatus;
 import com.example.entity.TeacherAcademyRole;
 import com.example.repository.AccountRepository;
+import com.example.repository.GuardianAccountLifecycleRepository;
 import com.example.repository.StudentRepository;
 import com.example.service.RememberMeService;
 import com.example.service.StudentReconsentService;
@@ -31,6 +32,7 @@ public class SessionAuthenticationFilter extends OncePerRequestFilter {
     private final AccountRepository accountRepository;
     private final RememberMeService rememberMeService;
     private final StudentReconsentService studentReconsentService;
+    private final GuardianAccountLifecycleRepository guardianLifecycles;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
@@ -47,7 +49,7 @@ public class SessionAuthenticationFilter extends OncePerRequestFilter {
                 Long userId = (Long) session.getAttribute("userId");
                 String userRole = (String) session.getAttribute("userRole");
 
-                if ((userId != null || userRole != null) && !isActiveIdentity(userId, userRole)) {
+                if ((userId != null || userRole != null) && !isActiveIdentity(userId, userRole, session)) {
                     clearAuthentication(session);
                     rememberMeService.clear(request, response);
                     filterChain.doFilter(request, response);
@@ -120,7 +122,7 @@ public class SessionAuthenticationFilter extends OncePerRequestFilter {
                 || path.equals("/error");
     }
 
-    private boolean isActiveIdentity(Long userId, String userRole) {
+    private boolean isActiveIdentity(Long userId, String userRole, HttpSession session) {
         if (userId == null || userRole == null) {
             return false;
         }
@@ -130,7 +132,8 @@ public class SessionAuthenticationFilter extends OncePerRequestFilter {
                     .isPresent();
             case "GUARDIAN" -> accountRepository.findById(userId)
                     .filter(account -> account.getStatus() == AccountStatus.ACTIVE)
-                    .isPresent();
+                    .isPresent() && session.getAttribute("guardianLifecycleId") instanceof Long lifecycleId
+                    && guardianLifecycles.isActiveSession(userId, lifecycleId);
             case "TEACHER" -> true;
             default -> false;
         };
@@ -140,6 +143,7 @@ public class SessionAuthenticationFilter extends OncePerRequestFilter {
         // Do not invalidate the whole session: CSRF tokens and an in-progress Kakao
         // signup belong to a new authentication flow and must remain usable.
         for (String name : List.of("userId", "userRole", "userName", "activeAcademyId", "activeRole",
+                "guardianLifecycleId",
                 "studentAcademyId", "activeStudentClassId", "activeStudentClassReadOnly",
                 HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY)) {
             session.removeAttribute(name);

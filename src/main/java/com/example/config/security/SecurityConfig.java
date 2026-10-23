@@ -2,6 +2,7 @@ package com.example.config.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.example.repository.AccountRepository;
+import com.example.repository.GuardianAccountLifecycleRepository;
 import com.example.repository.StudentRepository;
 import com.example.repository.TeacherRepository;
 import com.example.service.AuthSessionService;
@@ -53,6 +54,7 @@ public class SecurityConfig {
                                            StudentRepository studentRepository,
                                            AccountRepository accountRepository,
                                            StudentReconsentService studentReconsentService,
+                                           GuardianAccountLifecycleRepository guardianLifecycles,
                                            TeacherRepository teacherRepository) throws Exception {
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
@@ -71,6 +73,7 @@ public class SecurityConfig {
                 ).permitAll()
                 .requestMatchers("/actuator/health").permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ACADEMY_ADMIN")
+                .requestMatchers("/api/operator/**").hasAnyRole("TEACHER", "ACADEMY_ADMIN", "ASSISTANT")
                 .requestMatchers("/api/auth/me", "/api/auth/logout").authenticated()
                 .requestMatchers("/api/auth/student-consent", "/api/auth/student-consent/agree")
                     .hasRole("STUDENT")
@@ -89,7 +92,8 @@ public class SecurityConfig {
                             teacherRepository),
                     UsernamePasswordAuthenticationFilter.class)
             .addFilterAfter(new SessionAuthenticationFilter(
-                            studentRepository, accountRepository, rememberMeService, studentReconsentService),
+                            studentRepository, accountRepository, rememberMeService, studentReconsentService,
+                            guardianLifecycles),
                     RememberMeAuthenticationFilter.class)
             .exceptionHandling(ex -> ex
                 .authenticationEntryPoint((request, response, authException) -> {

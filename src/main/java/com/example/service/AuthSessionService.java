@@ -41,10 +41,12 @@ public class AuthSessionService {
         session.setAttribute("userName", teacher.getName());
     }
 
-    public void bindGuardian(HttpSession session, Long accountId, String displayName) {
+    public void bindGuardian(HttpSession session, Long accountId, String displayName, Long lifecycleId) {
         clearAuthenticationContext(session);
+        if (lifecycleId == null) throw new IllegalArgumentException("보호자 계정 보유 정보를 확인할 수 없습니다.");
         session.setAttribute("userId", accountId);
         session.setAttribute("userRole", "GUARDIAN");
+        session.setAttribute("guardianLifecycleId", lifecycleId);
         session.setAttribute("userName", displayName == null || displayName.isBlank() ? "보호자" : displayName);
     }
 
@@ -52,6 +54,7 @@ public class AuthSessionService {
         session.removeAttribute("userId");
         session.removeAttribute("userRole");
         session.removeAttribute("userName");
+        session.removeAttribute("guardianLifecycleId");
         session.removeAttribute("activeAcademyId");
         session.removeAttribute("activeRole");
         session.removeAttribute("studentAcademyId");

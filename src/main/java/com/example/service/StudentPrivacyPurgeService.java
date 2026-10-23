@@ -38,6 +38,8 @@ public class StudentPrivacyPurgeService {
             new Reference("submissionDetails", "시험 답안·문항별 평가", "student_submission_details",
                     "submission_id IN (SELECT id FROM student_submissions WHERE " + STUDENT_ROWS + ")"),
             new Reference("submissions", "시험 제출·성적", "student_submissions", STUDENT_ROWS),
+            new Reference("studentHomeworkClasses", "숙제 반 소속 이력", "student_homework_classes",
+                    "student_homework_id IN (SELECT id FROM student_homeworks WHERE " + STUDENT_ROWS + ")"),
             new Reference("homeworks", "숙제 기록", "student_homeworks", STUDENT_ROWS),
             new Reference("lessons", "출결·수업 피드백", "student_lessons", STUDENT_ROWS),
             new Reference("videoProgress", "영상 진도", "student_video_progress", STUDENT_ROWS),
@@ -74,6 +76,7 @@ public class StudentPrivacyPurgeService {
     private final NamedParameterJdbcTemplate jdbc;
     private final EntityManager entityManager;
     private final KakaoUnlinkService kakaoUnlinkService;
+    private final GuardianLifecycleService guardianLifecycleService;
 
     @Transactional(readOnly = true)
     public List<StudentDto> getExpiredStudents() {
@@ -111,6 +114,9 @@ public class StudentPrivacyPurgeService {
         if (request.reason() == StudentPrivacyPurgeReason.USER_REQUEST && !request.identityVerified()) {
             throw new IllegalArgumentException("학생 본인의 삭제 요청과 본인 확인을 먼저 확인해주세요");
         }
+        List<Long> guardianAccounts = jdbc.queryForList("SELECT DISTINCT guardian_account_id FROM student_guardian_links "
+                + "WHERE " + STUDENT_ROWS + " AND status = 'ACTIVE'", selection.parameters(), Long.class);
+        guardianLifecycleService.lockAccounts(guardianAccounts);
         entityManager.flush();
         // Do not trust a previous browser preview: rebuild eligibility and impact under the locks.
         Snapshot snapshot = snapshot(selection, request.reason(), LocalDateTime.now());
@@ -134,6 +140,8 @@ public class StudentPrivacyPurgeService {
                 throw new IllegalStateException("삭제 대상이 변경되었습니다. 새 미리보기를 확인해주세요");
             }
         }
+        guardianLifecycleService.disconnected(guardianAccounts, LocalDateTime.now());
+        entityManager.flush();
         entityManager.clear();
         return new StudentPrivacyPurgeResultDto(studentId, snapshot.preview().impacts(),
                 snapshot.preview().accountWillBeDeleted(), kakaoSubjects.size());
@@ -229,7 +237,8 @@ public class StudentPrivacyPurgeService {
     }
 
     private boolean accountHasOtherReferences(MapSqlParameterSource parameters) {
-        return count("account_personas", "account_id = :accountId AND persona <> 'STUDENT'", parameters) > 0
+        return count("guardian_account_lifecycles", "account_id = :accountId", parameters) > 0
+                || count("account_personas", "account_id = :accountId AND persona <> 'STUDENT'", parameters) > 0
                 || count("account_consents", "account_id = :accountId AND persona <> 'STUDENT'", parameters) > 0
                 || count("teachers", "account_id = :accountId", parameters) > 0
                 || count("students", "account_id = :accountId AND id <> :studentId", parameters) > 0

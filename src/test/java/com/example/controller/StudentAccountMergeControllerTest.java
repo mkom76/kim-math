@@ -302,6 +302,11 @@ class StudentAccountMergeControllerTest {
     void source_kakao_connection_and_guardians_move_but_unused_invites_are_revoked() throws Exception {
         Account studentAccount = persistAccount(AccountStatus.ACTIVE);
         Account guardianAccount = persistAccount(AccountStatus.ACTIVE);
+        LocalDateTime guardianLastUse = LocalDateTime.of(2026, 1, 1, 12, 0);
+        LocalDateTime guardianLastUnlink = guardianLastUse.minusDays(1);
+        com.example.entity.GuardianAccountLifecycle guardianLifetime = com.example.entity.GuardianAccountLifecycle.builder()
+                .accountId(guardianAccount.getId()).lastUsedAt(guardianLastUse).lastUnlinkedAt(guardianLastUnlink).build();
+        em.persist(guardianLifetime);
         em.find(Student.class, source.getId()).setAccountId(studentAccount.getId());
         OAuthIdentity identity = OAuthIdentity.builder().account(studentAccount)
                 .provider(OAuthProvider.KAKAO).providerSubject("merge-student-sub").build();
@@ -337,6 +342,10 @@ class StudentAccountMergeControllerTest {
                 .isEqualTo(studentAccount.getId());
         assertThat(em.find(StudentGuardianLink.class, link.getId()).getStudentId()).isEqualTo(target.getId());
         assertThat(em.find(StudentGuardianLink.class, link.getId()).getStatus()).isEqualTo(GuardianLinkStatus.ACTIVE);
+        assertThat(em.find(com.example.entity.GuardianAccountLifecycle.class, guardianLifetime.getId()).getLastUsedAt())
+                .isEqualTo(guardianLastUse);
+        assertThat(em.find(com.example.entity.GuardianAccountLifecycle.class, guardianLifetime.getId()).getLastUnlinkedAt())
+                .isEqualTo(guardianLastUnlink);
         assertThat(em.find(StudentConsent.class, consent.getId()).getStudentId()).isEqualTo(target.getId());
         assertThat(em.find(StudentConsent.class, consent.getId()).getAccountId()).isEqualTo(studentAccount.getId());
         assertThat(em.find(GuardianInvitation.class, unused.getId()).getStudentId()).isEqualTo(target.getId());

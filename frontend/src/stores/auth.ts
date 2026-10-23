@@ -18,6 +18,7 @@ export const useAuthStore = defineStore('auth', () => {
   const activeStudentClassId = ref<number | null>(null)
   const studentClassReadOnly = ref(false)
   const studentConsentRequired = ref(false)
+  const guardianPrivacyOperator = ref(false)
 
   const isAdmin = computed(() => activeRole.value === 'ACADEMY_ADMIN')
   const isAssistant = computed(() => activeRole.value === 'ASSISTANT')
@@ -42,6 +43,7 @@ export const useAuthStore = defineStore('auth', () => {
     activeStudentClassId.value = data.activeStudentClassId ?? null
     studentClassReadOnly.value = data.studentClassReadOnly ?? false
     studentConsentRequired.value = data.role === 'STUDENT' && (data.studentConsentRequired ?? false)
+    guardianPrivacyOperator.value = data.role === 'TEACHER' && (data.guardianPrivacyOperator ?? false)
     return data
   }
 
@@ -81,6 +83,11 @@ export const useAuthStore = defineStore('auth', () => {
     // Unregister push token first while the session is still valid.
     await unregisterPushToken()
     await authAPI.logout()
+    await clearLocalSession()
+  }
+
+  // A successful guardian withdrawal already invalidates the server session.
+  async function clearLocalSession() {
     userId.value = null
     name.value = ''
     role.value = null
@@ -92,6 +99,7 @@ export const useAuthStore = defineStore('auth', () => {
     activeStudentClassId.value = null
     studentClassReadOnly.value = false
     studentConsentRequired.value = false
+    guardianPrivacyOperator.value = false
     // localStorage.lastAcademyId는 유지 (다음 로그인 기본값)
     // Clear stored biometric quick-login credential — logout is the explicit
     // "switch user / hand off device" signal.
@@ -100,8 +108,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     userId, name, role, memberships, activeAcademyId, activeRole, studentUiDefaultMode,
-    studentClasses, activeStudentClassId, studentClassReadOnly, studentConsentRequired,
+    studentClasses, activeStudentClassId, studentClassReadOnly, studentConsentRequired, guardianPrivacyOperator,
     isAdmin, isAssistant, activeAcademy, activeStudentClass,
-    loadCurrentUser, ensureActiveAcademy, switchAcademy, switchStudentClass, logout
+    loadCurrentUser, ensureActiveAcademy, switchAcademy, switchStudentClass, logout, clearLocalSession
   }
 })

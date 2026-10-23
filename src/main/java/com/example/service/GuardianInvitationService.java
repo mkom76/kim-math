@@ -28,18 +28,21 @@ public class GuardianInvitationService {
     private final KakaoAuthProperties kakaoProperties;
     private final StudentGuardianLinkRepository linkRepository;
     private final StudentRepository studentRepository;
+    private final GuardianLifecycleService guardianLifecycleService;
     private final SecureRandom random = new SecureRandom();
 
     public GuardianInvitationService(GuardianInvitationRepository repository,
                                      GuardianSignupProperties properties,
                                      KakaoAuthProperties kakaoProperties,
                                      StudentGuardianLinkRepository linkRepository,
-                                     StudentRepository studentRepository) {
+                                     StudentRepository studentRepository,
+                                     GuardianLifecycleService guardianLifecycleService) {
         this.repository = repository;
         this.properties = properties;
         this.kakaoProperties = kakaoProperties;
         this.linkRepository = linkRepository;
         this.studentRepository = studentRepository;
+        this.guardianLifecycleService = guardianLifecycleService;
     }
 
     @Transactional
@@ -75,9 +78,20 @@ public class GuardianInvitationService {
     @Transactional
     public void revokeStudentLinks(HttpSession session) {
         Long studentId = requireActiveStudent(session, true).getId();
-        var links = linkRepository.findByStudentIdAndStatus(studentId, GuardianLinkStatus.ACTIVE);
-        links.forEach(link -> link.setStatus(GuardianLinkStatus.REVOKED));
-        linkRepository.saveAll(links);
+        var accountIds = linkRepository.findGuardianAccountIdsByStudentIdAndStatus(studentId, GuardianLinkStatus.ACTIVE);
+        guardianLifecycleService.lockAccounts(accountIds);
+        // Reload current relationship rows after the Account lock, not from an older snapshot.
+        var changed = new java.util.ArrayList<com.example.entity.StudentGuardianLink>();
+        for (Long accountId : accountIds) {
+            linkRepository.findLockedByGuardianAccountIdAndStudentId(accountId, studentId)
+                    .filter(link -> link.getStatus() == GuardianLinkStatus.ACTIVE).ifPresent(link -> {
+                        link.setStatus(GuardianLinkStatus.REVOKED);
+                        changed.add(link);
+                    });
+        }
+        linkRepository.saveAllAndFlush(changed);
+        guardianLifecycleService.disconnected(changed.stream()
+                .map(com.example.entity.StudentGuardianLink::getGuardianAccountId).distinct().toList(), LocalDateTime.now());
         repository.revokeUnusedByStudentId(studentId, LocalDateTime.now());
     }
 

@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth'
 import { usePinChange } from '@/composables/usePinChange'
 import { useStudentUiMode } from '@/composables/useStudentUiMode'
 import GuardianInviteCard from '@/components/GuardianInviteCard.vue'
+import OperatorGuardianPrivacyDialog from '@/components/OperatorGuardianPrivacyDialog.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -16,6 +17,7 @@ const { enablePreview, hasSeenPreview } = useStudentUiMode()
 const { loading, pinForm, pinLength, handleChangePIN } = usePinChange()
 const kakaoLinked = ref(false)
 const kakaoStatusLoading = ref(false)
+const showGuardianPrivacy = ref(false)
 
 const loadKakaoStatus = async () => {
   if (authStore.role !== 'TEACHER') return
@@ -131,6 +133,14 @@ const startPreview = async () => {
         <el-button @click="router.push('/privacy')">보기</el-button>
       </div>
     </el-card>
+
+    <el-card v-if="authStore.role === 'TEACHER' && authStore.guardianPrivacyOperator" data-test="guardian-privacy-operator" shadow="never" style="margin-bottom: 24px">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 16px">
+        <div><strong>서비스 운영자 · 보호자 개인정보</strong><p>학원 관리자 권한과 별개로 지정된 운영자만 서비스 전체의 만료 계정을 관리합니다.</p></div>
+        <el-button data-test="open-guardian-privacy" @click="showGuardianPrivacy = true">관리</el-button>
+      </div>
+    </el-card>
+    <OperatorGuardianPrivacyDialog v-if="authStore.role === 'TEACHER' && authStore.guardianPrivacyOperator" v-model:visible="showGuardianPrivacy" />
 
     <!-- PIN Change Card -->
     <el-card v-if="authStore.role === 'STUDENT' || authStore.role === 'TEACHER'" shadow="never">

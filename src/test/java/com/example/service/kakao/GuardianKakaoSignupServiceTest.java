@@ -7,6 +7,7 @@ import com.example.entity.*;
 import com.example.repository.*;
 import com.example.service.AuthSessionService;
 import com.example.service.GuardianInvitationService;
+import com.example.service.GuardianLifecycleService;
 import com.example.service.StudentClassContextService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,13 +40,14 @@ class GuardianKakaoSignupServiceTest {
 
     private GuardianKakaoSignupService service;
     @Mock KakaoUnlinkService kakaoUnlinkService;
+    @Mock GuardianLifecycleService guardianLifecycleService;
 
     @BeforeEach
     void setUp() {
         service = new GuardianKakaoSignupService(kakaoAuthService, new GuardianSignupProperties(),
                 invitationRepository, linkRepository, studentRepository, accountRepository,
                 identityRepository, personaRepository, consentRepository,
-                new AuthSessionService(studentClassContextService), kakaoUnlinkService);
+                new AuthSessionService(studentClassContextService), kakaoUnlinkService, guardianLifecycleService);
     }
 
     @Test
@@ -66,8 +68,10 @@ class GuardianKakaoSignupServiceTest {
         when(accountRepository.save(any(Account.class))).thenAnswer(invocationOnMock -> {
             Account account = invocationOnMock.getArgument(0); account.setId(9L); return account;
         });
-        when(linkRepository.findByGuardianAccountIdAndStudentId(9L, 4L)).thenReturn(Optional.empty());
+        when(linkRepository.findLockedByGuardianAccountIdAndStudentId(9L, 4L)).thenReturn(Optional.empty());
         when(personaRepository.existsByAccount_IdAndPersona(9L, AccountPersona.GUARDIAN)).thenReturn(false);
+        when(guardianLifecycleService.registerUse(any(Account.class), any())).thenReturn(
+                GuardianAccountLifecycle.builder().id(19L).accountId(9L).build());
 
         AuthResponse response = service.signup(new GuardianSignupRequest("5678", "guardian-v1", true), http);
 
@@ -126,8 +130,10 @@ class GuardianKakaoSignupServiceTest {
         when(identityRepository.findByProviderAndProviderSubject(OAuthProvider.KAKAO, "existing-subject"))
                 .thenReturn(Optional.of(identity));
         when(accountRepository.findLockedById(9L)).thenReturn(Optional.of(account));
-        when(linkRepository.findByGuardianAccountIdAndStudentId(9L, 4L)).thenReturn(Optional.of(existingLink));
+        when(linkRepository.findLockedByGuardianAccountIdAndStudentId(9L, 4L)).thenReturn(Optional.of(existingLink));
         when(personaRepository.existsByAccount_IdAndPersona(9L, AccountPersona.GUARDIAN)).thenReturn(true);
+        when(guardianLifecycleService.registerUse(any(Account.class), any())).thenReturn(
+                GuardianAccountLifecycle.builder().id(19L).accountId(9L).build());
 
         AuthResponse response = service.signup(new GuardianSignupRequest("5678", "guardian-v1", true), http);
 

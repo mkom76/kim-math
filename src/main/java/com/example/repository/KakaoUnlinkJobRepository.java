@@ -18,6 +18,8 @@ public interface KakaoUnlinkJobRepository extends JpaRepository<KakaoUnlinkJob, 
 
     List<KakaoUnlinkJob> findTop100ByAcademyIdOrderByCreatedAtAscIdAsc(Long academyId);
 
+    List<KakaoUnlinkJob> findTop100ByAcademyIdIsNullOrderByCreatedAtAscIdAsc();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select job from KakaoUnlinkJob job where job.id = :id")
     Optional<KakaoUnlinkJob> findLockedById(Long id);

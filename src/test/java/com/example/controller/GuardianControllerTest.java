@@ -34,6 +34,7 @@ class GuardianControllerTest {
     @PersistenceContext private EntityManager em;
 
     private Account guardian;
+    private GuardianAccountLifecycle guardianLifecycle;
     private Academy academy;
     private AcademyClass currentClass;
     private AcademyClass completedClass;
@@ -43,6 +44,10 @@ class GuardianControllerTest {
     void setUp() {
         guardian = Account.builder().build();
         em.persist(guardian);
+        em.persist(AccountPersonaGrant.builder().account(guardian).persona(AccountPersona.GUARDIAN).build());
+        guardianLifecycle = GuardianAccountLifecycle.builder().accountId(guardian.getId())
+                .lastUsedAt(LocalDateTime.now().minusDays(1).truncatedTo(java.time.temporal.ChronoUnit.MICROS)).build();
+        em.persist(guardianLifecycle);
         academy = Academy.builder().name("보호자 테스트 학원").build();
         em.persist(academy);
         currentClass = persistClass("현재반", academy);
@@ -124,7 +129,6 @@ class GuardianControllerTest {
         OAuthIdentity identity = OAuthIdentity.builder().account(account).provider(OAuthProvider.KAKAO)
                 .providerSubject("guardian-retained-after-unlink").build();
         em.persist(identity);
-        em.persist(AccountPersonaGrant.builder().account(account).persona(AccountPersona.GUARDIAN).build());
         flushAndClear();
         MockHttpSession session = guardianSession();
 
@@ -145,6 +149,54 @@ class GuardianControllerTest {
         mockMvc.perform(get("/api/auth/me").session(session))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("GUARDIAN"));
         assertThat(session.getAttribute("userId")).isEqualTo(guardian.getId());
+    }
+
+    @Test
+    void unlinking_one_of_multiple_students_does_not_start_retention_or_touch_last_use() throws Exception {
+        Student other = persistStudent("두 번째 학생", em.find(AcademyClass.class, currentClass.getId()));
+        persistLink(other);
+        LocalDateTime originalUse = guardianLifecycle.getLastUsedAt();
+        flushAndClear();
+
+        mockMvc.perform(delete("/api/guardian/students/{id}", student.getId()).session(guardianSession()).with(csrf()))
+                .andExpect(status().isNoContent());
+        flushAndClear();
+
+        GuardianAccountLifecycle value = em.find(GuardianAccountLifecycle.class, guardianLifecycle.getId());
+        assertThat(value.getLastUnlinkedAt()).isNull();
+        assertThat(value.getLastUsedAt()).isEqualTo(originalUse);
+    }
+
+    @Test
+    void repeated_unlink_does_not_extend_the_last_actual_disconnect_time() throws Exception {
+        mockMvc.perform(delete("/api/guardian/students/{id}", student.getId()).session(guardianSession()).with(csrf()))
+                .andExpect(status().isNoContent());
+        LocalDateTime actualDisconnect = LocalDateTime.of(2026, 10, 1, 12, 0);
+        em.find(GuardianAccountLifecycle.class, guardianLifecycle.getId()).setLastUnlinkedAt(actualDisconnect);
+        flushAndClear();
+
+        mockMvc.perform(delete("/api/guardian/students/{id}", student.getId()).session(guardianSession()).with(csrf()))
+                .andExpect(status().isNoContent());
+        flushAndClear();
+
+        assertThat(em.find(GuardianAccountLifecycle.class, guardianLifecycle.getId()).getLastUnlinkedAt())
+                .isEqualTo(actualDisconnect);
+    }
+
+    @Test
+    void student_revoking_all_guardians_records_the_disconnect_without_refreshing_guardian_use() throws Exception {
+        LocalDateTime originalUse = guardianLifecycle.getLastUsedAt();
+        MockHttpSession session = new MockHttpSession();
+        session.setAttribute("userId", student.getId());
+        session.setAttribute("userRole", "STUDENT");
+        session.setAttribute("studentAcademyId", academy.getId());
+
+        mockMvc.perform(delete("/api/guardian/links").session(session).with(csrf())).andExpect(status().isNoContent());
+        flushAndClear();
+
+        GuardianAccountLifecycle value = em.find(GuardianAccountLifecycle.class, guardianLifecycle.getId());
+        assertThat(value.getLastUnlinkedAt()).isAfter(LocalDateTime.now().minusMinutes(1));
+        assertThat(value.getLastUsedAt()).isEqualTo(originalUse);
     }
 
     @Test
@@ -249,6 +301,7 @@ class GuardianControllerTest {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("userId", guardian.getId());
         session.setAttribute("userRole", "GUARDIAN");
+        session.setAttribute("guardianLifecycleId", guardianLifecycle.getId());
         return session;
     }
 }

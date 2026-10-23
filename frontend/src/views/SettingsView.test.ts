@@ -21,10 +21,11 @@ vi.mock('@/api/client', () => ({
 
 const slotStub = { template: '<div><slot name="header"/><slot/></div>' }
 
-function mountAs(role: 'STUDENT' | 'TEACHER' | 'GUARDIAN') {
+function mountAs(role: 'STUDENT' | 'TEACHER' | 'GUARDIAN', operator = false) {
   const pinia = createPinia()
   const authStore = useAuthStore(pinia)
   authStore.role = role
+  authStore.guardianPrivacyOperator = operator
 
   return mount(SettingsView, {
     global: {
@@ -39,6 +40,7 @@ function mountAs(role: 'STUDENT' | 'TEACHER' | 'GUARDIAN') {
         ElAlert: slotStub,
         ElTag: true,
         GuardianInviteCard: true,
+        OperatorGuardianPrivacyDialog: true,
         Setting: true,
         MagicStick: true,
         ArrowRight: true,
@@ -72,5 +74,22 @@ describe('SettingsView', () => {
     expect(wrapper.text()).not.toContain('카카오 계정 연결')
     expect(wrapper.find('[data-test="feedback-prompt-settings"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('개인정보처리방침')
+  })
+
+  it('does not offer global guardian management merely because the viewer is a teacher or academy admin', () => {
+    const wrapper = mountAs('TEACHER')
+    expect(wrapper.find('[data-test="guardian-privacy-operator"]').exists()).toBe(false)
+  })
+
+  it('offers global guardian management only to designated teacher operators', async () => {
+    const wrapper = mountAs('TEACHER', true)
+    expect(wrapper.find('[data-test="guardian-privacy-operator"]').exists()).toBe(true)
+    await wrapper.get('[data-test="open-guardian-privacy"]').trigger('click')
+    expect(wrapper.findComponent({ name: 'OperatorGuardianPrivacyDialog' }).attributes('visible')).toBe('true')
+  })
+
+  it.each(['STUDENT', 'GUARDIAN'] as const)('does not trust a stale operator flag for %s', role => {
+    const wrapper = mountAs(role, true)
+    expect(wrapper.find('[data-test="guardian-privacy-operator"]').exists()).toBe(false)
   })
 })

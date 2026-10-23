@@ -73,6 +73,9 @@ class StudentPrivacyControllerTest {
         persona(guardian, AccountPersona.GUARDIAN);
         AccountConsent guardianConsent = accountConsent(guardian, AccountPersona.GUARDIAN);
         OAuthIdentity guardianIdentity = identity(guardian, "keep-guardian");
+        GuardianAccountLifecycle guardianLifecycle = GuardianAccountLifecycle.builder().accountId(guardian.getId())
+                .lastUsedAt(LocalDateTime.of(2025, 1, 1, 0, 0)).build();
+        em.persist(guardianLifecycle);
         link(student, guardian);
         invitation(student);
         em.persist(StudentConsent.builder().studentId(student.getId()).accountId(account.getId())
@@ -109,6 +112,9 @@ class StudentPrivacyControllerTest {
         assertThat(em.find(Account.class, guardian.getId())).isNotNull();
         assertThat(em.find(AccountConsent.class, guardianConsent.getId())).isNotNull();
         assertThat(em.find(OAuthIdentity.class, guardianIdentity.getId())).isNotNull();
+        GuardianAccountLifecycle retainedLifecycle = em.find(GuardianAccountLifecycle.class, guardianLifecycle.getId());
+        assertThat(retainedLifecycle.getLastUnlinkedAt()).isAfter(LocalDateTime.now().minusMinutes(1));
+        assertThat(retainedLifecycle.getLastUsedAt()).isEqualTo(LocalDateTime.of(2025, 1, 1, 0, 0));
         assertThat(em.find(Lesson.class, shared.lessonId())).isNotNull();
         assertThat(em.find(Homework.class, shared.homeworkId())).isNotNull();
         assertThat(em.find(com.example.entity.Test.class, shared.testId())).isNotNull();
@@ -126,6 +132,42 @@ class StudentPrivacyControllerTest {
                 Long.class, shared.submissionId())).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM remember_me_tokens WHERE user_role = 'STUDENT' AND user_id = ?",
                 Long.class, student.getId())).isZero();
+    }
+
+    @org.junit.jupiter.api.Test
+    void student_homework_class_history_is_previewed_and_deleted_without_touching_other_students() throws Exception {
+        Student other = student("보존할 학생", null, null);
+        AcademyClass secondClass = AcademyClass.builder().name("과거 숙제 반").academy(academy)
+                .ownerTeacherId(admin.getId()).build();
+        em.persist(secondClass);
+        Homework homework = Homework.builder().title("공유할 숙제").questionCount(10)
+                .academy(academy).academyClass(clazz).build();
+        em.persist(homework);
+        StudentHomework targetRecord = StudentHomework.builder()
+                .student(em.getReference(Student.class, student.getId())).homework(homework).build();
+        targetRecord.recordClass(clazz);
+        targetRecord.recordClass(secondClass);
+        em.persist(targetRecord);
+        StudentHomework otherRecord = StudentHomework.builder().student(other).homework(homework).build();
+        em.persist(otherRecord);
+        em.flush();
+        em.clear();
+
+        action(student, "preview", request("USER_REQUEST", false, null))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.impacts[?(@.key == 'studentHomeworkClasses')].count").value(2));
+        action(student, "purge", request("USER_REQUEST", true, student.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.impacts[?(@.key == 'studentHomeworkClasses')].count").value(2));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM student_homework_classes WHERE student_homework_id = ?",
+                Long.class, targetRecord.getId())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM student_homework_classes WHERE student_homework_id = ?",
+                Long.class, otherRecord.getId())).isEqualTo(1);
+        assertThat(em.find(StudentHomework.class, otherRecord.getId())).isNotNull();
+        assertThat(em.find(Student.class, other.getId())).isNotNull();
+        assertThat(em.find(Homework.class, homework.getId())).isNotNull();
+        assertThat(em.find(AcademyClass.class, secondClass.getId())).isNotNull();
     }
 
     @org.junit.jupiter.api.Test

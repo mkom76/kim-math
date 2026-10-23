@@ -285,6 +285,42 @@ export interface KakaoUnlinkResult {
   lastFailure: string | null;
 }
 
+export interface GuardianAccountStatus {
+  accountId: number;
+  lifecycleId: number;
+  activeLinkCount: number;
+  lastUsedAt: string | null;
+  lastUnlinkedAt: string | null;
+  retentionStartedAt: string | null;
+  purgeAfter: string | null;
+}
+
+export interface GuardianPrivacyRequest {
+  reason: StudentPrivacyReason;
+  identityVerified: boolean;
+  confirmationAccountId: number;
+  confirmationLifecycleId: number;
+  confirmed: boolean;
+}
+
+export interface GuardianPrivacyPreview extends Omit<GuardianAccountStatus, 'retentionStartedAt'> {
+  reason: StudentPrivacyReason;
+  impacts: StudentPrivacyImpact[];
+  blockers: string[];
+  eligible: boolean;
+  accountWillBeDeleted: boolean;
+  accountRetentionReason: string | null;
+  kakaoUnlinkRequired: boolean;
+}
+
+export interface GuardianPrivacyResult {
+  accountId: number;
+  lifecycleId: number;
+  impacts: StudentPrivacyImpact[];
+  accountDeleted: boolean;
+  kakaoUnlinkRequests: number;
+}
+
 export interface ConsentInfo {
   consentVersion: string;
   studentName: string;
@@ -492,6 +528,7 @@ interface AuthResponse {
   activeStudentClassId?: number;
   studentClassReadOnly?: boolean;
   studentConsentRequired?: boolean;
+  guardianPrivacyOperator?: boolean;
   message?: string;
 }
 
@@ -573,6 +610,26 @@ export const kakaoUnlinkAPI = {
   getJobs: () => client.get<KakaoUnlinkJob[]>('/admin/kakao-unlinks'),
   retry: (jobId: number, confirmationJobId: number) =>
     client.post<KakaoUnlinkResult>(`/admin/kakao-unlinks/${jobId}/retry`, { confirmationJobId }),
+};
+
+export const guardianAccountAPI = {
+  getStatus: () => client.get<GuardianAccountStatus>('/guardian/account'),
+  recordActivity: () => client.post<GuardianAccountStatus>('/guardian/account/activity'),
+  preview: (data: GuardianPrivacyRequest) =>
+    client.post<GuardianPrivacyPreview>('/guardian/account/preview', data),
+  withdraw: (data: GuardianPrivacyRequest) =>
+    client.post<GuardianPrivacyResult>('/guardian/account/withdraw', data),
+};
+
+export const operatorGuardianPrivacyAPI = {
+  getExpired: () => client.get<GuardianAccountStatus[]>('/operator/guardian-privacy/expired'),
+  preview: (accountId: number, data: GuardianPrivacyRequest) =>
+    client.post<GuardianPrivacyPreview>(`/operator/guardian-privacy/${accountId}/preview`, data),
+  purge: (accountId: number, data: GuardianPrivacyRequest) =>
+    client.post<GuardianPrivacyResult>(`/operator/guardian-privacy/${accountId}/purge`, data),
+  getJobs: () => client.get<KakaoUnlinkJob[]>('/operator/guardian-privacy/kakao-unlinks'),
+  retry: (jobId: number, confirmationJobId: number) =>
+    client.post<KakaoUnlinkResult>(`/operator/guardian-privacy/kakao-unlinks/${jobId}/retry`, { confirmationJobId }),
 };
 
 // Public consent API (no auth — token-gated)

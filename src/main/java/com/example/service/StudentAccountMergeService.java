@@ -121,9 +121,16 @@ public class StudentAccountMergeService {
     public StudentAccountMergeResultDto merge(StudentAccountMergeRequest request) {
         Selection selection = loadSelection(request, true);
         List<Long> accountIds = linkedAccountIds(selection);
-        if (!accountIds.isEmpty()) {
+        List<Long> studentIds = new ArrayList<>(selection.sources().stream().map(Student::getId).toList());
+        studentIds.add(selection.target().getId());
+        Set<Long> lockedAccountIds = new LinkedHashSet<>(accountIds);
+        lockedAccountIds.addAll(jdbc.queryForList("SELECT DISTINCT guardian_account_id FROM student_guardian_links " +
+                        "WHERE student_id IN (:studentIds)",
+                new MapSqlParameterSource("studentIds", studentIds), Long.class));
+        // Moving a guardian link must serialize with removal of that guardian role as well.
+        if (!lockedAccountIds.isEmpty()) {
             jdbc.queryForList("SELECT id FROM accounts WHERE id IN (:accountIds) ORDER BY id FOR UPDATE",
-                    new MapSqlParameterSource("accountIds", accountIds), Long.class);
+                    new MapSqlParameterSource("accountIds", lockedAccountIds), Long.class);
         }
         entityManager.flush();
         StudentAccountMergePreviewDto preview = buildPreview(selection);

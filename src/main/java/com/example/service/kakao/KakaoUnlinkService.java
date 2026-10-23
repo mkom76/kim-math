@@ -11,6 +11,7 @@ import com.example.exception.ForbiddenException;
 import com.example.repository.KakaoUnlinkJobRepository;
 import com.example.repository.OAuthIdentityRepository;
 import com.example.service.AuthorizationService;
+import com.example.service.GuardianPrivacyOperatorService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -27,18 +29,31 @@ public class KakaoUnlinkService {
     private final KakaoUnlinkProperties properties;
     private final KakaoUnlinkClient client;
     private final AuthorizationService authorizationService;
+    private final GuardianPrivacyOperatorService operators;
 
     /** Persist before deleting the identity, in exactly the same database transaction. No HTTP here. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(Long academyId, String providerSubject) {
-        if (academyId == null || providerSubject == null || providerSubject.isBlank()
-                || providerSubject.length() > 191) {
+        if (academyId == null) {
+            throw new IllegalArgumentException("카카오 연결 해제 대상을 확인할 수 없습니다");
+        }
+        enqueueScoped(academyId, providerSubject);
+    }
+
+    /** A standalone guardian account has no owning academy; only service operators may finish its unlink. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void enqueueForOperator(String providerSubject) {
+        enqueueScoped(null, providerSubject);
+    }
+
+    private void enqueueScoped(Long academyId, String providerSubject) {
+        if (providerSubject == null || providerSubject.isBlank() || providerSubject.length() > 191) {
             throw new IllegalArgumentException("카카오 연결 해제 대상을 확인할 수 없습니다");
         }
         var existing = jobs.findLockedByProviderSubject(providerSubject);
         if (existing.isPresent()) {
-            if (!academyId.equals(existing.get().getAcademyId())) {
-                throw new IllegalArgumentException("카카오 연결 해제 작업의 학원 정보가 일치하지 않습니다");
+            if (!Objects.equals(academyId, existing.get().getAcademyId())) {
+                throw new IllegalArgumentException("카카오 연결 해제 작업의 관리 범위가 일치하지 않습니다");
             }
             return;
         }
@@ -64,17 +79,42 @@ public class KakaoUnlinkService {
                 .stream().map(KakaoUnlinkJobDto::from).toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<KakaoUnlinkJobDto> pendingForOperator() {
+        operators.assertOperator();
+        return jobs.findTop100ByAcademyIdIsNullOrderByCreatedAtAscIdAsc()
+                .stream().map(KakaoUnlinkJobDto::from).toList();
+    }
+
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public KakaoUnlinkRetryResult retry(Long jobId, KakaoUnlinkRetryRequest request) {
         TenantContext.Context context = requireAdmin();
+        KakaoUnlinkJob job = lockedJob(jobId, request);
+        if (!context.academyId().equals(job.getAcademyId())) {
+            throw new ForbiddenException("다른 관리 범위의 카카오 연결 해제 작업에 접근할 수 없습니다");
+        }
+        return retryLocked(job);
+    }
+
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public KakaoUnlinkRetryResult retryForOperator(Long jobId, KakaoUnlinkRetryRequest request) {
+        operators.assertOperator();
+        KakaoUnlinkJob job = lockedJob(jobId, request);
+        if (job.getAcademyId() != null) {
+            throw new ForbiddenException("학원 소유 카카오 연결 해제 작업은 해당 학원에서 처리해주세요");
+        }
+        return retryLocked(job);
+    }
+
+    private KakaoUnlinkJob lockedJob(Long jobId, KakaoUnlinkRetryRequest request) {
         if (jobId == null || request == null || !jobId.equals(request.confirmationJobId())) {
             throw new IllegalArgumentException("연결 해제할 작업 ID를 정확히 입력해주세요");
         }
-        KakaoUnlinkJob job = jobs.findLockedById(jobId)
+        return jobs.findLockedById(jobId)
                 .orElseThrow(() -> new IllegalArgumentException("카카오 연결 해제 작업을 찾을 수 없습니다"));
-        if (!context.academyId().equals(job.getAcademyId())) {
-            throw new ForbiddenException("다른 학원의 카카오 연결 해제 작업에 접근할 수 없습니다");
-        }
+    }
+
+    private KakaoUnlinkRetryResult retryLocked(KakaoUnlinkJob job) {
         job.setAttempts(job.getAttempts() + 1);
         if (identities.findByProviderAndProviderSubject(OAuthProvider.KAKAO, job.getProviderSubject()).isPresent()) {
             return failed(job, "LIVE_IDENTITY");

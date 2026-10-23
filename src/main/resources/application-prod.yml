@@ -52,6 +52,9 @@ logging:
 
 # CORS configuration
 app:
+  privacy:
+    guardian:
+      operator-teacher-ids: ${GUARDIAN_PRIVACY_OPERATOR_TEACHER_IDS:}
   consent:
     parent-required: ${PARENT_CONSENT_REQUIRED:false}
     reconsent-required: ${STUDENT_RECONSENT_REQUIRED:true}

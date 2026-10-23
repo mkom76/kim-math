@@ -5,6 +5,7 @@ import com.example.entity.KakaoUnlinkJob;
 import com.example.repository.KakaoUnlinkJobRepository;
 import com.example.repository.OAuthIdentityRepository;
 import com.example.service.AuthorizationService;
+import com.example.service.GuardianPrivacyOperatorService;
 import com.example.service.StudentPrivacyPurgeService;
 import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.Test;
@@ -28,7 +29,8 @@ class KakaoUnlinkSerializationTest {
         when(jobs.findLockedByProviderSubject("123456789")).thenReturn(Optional.of(
                 KakaoUnlinkJob.builder().academyId(1L).providerSubject("123456789").build()));
         KakaoUnlinkService service = new KakaoUnlinkService(jobs, mock(OAuthIdentityRepository.class),
-                new KakaoUnlinkProperties(), mock(KakaoUnlinkClient.class), mock(AuthorizationService.class));
+                new KakaoUnlinkProperties(), mock(KakaoUnlinkClient.class), mock(AuthorizationService.class),
+                mock(GuardianPrivacyOperatorService.class));
 
         assertThatThrownBy(() -> service.assertNotPending("123456789"))
                 .isInstanceOf(KakaoAuthException.class).extracting("code").isEqualTo("KAKAO_UNLINK_PENDING");

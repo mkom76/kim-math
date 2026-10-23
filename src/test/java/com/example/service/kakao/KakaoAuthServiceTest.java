@@ -4,6 +4,7 @@ import com.example.config.KakaoAuthProperties;
 import com.example.entity.*;
 import com.example.repository.*;
 import com.example.service.AuthSessionService;
+import com.example.service.GuardianLifecycleService;
 import com.example.service.StudentClassContextService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ class KakaoAuthServiceTest {
     @Mock TeacherAcademyRepository membershipRepository;
     @Mock StudentClassContextService studentClassContextService;
     @Mock KakaoUnlinkService kakaoUnlinkService;
+    @Mock GuardianLifecycleService guardianLifecycleService;
 
     private KakaoAuthService service;
 
@@ -47,7 +49,7 @@ class KakaoAuthServiceTest {
         service = new KakaoAuthService(properties, tokenClient, idTokenVerifier,
                 accountRepository, identityRepository, personaRepository, teacherRepository,
                 studentRepository, membershipRepository, guardianLinkRepository,
-                new AuthSessionService(studentClassContextService), kakaoUnlinkService);
+                new AuthSessionService(studentClassContextService), kakaoUnlinkService, guardianLifecycleService);
     }
 
     @Test
@@ -153,12 +155,16 @@ class KakaoAuthServiceTest {
         when(identityRepository.findByProviderAndProviderSubject(OAuthProvider.KAKAO, "guardian-subject"))
                 .thenReturn(Optional.of(identity));
         when(personaRepository.existsByAccount_IdAndPersona(20L, AccountPersona.GUARDIAN)).thenReturn(true);
+        when(accountRepository.findLockedById(20L)).thenReturn(Optional.of(account));
+        when(guardianLifecycleService.registerUse(eq(account), any())).thenReturn(
+                GuardianAccountLifecycle.builder().id(30L).accountId(20L).build());
         when(guardianLinkRepository.findByGuardianAccountIdAndStatus(20L, GuardianLinkStatus.ACTIVE))
                 .thenReturn(List.of());
 
         assertThat(service.complete(request, "code", state)).isEqualTo("http://localhost:5173/guardian");
         assertThat(request.getSession().getAttribute("userId")).isEqualTo(20L);
         assertThat(request.getSession().getAttribute("userRole")).isEqualTo("GUARDIAN");
+        assertThat(request.getSession().getAttribute("guardianLifecycleId")).isEqualTo(30L);
     }
 
     @Test

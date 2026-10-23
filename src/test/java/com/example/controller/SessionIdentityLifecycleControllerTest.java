@@ -2,6 +2,9 @@ package com.example.controller;
 
 import com.example.entity.Account;
 import com.example.entity.AccountStatus;
+import com.example.entity.AccountPersona;
+import com.example.entity.AccountPersonaGrant;
+import com.example.entity.GuardianAccountLifecycle;
 import com.example.entity.Academy;
 import com.example.entity.AcademyClass;
 import com.example.entity.Student;
@@ -134,9 +137,16 @@ class SessionIdentityLifecycleControllerTest {
     }
 
     private MockHttpSession guardianSession(Long accountId) {
+        em.persist(AccountPersonaGrant.builder().account(em.find(Account.class, accountId))
+                .persona(AccountPersona.GUARDIAN).build());
+        GuardianAccountLifecycle lifecycle = GuardianAccountLifecycle.builder().accountId(accountId)
+                .lastUsedAt(LocalDateTime.now()).build();
+        em.persist(lifecycle);
+        em.flush();
         MockHttpSession session = new MockHttpSession();
         session.setAttribute("userId", accountId);
         session.setAttribute("userRole", "GUARDIAN");
+        session.setAttribute("guardianLifecycleId", lifecycle.getId());
         session.setAttribute("userName", "세션 보호자");
         return session;
     }

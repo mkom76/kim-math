@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { kakaoUnlinkAPI, type KakaoUnlinkJob } from '@/api/client'
+import { kakaoUnlinkAPI, operatorGuardianPrivacyAPI, type KakaoUnlinkJob } from '@/api/client'
 
-const props = defineProps<{ visible: boolean }>()
+const props = defineProps<{ visible: boolean; operator?: boolean }>()
+const unlinkAPI = computed(() => props.operator ? operatorGuardianPrivacyAPI : kakaoUnlinkAPI)
 const emit = defineEmits<{ 'update:visible': [value: boolean] }>()
 const jobs = ref<KakaoUnlinkJob[]>([])
 const loading = ref(false)
@@ -34,7 +35,7 @@ async function loadJobs(keepError = false) {
   loading.value = true
   if (!keepError) errorMessage.value = ''
   try {
-    const { data } = await kakaoUnlinkAPI.getJobs()
+    const { data } = await unlinkAPI.value.getJobs()
     if (revision !== requestRevision || !props.visible) return
     jobs.value = data
     if (!data.some(job => job.id === selectedJobId.value)) {
@@ -62,7 +63,7 @@ async function retry() {
   retrying.value = true
   errorMessage.value = ''
   try {
-    const { data } = await kakaoUnlinkAPI.retry(jobId, jobId)
+    const { data } = await unlinkAPI.value.retry(jobId, jobId)
     if (revision !== requestRevision || !props.visible) return
     if (data.jobId !== jobId) {
       errorMessage.value = '요청한 작업과 응답이 다릅니다. 목록을 다시 확인해 주세요.'
@@ -92,7 +93,7 @@ async function retry() {
   }
 }
 
-watch(() => props.visible, visible => {
+watch(() => [props.visible, props.operator] as const, ([visible]) => {
   revision++
   jobs.value = []
   selectedJobId.value = null

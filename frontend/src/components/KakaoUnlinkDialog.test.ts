@@ -1,10 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ElMessage } from 'element-plus'
-import { kakaoUnlinkAPI, type KakaoUnlinkJob } from '@/api/client'
+import { kakaoUnlinkAPI, operatorGuardianPrivacyAPI, type KakaoUnlinkJob } from '@/api/client'
 import KakaoUnlinkDialog from './KakaoUnlinkDialog.vue'
 
-vi.mock('@/api/client', () => ({ kakaoUnlinkAPI: { getJobs: vi.fn(), retry: vi.fn() } }))
+vi.mock('@/api/client', () => ({ kakaoUnlinkAPI: { getJobs: vi.fn(), retry: vi.fn() }, operatorGuardianPrivacyAPI: { getJobs: vi.fn(), retry: vi.fn() } }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn() } }))
 const job: KakaoUnlinkJob = { id: 12, createdAt: '2026-10-11T10:00:00', attempts: 0, lastFailure: null }
 const dialogStub = {
@@ -12,9 +12,9 @@ const dialogStub = {
   template: '<section v-if="modelValue"><slot/><slot name="footer"/></section>',
 }
 
-function mountDialog(visible = true) {
+function mountDialog(visible = true, operator = false) {
   return mount(KakaoUnlinkDialog, {
-    props: { visible },
+    props: { visible, operator },
     global: {
       directives: { loading: {} },
       stubs: {
@@ -57,6 +57,20 @@ describe('KakaoUnlinkDialog manual execution', () => {
     expect(kakaoUnlinkAPI.getJobs).toHaveBeenCalledOnce()
     expect(wrapper.text()).toContain('자동 실행하지 않으며')
     expect(wrapper.text()).toContain('작업 #12')
+    expect(kakaoUnlinkAPI.retry).not.toHaveBeenCalled()
+  })
+
+  it('routes designated operator requests exclusively through the global endpoint', async () => {
+    vi.mocked(operatorGuardianPrivacyAPI.getJobs).mockResolvedValue({ data: [job] } as never)
+    vi.mocked(operatorGuardianPrivacyAPI.retry).mockResolvedValue({ data: { jobId: 12, completed: true, lastFailure: null } } as never)
+    const wrapper = mountDialog(true, true)
+    await flushPromises()
+    expect(operatorGuardianPrivacyAPI.getJobs).toHaveBeenCalledOnce()
+    expect(kakaoUnlinkAPI.getJobs).not.toHaveBeenCalled()
+    await confirm(wrapper)
+    await wrapper.get('[data-test="retry-unlink"]').trigger('click')
+    await flushPromises()
+    expect(operatorGuardianPrivacyAPI.retry).toHaveBeenCalledExactlyOnceWith(12, 12)
     expect(kakaoUnlinkAPI.retry).not.toHaveBeenCalled()
   })
 
