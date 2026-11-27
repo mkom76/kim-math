@@ -1,0 +1,9 @@
+allprojects {
+    tasks.register('writeOmrMemoryClasspath') {
+        dependsOn testClasses
+        doLast {
+            layout.buildDirectory.file('omr-memory-classpath.txt').get().asFile.text = sourceSets.test.runtimeClasspath.asPath
+            layout.buildDirectory.file('omr-memory-processors.txt').get().asFile.text = configurations.annotationProcessor.asPath
+        }
+    }
+}

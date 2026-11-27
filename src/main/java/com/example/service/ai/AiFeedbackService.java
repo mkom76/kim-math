@@ -20,13 +20,20 @@ import com.example.service.DailyFeedbackService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 
 @Service
 @RequiredArgsConstructor
@@ -44,7 +51,11 @@ public class AiFeedbackService {
     private final AiScoreHistoryService scoreHistoryService;
 
     // (academyId:lessonId) -> 진행 상태 (per-academy namespace to prevent cross-tenant collisions)
-    private final ConcurrentHashMap<String, BulkAiFeedbackResponse> bulkStatusMap = new ConcurrentHashMap<>();
+    private static final int MAX_BULK_STATUSES = 64;
+    private static final Duration BULK_STATUS_TTL = Duration.ofMinutes(30);
+    private record BulkStatus(BulkAiFeedbackResponse response, Instant completedAt) {}
+    private final Map<String, BulkStatus> bulkStatusMap = new LinkedHashMap<>();
+    private Clock bulkStatusClock = Clock.systemUTC();
 
     private Long requireTeacherId() {
         TenantContext.Context ctx = TenantContext.current();
@@ -58,7 +69,7 @@ public class AiFeedbackService {
         return academyId + ":" + lessonId;
     }
 
-    public BulkAiFeedbackResponse getBulkStatus(Long lessonId) {
+    public synchronized BulkAiFeedbackResponse getBulkStatus(Long lessonId) {
         TenantContext.Context ctx = TenantContext.current();
         if (ctx == null || ctx.academyId() == null) {
             throw new ForbiddenException("인증 컨텍스트가 없습니다");
@@ -67,10 +78,13 @@ public class AiFeedbackService {
         if (lesson != null) {
             authorizationService.assertCanAccessLesson(lesson);
         }
-        return bulkStatusMap.get(statusKey(ctx.academyId(), lessonId));
+        removeExpiredBulkStatuses();
+        var status = bulkStatusMap.get(statusKey(ctx.academyId(), lessonId));
+        return status == null ? null : status.response();
     }
 
-    public BulkAiFeedbackResponse startBulkFeedback(BulkAiFeedbackRequest request) {
+    public synchronized BulkAiFeedbackResponse startBulkFeedback(BulkAiFeedbackRequest request) {
+        Long teacherId = requireTeacherId();
         Long lessonId = request.getLessonId();
 
         // Load and authorize the lesson
@@ -83,9 +97,18 @@ public class AiFeedbackService {
         String key = statusKey(academyId, lessonId);
 
         // 이미 진행 중이면 현재 상태 반환
-        BulkAiFeedbackResponse existing = bulkStatusMap.get(key);
-        if (existing != null && "PROCESSING".equals(existing.getStatus())) {
-            return existing;
+        removeExpiredBulkStatuses();
+        BulkStatus existing = bulkStatusMap.get(key);
+        if (existing != null && existing.completedAt() == null) {
+            return existing.response();
+        }
+        bulkStatusMap.remove(key);
+        if (bulkStatusMap.size() >= MAX_BULK_STATUSES) {
+            var oldestCompleted = bulkStatusMap.entrySet().stream()
+                    .filter(entry -> entry.getValue().completedAt() != null)
+                    .min(Comparator.comparing(entry -> entry.getValue().completedAt()));
+            if (oldestCompleted.isEmpty()) throw bulkBusy();
+            bulkStatusMap.remove(oldestCompleted.get().getKey());
         }
 
         List<StudentLesson> studentLessons = studentLessonRepository.findByLessonId(lessonId);
@@ -109,16 +132,41 @@ public class AiFeedbackService {
                 .skippedCount(0)
                 .skippedStudents(new ArrayList<>())
                 .build();
-        bulkStatusMap.put(key, initial);
+        bulkStatusMap.put(key, new BulkStatus(initial, null));
 
         // Override DTO teacherId with context-derived teacherId for downstream calls
-        request.setTeacherId(requireTeacherId());
+        request.setTeacherId(teacherId);
 
         // 별도 빈을 통한 비동기 실행 (프록시 경유)
         // Pass captured tenant context for propagation into the async thread
-        bulkProcessor.processAsync(request, snapshots, initial, ctx);
+        try {
+            bulkProcessor.processAsync(request, snapshots, initial, ctx);
+        } catch (RuntimeException e) {
+            bulkStatusMap.remove(key);
+            if (e instanceof RejectedExecutionException) throw bulkBusy();
+            throw e;
+        }
 
         return initial;
+    }
+
+    synchronized void finishBulkFeedback(Long lessonId, BulkAiFeedbackResponse response, TenantContext.Context context) {
+        String key = statusKey(context.academyId(), lessonId);
+        var current = bulkStatusMap.get(key);
+        if (current != null && current.response() == response) {
+            bulkStatusMap.put(key, new BulkStatus(response, bulkStatusClock.instant()));
+        }
+    }
+
+    private void removeExpiredBulkStatuses() {
+        Instant now = bulkStatusClock.instant();
+        // Checked on access/admission; the hard cap also bounds retention while idle.
+        bulkStatusMap.values().removeIf(status -> status.completedAt() != null
+                && !status.completedAt().plus(BULK_STATUS_TTL).isAfter(now));
+    }
+
+    private static ResponseStatusException bulkBusy() {
+        return new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "AI 피드백을 처리 중입니다. 잠시 후 다시 시도해 주세요.");
     }
 
     public AiFeedbackResponse generateFeedback(AiFeedbackRequest request) {

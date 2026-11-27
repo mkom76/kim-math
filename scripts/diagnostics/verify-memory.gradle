@@ -1,0 +1,11 @@
+// Keep the test JVM on the production heap budget while limiting retained Spring contexts.
+allprojects {
+    tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+        minHeapSize = '64m'
+        maxHeapSize = '384m'
+        jvmArgs '-XX:+UseSerialGC', '-XX:MinHeapFreeRatio=20', '-XX:MaxHeapFreeRatio=40', '-XX:-ShrinkHeapInSteps', '-XX:+ExitOnOutOfMemoryError'
+        systemProperty 'spring.test.context.cache.maxSize', '2'
+        // Evicted contexts run create-drop; separate their H2 databases so one cannot drop another's tables.
+        systemProperty 'spring.datasource.url', 'jdbc:h2:mem:${random.uuid};MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1'
+    }
+}

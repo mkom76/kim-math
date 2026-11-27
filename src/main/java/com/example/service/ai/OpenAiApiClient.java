@@ -10,6 +10,7 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
 
 import java.util.List;
 import java.util.Map;
+import java.time.Duration;
 
 @Service
 @RequiredArgsConstructor
@@ -23,6 +24,9 @@ public class OpenAiApiClient {
 
     @Value("${openai.api.max-tokens:1024}")
     private int maxTokens;
+
+    @Value("${openai.api.timeout:90s}")
+    private Duration timeout = Duration.ofSeconds(90);
 
     /**
      * OpenAI Chat Completions API 호출
@@ -55,6 +59,7 @@ public class OpenAiApiClient {
                     .bodyValue(requestBody)
                     .retrieve()
                     .bodyToMono(new ParameterizedTypeReference<Map<String, Object>>() {})
+                    .timeout(timeout)
                     .block();
         } catch (WebClientResponseException e) {
             log.error("OpenAI API error! - status: {}, body: {}", e.getStatusCode(), e.getResponseBodyAsString());

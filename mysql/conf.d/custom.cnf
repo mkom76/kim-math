@@ -4,14 +4,22 @@ character-set-server=utf8mb4
 collation-server=utf8mb4_unicode_ci
 
 # Connection settings
-max_connections=200
+# Hikari uses at most 10 connections; leave room for health checks and administration.
+max_connections=40
 connect_timeout=10
 
 # Performance tuning
-innodb_buffer_pool_size=512M
+# Shared 2 GiB host: application tables/indexes currently total about 17 MiB.
+innodb_buffer_pool_size=128M
 innodb_log_file_size=128M
 innodb_flush_log_at_trx_commit=2
 innodb_flush_method=O_DIRECT
+table_open_cache=512
+table_definition_cache=512
+
+# Spill larger temporary results to InnoDB instead of growing RAM/mmap by 1 GiB each.
+temptable_max_ram=32M
+temptable_max_mmap=0
 
 # Binary logging for point-in-time recovery
 log_bin=mysql-bin
