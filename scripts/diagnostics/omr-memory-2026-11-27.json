@@ -5,6 +5,7 @@
   "branch": "codex/memory-stage-one",
   "baselineCommit": "a554849cec3d7e5087248e13217336db78598069",
   "productionChanged": false,
+  "regressionArtifactsNote": "후속 Gradle 실행이 기본 XML 경로를 덮어쓰므로, 같은 테스트가 다시 통과한 최종 전체 회귀 아카이브를 참조한다. 메모리 비교 원본은 기존 artifactDirectory에 보존했다.",
   "change": "OMR 문서에서 PDImageXObject 캐시 보관만 생략하고 폰트·폼 등 나머지 리소스 캐시는 유지한다.",
   "productionObservation": {
     "observedAt": "2026-11-27T18:11:12+09:00",
@@ -59,7 +60,7 @@
       "expected": "기존 OMR 인식 및 판정 동작 유지",
       "observed": "OmrRecognizerTest 9개 통과, 실패·건너뛰기 없음",
       "verdict": "PASS",
-      "artifact": "build/test-results/test/TEST-com.example.service.omr.OmrRecognizerTest.xml"
+      "artifact": "build/memory-test-attempts/final-full/TEST-com.example.service.omr.OmrRecognizerTest.xml"
     },
     {
       "scenario": "공유 스캔 이미지·폼 리소스·90도 회전 및 잘못된 PDF 이후 재시도",
@@ -67,7 +68,7 @@
       "expected": "세 페이지 모두 답안·JPEG 미리보기 유지, 오류 후 다음 스캔 가능",
       "observed": "OmrServiceTest 2개 통과, 실패·건너뛰기 없음",
       "verdict": "PASS",
-      "artifact": "build/test-results/test/TEST-com.example.service.omr.OmrServiceTest.xml"
+      "artifact": "build/memory-test-attempts/final-full/TEST-com.example.service.omr.OmrServiceTest.xml"
     },
     {
       "scenario": "CSRF·교사 역할 검증",
@@ -75,7 +76,7 @@
       "expected": "업로드·확정 작업의 기존 권한 검증 유지",
       "observed": "OmrSecurityControllerTest 1개 통과, 실패·건너뛰기 없음",
       "verdict": "PASS",
-      "artifact": "build/test-results/test/TEST-com.example.controller.OmrSecurityControllerTest.xml"
+      "artifact": "build/memory-test-attempts/final-full/TEST-com.example.controller.OmrSecurityControllerTest.xml"
     },
     {
       "scenario": "실행 JAR 패키징",

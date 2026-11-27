@@ -115,9 +115,17 @@ public class BulkAiFeedbackProcessor {
             updateStatus(status, processedCount, successCount, failCount, skippedStudents);
         }
 
-        status.setStatus("COMPLETED");
+        } catch (RuntimeException e) {
+            log.error("[Bulk AI] 일괄 작업 중단 - lessonId: {}", request.getLessonId(), e);
+            status.setFailCount(status.getFailCount() + Math.max(0, status.getTotalCount() - status.getProcessedCount()));
+            status.setProcessedCount(status.getTotalCount());
         } finally {
-            TenantContext.clear();
+            try {
+                status.setStatus("COMPLETED");
+                if (tenantContext != null) aiFeedbackService.finishBulkFeedback(request.getLessonId(), status, tenantContext);
+            } finally {
+                TenantContext.clear();
+            }
         }
     }
 

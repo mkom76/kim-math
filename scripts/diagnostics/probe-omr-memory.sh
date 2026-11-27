@@ -18,7 +18,8 @@ flags=(-Djava.awt.headless=true -XX:+UseSerialGC -Xms32m -Xmx492m)
 "$java_bin" "${flags[@]}" -cp "$run_dir/probe-classes:$runtime_cp" "$probe" generate src/test/resources/omr/2026omr.pdf "$run_dir/scanned-30-pages.pdf" > "$run_dir/input.txt"
 git rev-parse "$baseline_ref" > "$run_dir/baseline-commit.txt"
 "$java_bin" -version > "$run_dir/java-version.txt" 2>&1
-git diff -- src/main/java/com/example/service/omr/OmrService.java > "$run_dir/candidate.diff"
+git rev-parse HEAD > "$run_dir/candidate-commit.txt"
+git diff "$baseline_ref" -- src/main/java/com/example/service/omr/OmrService.java > "$run_dir/candidate.diff"
 if [[ "$(uname)" == Darwin ]]; then time_flags=(-l); else time_flags=(-v); fi
 for round in 1 2 3; do
     for variant in baseline candidate; do

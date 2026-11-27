@@ -3,6 +3,7 @@
   "productionChanged": false,
   "limitsMiB": {"backend": 896, "mysql": 448, "frontend": 64, "nginx": 64, "total": 1472},
   "hostMemoryMiBObserved": 1963,
+  "replayInitScript": "scripts/diagnostics/verify-memory.gradle",
   "jvm": {"initialHeapMiB": 64, "maximumHeapMiB": 384, "collector": "Serial", "minHeapFreeRatio": 20, "maxHeapFreeRatio": 40, "shrinkHeapInSteps": false, "exitOnOutOfMemoryError": true},
   "verification": [
     {
@@ -21,6 +22,14 @@
       "verdict": "PASS",
       "artifact": "build/mysql-memory-verification/results.json",
       "limitation": "각 설정의 컨테이너를 한 번씩 시작해 3개 표본을 얻었다. 반복 기동의 분산이나 운영 동시 접속·장기 성능을 검증한 수치는 아니다."
+    },
+    {
+      "scenario": "MySQL 448MiB 컨테이너 예산 검증",
+      "command": "python3 build/mysql-memory-verification/verify.py budget",
+      "expected": "448MiB 상한에서 새 설정의 MySQL 초기화 및 합성 데이터 처리 성공",
+      "observed": "초기화 및 16,384,000바이트 읽기/쓰기 성공. 컨테이너 메모리 표본 322.9, 322.8, 323.0MiB. 검증 컨테이너 삭제 완료.",
+      "verdict": "PASS",
+      "artifact": "build/mysql-memory-verification/448m-check.log"
     },
     {
       "scenario": "Compose 메모리 예산과 JVM 옵션 해석",
