@@ -1,0 +1,113 @@
+{
+  "date": "2026-11-27",
+  "timezone": "Asia/Seoul",
+  "stage": 1,
+  "branch": "codex/memory-stage-one",
+  "baselineCommit": "a554849cec3d7e5087248e13217336db78598069",
+  "productionChanged": false,
+  "change": "OMR 문서에서 PDImageXObject 캐시 보관만 생략하고 폰트·폼 등 나머지 리소스 캐시는 유지한다.",
+  "productionObservation": {
+    "observedAt": "2026-11-27T18:11:12+09:00",
+    "hostMemoryMiB": 1963,
+    "hostUsedMemoryMiB": 1583,
+    "hostAvailableMemoryMiB": 223,
+    "javaRssKiB": 835972,
+    "mysqlRssKiB": 473624,
+    "heapUsedMiBApprox": 399,
+    "heapCommittedMiBApprox": 465,
+    "metaspaceUsedMiBApprox": 141,
+    "mysqlBufferPoolMiB": 512,
+    "mysqlBufferPoolDataPages": 2156,
+    "mysqlBufferPoolFreePages": 30541,
+    "mysqlMaxConnections": 200,
+    "mysqlPeakUsedConnections": 12,
+    "mysqlConnected": 11,
+    "mysqlApplicationTablesAndIndexesBytes": 17874944,
+    "swapMiB": 0,
+    "containerMemoryLimitsConfigured": false,
+    "method": "SSH로 free, ps, docker stats/inspect, 기존 hsperfdata, MySQL 집계를 읽었다. 강제 GC·힙 덤프·재시작 없이 조사했다. heapCommittedMiBApprox는 hsperfdata의 세대별 capacity 합계다."
+  },
+  "localComparison": {
+    "command": "JAVA_HOME=/usr/local/Cellar/openjdk@21/21.0.10/libexec/openjdk.jdk/Contents/Home bash scripts/diagnostics/probe-omr-memory.sh a554849cec3d7e5087248e13217336db78598069",
+    "exitCode": 0,
+    "jdk": "OpenJDK 21.0.10 x86_64 macOS",
+    "jvmFlags": ["-Djava.awt.headless=true", "-XX:+UseSerialGC", "-Xms32m", "-Xmx492m"],
+    "input": "기존 빈 OMR 양식으로 생성한 30쪽·200dpi 합성 PDF. 페이지마다 별도 JPEG를 포함하며 학생 데이터는 사용하지 않았다.",
+    "inputBytes": 5600965,
+    "runs": "수정 전후를 번갈아 각 3회 실행했다. 매번 새 JVM에서 실제 OmrService.scan을 호출했고 DB·권한 의존성만 모의 처리했다.",
+    "heapSampling": "maxPageEndHeapMiB는 각 페이지 렌더·인식 직후, 미리보기 JPEG 생성 전 힙 사용량의 최대 표본이다. 전체 처리 구간의 정확한 최댓값은 아니다.",
+    "rssMeasurement": "/usr/bin/time -l의 maximum resident set size를 MiB로 환산했다. Gradle JVM을 제외하고 Java 측정 프로세스만 집계했다.",
+    "baseline": {
+      "maxPageEndHeapMiB": [474.5, 474.5, 474.5],
+      "processMaxRssMiB": [815.5, 817.5, 750.7],
+      "committedHeapAfterScanMiB": [475.6, 475.6, 475.6]
+    },
+    "candidate": {
+      "maxPageEndHeapMiB": [85.5, 86.5, 85.5],
+      "processMaxRssMiB": [439.0, 450.3, 442.2],
+      "committedHeapAfterScanMiB": [118.5, 119.2, 118.5]
+    },
+    "allSixOutputSha256": "9ab6c20bbb9ad7495e01a96d9c48486d9fb4cbe27f421561b687210ba7b6a07a",
+    "outputScope": "모든 페이지의 인식 결과·마크 좌표·JPEG 미리보기·문항 스냅샷을 포함한 Scan.toString의 SHA-256이다.",
+    "artifactDirectory": "build/omr-memory/run-MCzZgK",
+    "verdict": "PASS"
+  },
+  "verification": [
+    {
+      "scenario": "기존 OMR 인식·회전·회색 연필·애매한 표시·잘린 양식",
+      "command": "JAVA_HOME=/usr/local/Cellar/openjdk@21/21.0.10/libexec/openjdk.jdk/Contents/Home ./gradlew test --tests 'com.example.service.omr.*' --tests 'com.example.controller.OmrSecurityControllerTest' --no-daemon --console=plain",
+      "expected": "기존 OMR 인식 및 판정 동작 유지",
+      "observed": "OmrRecognizerTest 9개 통과, 실패·건너뛰기 없음",
+      "verdict": "PASS",
+      "artifact": "build/test-results/test/TEST-com.example.service.omr.OmrRecognizerTest.xml"
+    },
+    {
+      "scenario": "공유 스캔 이미지·폼 리소스·90도 회전 및 잘못된 PDF 이후 재시도",
+      "command": "첫 번째 verification 항목과 동일한 Gradle test 명령",
+      "expected": "세 페이지 모두 답안·JPEG 미리보기 유지, 오류 후 다음 스캔 가능",
+      "observed": "OmrServiceTest 2개 통과, 실패·건너뛰기 없음",
+      "verdict": "PASS",
+      "artifact": "build/test-results/test/TEST-com.example.service.omr.OmrServiceTest.xml"
+    },
+    {
+      "scenario": "CSRF·교사 역할 검증",
+      "command": "첫 번째 verification 항목과 동일한 Gradle test 명령",
+      "expected": "업로드·확정 작업의 기존 권한 검증 유지",
+      "observed": "OmrSecurityControllerTest 1개 통과, 실패·건너뛰기 없음",
+      "verdict": "PASS",
+      "artifact": "build/test-results/test/TEST-com.example.controller.OmrSecurityControllerTest.xml"
+    },
+    {
+      "scenario": "실행 JAR 패키징",
+      "command": "JAVA_HOME=/usr/local/Cellar/openjdk@21/21.0.10/libexec/openjdk.jdk/Contents/Home ./gradlew bootJar --no-daemon --console=plain",
+      "expected": "배포 가능한 실행 JAR 생성",
+      "observed": "BUILD SUCCESSFUL, 실행 JAR 생성됨",
+      "verdict": "PASS",
+      "artifact": "build/libs/kim-math-0.0.1-SNAPSHOT.jar"
+    },
+    {
+      "scenario": "30쪽 OMR 메모리 및 출력 동일성",
+      "command": "localComparison.command 항목 참조",
+      "expected": "같은 인식·미리보기 결과를 유지하며 메모리 감소",
+      "observed": "6회 출력 해시 동일. 수정 후 렌더·인식 직후 힙 표본과 프로세스 최대 RSS 모두 감소.",
+      "verdict": "PASS",
+      "artifact": "build/omr-memory/run-MCzZgK"
+    }
+  ],
+  "limitations": [
+    "로컬 단일 합성 입력의 결과다. 전체 Spring 앱 및 동시 접속을 포함한 운영 RSS의 예측값은 아니다.",
+    "장기 누수 여부와 수정 후 운영 메모리는 미검증이다. 현재 운영 점유율 80%가 이 수정만으로 반드시 낮아진다는 주장은 하지 않는다.",
+    "여러 페이지에 같은 이미지가 반복되면 재디코딩으로 CPU 사용이 늘 수 있다. 공유 이미지·폼 기능 테스트는 통과했다.",
+    "git fetch는 관리 프록시 연결 시간 초과로 실패했다. 사용한 로컬 main 커밋은 SSH로 확인한 현재 운영 체크아웃과 일치한다."
+  ],
+  "nextStages": [
+    "1차 수정 운영 반영 후 평상시와 OMR 사용 후의 RSS·힙 사용량/확보량을 비교한다.",
+    "DB 데이터 약 17MiB·현재 캐시 데이터 약 34MiB 대비 버퍼 풀 512MiB, 최대 접속 설정 200 대비 관측 피크 12인 배분을 조정한다. 128MiB로 축소하는 것은 후보이며 아직 적용하지 않았다.",
+    "힙 외 사용량 및 동시 처리 피크를 포함해 JVM·컨테이너 예산을 정한다. Xmx만 먼저 과도하게 낮추지 않는다.",
+    "완료된 일괄 AI 상태의 TTL/상한, 비동기 큐 상한, 외부 API 제한 시간, 이미지 읽기 단계의 축소를 순서대로 수정한다."
+  ],
+  "references": [
+    "https://pdfbox.apache.org/3.0/faq.html#im-getting-an-outofmemoryerror-what-can-i-do",
+    "https://dev.mysql.com/doc/refman/8.0/en/innodb-buffer-pool-resize.html"
+  ]
+}

@@ -8,6 +8,10 @@ import com.example.repository.TestRepository;
 import com.example.service.AuthorizationService;
 import lombok.RequiredArgsConstructor;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.cos.COSObject;
+import org.apache.pdfbox.pdmodel.DefaultResourceCache;
+import org.apache.pdfbox.pdmodel.graphics.PDXObject;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.springframework.http.HttpStatus;
@@ -48,6 +52,13 @@ public class OmrService {
         try (var document = Loader.loadPDF(bytes)) {
             if (document.isEncrypted()) throw bad("암호가 없는 PDF를 올려 주세요.");
             if (document.getNumberOfPages() < 1 || document.getNumberOfPages() > MAX_PAGES) throw bad("PDF는 1~30쪽까지 올릴 수 있습니다.");
+            // Scanned pages have large, distinct images. Retaining decoded images until the
+            // document closes grows the heap across pages; keep the other resource caches.
+            document.setResourceCache(new DefaultResourceCache() {
+                @Override public void put(COSObject indirect, PDXObject xobject) {
+                    if (!(xobject instanceof PDImageXObject)) super.put(indirect, xobject);
+                }
+            });
             var renderer = new PDFRenderer(document);
             renderer.setSubsamplingAllowed(true);
             List<Page> pages = new ArrayList<>();
