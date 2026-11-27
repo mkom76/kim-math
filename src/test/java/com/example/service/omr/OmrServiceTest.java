@@ -67,8 +67,8 @@ class OmrServiceTest {
         assertThat(service.scan(1L, scannedPdf()).pages()).hasSize(3);
     }
 
-    private byte[] scannedPdf() throws Exception {
-        try (var input = Objects.requireNonNull(getClass().getResourceAsStream("/omr/2026omr.pdf"));
+    static byte[] scannedPdf() throws Exception {
+        try (var input = Objects.requireNonNull(OmrServiceTest.class.getResourceAsStream("/omr/2026omr.pdf"));
              var template = Loader.loadPDF(input.readAllBytes());
              var document = new PDDocument()) {
             var image = new PDFRenderer(template).renderImage(0, 1600f / template.getPage(0).getCropBox().getWidth());

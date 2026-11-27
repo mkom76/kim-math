@@ -1,0 +1,61 @@
+{
+  "branch": "codex/memory-stage-one",
+  "productionChanged": false,
+  "limitsMiB": {"backend": 896, "mysql": 448, "frontend": 64, "nginx": 64, "total": 1472},
+  "hostMemoryMiBObserved": 1963,
+  "jvm": {"initialHeapMiB": 64, "maximumHeapMiB": 384, "collector": "Serial", "minHeapFreeRatio": 20, "maxHeapFreeRatio": 40, "shrinkHeapInSteps": false, "exitOnOutOfMemoryError": true},
+  "verification": [
+    {
+      "scenario": "격리 MySQL의 설정 적용·합성 데이터 쓰기/읽기",
+      "command": "python3 build/mysql-memory-verification/verify.py",
+      "expected": "운영 데이터에 접근하지 않고 MySQL 8.0에서 새 설정 적용 및 같은 합성 데이터 읽기/쓰기 성공",
+      "observed": "MySQL 8.0.44. 버퍼 풀 128MiB, 접속 상한 40, table_open/definition_cache 512, TempTable RAM 32MiB·mmap 0 적용. 두 컨테이너 모두 16,384,000바이트 읽기/쓰기 성공 후 삭제.",
+      "verdict": "PASS",
+      "artifact": "build/mysql-memory-verification/results.json"
+    },
+    {
+      "scenario": "같은 합성 데이터 처리 후 컨테이너 메모리 표본",
+      "command": "위 MySQL 검증 명령에서 docker stats --no-stream을 각 3회 수집",
+      "expected": "새 설정의 컨테이너 메모리 점유 감소",
+      "observed": {"baselineMiB": [425.3, 425.2, 425.5], "candidateMiB": [326.6, 327.0, 326.6]},
+      "verdict": "PASS",
+      "artifact": "build/mysql-memory-verification/results.json",
+      "limitation": "각 설정의 컨테이너를 한 번씩 시작해 3개 표본을 얻었다. 반복 기동의 분산이나 운영 동시 접속·장기 성능을 검증한 수치는 아니다."
+    },
+    {
+      "scenario": "Compose 메모리 예산과 JVM 옵션 해석",
+      "command": "docker compose --env-file .env.example -f docker-compose.prod.yml config --format json",
+      "expected": "컨테이너 상한 합계 1472MiB, Java 힙 상한 384MiB",
+      "observed": "구문 해석 및 바이트 환산 합계 검증 성공. 검증 파일에는 비밀값을 포함하지 않음.",
+      "verdict": "PASS",
+      "artifact": "build/mysql-memory-verification/compose-settings.json"
+    },
+    {
+      "scenario": "Temurin JRE의 플래그 적용",
+      "command": "docker run --rm --network none --cpus 1 --memory 896m --memory-swap 896m --entrypoint java ghcr.io/mkom76/kim-math-backend:main-2b6ce20 -Xms64m -Xmx384m -XX:+UseSerialGC -XX:MinHeapFreeRatio=20 -XX:MaxHeapFreeRatio=40 -XX:-ShrinkHeapInSteps -XX:+ExitOnOutOfMemoryError -XX:+PrintFlagsFinal -version",
+      "expected": "운영과 같은 계열의 JRE에서 새 플래그를 인식하고 메모리 예산 적용",
+      "observed": "Temurin 21.0.12.1, 모든 플래그 적용 및 정상 종료. 이 검증은 기존 이미지의 JRE만 실행했으며 기존 앱을 실행한 것이 아님.",
+      "verdict": "PASS",
+      "artifact": "build/mysql-memory-verification/jvm-flags.txt"
+    },
+    {
+      "scenario": "384MiB 힙에서 Spring/JPA·운영 프로필·반복 OMR 및 기존 OMR 회귀",
+      "command": "JAVA_HOME=/usr/local/Cellar/openjdk@21/21.0.10/libexec/openjdk.jdk/Contents/Home ./gradlew test --tests 'com.example.service.omr.*' --tests 'com.example.controller.OmrSecurityControllerTest' --init-script build/verify-memory.gradle --no-daemon --console=plain",
+      "expected": "새 JVM 옵션에서 Spring 부팅, 실제 JPA 접근, 반복 OMR 처리 및 기존 인식·권한 검증 성공",
+      "observed": "13개 테스트 통과. DB는 H2로 격리했고 운영 프로필의 Hikari minimumIdle=2, maximumPoolSize=10도 확인.",
+      "verdict": "PASS",
+      "artifact": "build/memory-stage-two-tests.log"
+    }
+  ],
+  "limitations": [
+    "컨테이너 상한은 예약 메모리나 서버 전체 OOM 방지의 절대 보장이 아니다. 호스트 프로세스 증가와 운영 동시 부하를 별도로 관찰해야 한다.",
+    "힙 크기는 RSS와 다르다. 컨테이너 메모리에는 메타스페이스·스택·네이티브 버퍼 공간도 필요하다.",
+    "힙 축소 옵션은 GC가 일어났을 때 적용된다. 유휴 시간마다 강제 GC를 실행하는 설정은 아니다.",
+    "작아진 DB 캐시·임시 테이블 상한은 디스크 I/O나 지연을 늘릴 수 있다. 운영 반영 후 OMR·PDF·AI 사용 시 RSS/GC/응답 지연 확인이 필요하다."
+  ],
+  "references": [
+    "https://dev.mysql.com/doc/refman/8.0/en/innodb-buffer-pool-resize.html",
+    "https://dev.mysql.com/doc/refman/8.0/en/internal-temporary-tables.html",
+    "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html"
+  ]
+}
