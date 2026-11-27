@@ -72,6 +72,7 @@ describe('SettingsView', () => {
     const wrapper = mountAs('GUARDIAN')
     expect(wrapper.text()).not.toContain('PIN 변경')
     expect(wrapper.text()).not.toContain('카카오 계정 연결')
+    expect(wrapper.text()).not.toContain('Q&A')
     expect(wrapper.find('[data-test="feedback-prompt-settings"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('개인정보처리방침')
   })

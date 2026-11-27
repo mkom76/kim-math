@@ -6,7 +6,7 @@ import { authAPI } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { isNativeApp } from '@/utils/platform'
 import { clearCredential } from '@/utils/credentialStore'
-import appIconUrl from '@/assets/app-icon.svg'
+import appIconUrl from '@/assets/app-icon.png'
 
 const router = useRouter()
 const route = useRoute()

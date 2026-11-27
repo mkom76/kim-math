@@ -65,6 +65,20 @@ app:
   privacy:
     guardian:
       operator-teacher-ids: ${GUARDIAN_PRIVACY_OPERATOR_TEACHER_IDS:}
+  homework-pdf:
+    enabled: ${HOMEWORK_PDF_ENABLED:false}
+    storage-dir: ${HOMEWORK_PDF_STORAGE_DIR:}
+    model: ${HOMEWORK_PDF_MODEL:gpt-6.1-sol}
+    daily-limit: ${HOMEWORK_PDF_DAILY_LIMIT:3}
+    global-daily-limit: ${HOMEWORK_PDF_GLOBAL_DAILY_LIMIT:20}
+  solution-notebook:
+    references-dir: ${SOLUTION_NOTEBOOK_REFERENCE_DIR:}
+    live:
+      enabled: ${SOLUTION_NOTEBOOK_ENABLED:false}
+      usage-dir: ${SOLUTION_NOTEBOOK_USAGE_DIR:}
+      daily-limit: ${SOLUTION_NOTEBOOK_DAILY_LIMIT:3}
+      global-daily-limit: ${SOLUTION_NOTEBOOK_GLOBAL_DAILY_LIMIT:20}
+      global-monthly-limit: ${SOLUTION_NOTEBOOK_GLOBAL_MONTHLY_LIMIT:200}
   consent:
     parent-required: ${PARENT_CONSENT_REQUIRED:false}
     reconsent-required: ${STUDENT_RECONSENT_REQUIRED:true}

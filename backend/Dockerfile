@@ -25,8 +25,8 @@ RUN groupadd -r spring && useradd -r -g spring spring
 COPY --from=builder /app/build/libs/*.jar app.jar
 
 # Create log directory
-RUN mkdir -p /var/log/kim-math && \
-    chown -R spring:spring /var/log/kim-math
+RUN mkdir -p /var/log/kim-math /var/lib/kim-math/notebook-usage /var/lib/kim-math/homework-pdfs && \
+    chown -R spring:spring /var/log/kim-math /var/lib/kim-math/notebook-usage /var/lib/kim-math/homework-pdfs
 
 # Switch to non-root user
 USER spring

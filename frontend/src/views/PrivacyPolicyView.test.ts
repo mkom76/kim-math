@@ -31,4 +31,18 @@ describe('PrivacyPolicyView retention policy', () => {
     expect(wrapper.text()).toContain('학생 정보의 보유 기간을 연장하거나')
     expect(wrapper.text()).not.toContain('계정 유지에 필요한 기간 동안')
   })
+
+  it('keeps photo Q&A retention and external transfer notices alongside Kakao account disclosures', () => {
+    const wrapper = mount(PrivacyPolicyView, {
+      global: { stubs: { ElButton: { template: '<button><slot /></button>' } } },
+    })
+
+    expect(wrapper.text()).toContain('카카오 서비스 사용자 식별자')
+    expect(wrapper.text()).toContain('보호자 연결 정보')
+    expect(wrapper.text()).toContain('최대 약 10분 임시 보관')
+    expect(wrapper.text()).toContain('계정별 일별 횟수는 최대 35일')
+    expect(wrapper.text()).toContain('사진을 선택하는 것만으로는 전송하지 않습니다.')
+    expect(wrapper.text()).toContain('만 15세 이상')
+    expect(wrapper.text()).not.toContain('앱 안에서는 사용자가 직접 계정을 만들지 않습니다.')
+  })
 })

@@ -49,6 +49,11 @@ function mountView() {
       stubs: {
         StudentLogoutDialog: logoutDialogStub,
         StudentUiFeedbackDialog: true,
+        StudentUiGuideDialog: true,
+        GuardianInviteCard: {
+          name: 'GuardianInviteCard',
+          template: '<section data-test="guardian-invitation"/>',
+        },
         ElButton: { template: '<button @click="$emit(\'click\')"><slot/></button>' },
         ElInput: true,
         ElIcon: { template: '<span><slot/></span>' },
@@ -94,5 +99,20 @@ describe('StudentSettingsView logout', () => {
 
     expect(wrapper.find('[data-test="logout-dialog"]').exists()).toBe(false)
     expect(logout).not.toHaveBeenCalled()
+  })
+
+  it('keeps guardian invitations alongside the current screen guide and photo Q&A', async () => {
+    const wrapper = mountView()
+
+    expect(wrapper.find('[data-test="guardian-invitation"]').exists()).toBe(true)
+    const rows = wrapper.findAll('.settings-row')
+    const guide = rows.find(row => row.text().includes('새 학생 화면 안내'))
+    const notebook = rows.find(row => row.text().includes('Q&A'))
+    if (!guide || !notebook) throw new Error('학생 화면 안내 또는 Q&A 메뉴가 없습니다.')
+
+    await guide.trigger('click')
+    expect(wrapper.findComponent({ name: 'StudentUiGuideDialog' }).props('modelValue')).toBe(true)
+    await notebook.trigger('click')
+    expect(push).toHaveBeenCalledWith('/student/solution-notebook')
   })
 })

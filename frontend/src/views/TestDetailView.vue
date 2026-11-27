@@ -10,10 +10,13 @@ import {
   type SubmissionDetail,
   type TestSubmissionRoster,
   type Question,
+  type QuestionSnapshot,
 } from '../api/client'
 import { parseMultipleAnswer, serializeMultipleAnswer } from '@/utils/examAnswers'
+import { createQuestionSnapshot } from '@/utils/questionSnapshot'
 import { copyTextToClipboard, formatIncorrectQuestionNumbers } from '@/utils/incorrectQuestions'
 import ErrorCauseEditor from '@/components/ErrorCauseEditor.vue'
+import OmrImportDialog from '@/components/OmrImportDialog.vue'
 import { errorCauseStatus } from '@/utils/errorCauses'
 import type { ErrorCauses } from '@/api/client'
 
@@ -22,10 +25,12 @@ const router = useRouter()
 const testId = route.params.id as string
 
 const loading = ref(false)
+const omrVisible = ref(false)
 const recalculating = ref(false)
 const test = ref<Test | null>(null)
 const roster = ref<TestSubmissionRoster[]>([])
 const stats = ref<any>(null)
+const testQuestions = ref<Question[]>([])
 const causeDialogVisible = ref(false)
 const causeEditorRow = ref<TestSubmissionRoster | null>(null)
 
@@ -43,15 +48,17 @@ function onCausesSaved(value: ErrorCauses) {
 const fetchTestDetail = async () => {
   loading.value = true
   try {
-    const [testResponse, statsResponse, rosterResponse] = await Promise.all([
+    const [testResponse, statsResponse, rosterResponse, questionsResponse] = await Promise.all([
       testAPI.getTest(Number(testId)),
       testAPI.getTestStats(Number(testId)),
-      testAPI.getSubmissionRoster(Number(testId))
+      testAPI.getSubmissionRoster(Number(testId)),
+      testAPI.getTestQuestions(Number(testId)),
     ])
 
     test.value = testResponse.data
     stats.value = statsResponse.data
     roster.value = rosterResponse.data
+    testQuestions.value = questionsResponse.data
   } catch (error) {
     ElMessage.error('시험 정보를 불러오는데 실패했습니다.')
   } finally {
@@ -129,6 +136,7 @@ const answerSaving = ref(false)
 const copyingSubmissionId = ref<number | null>(null)
 const selectedRoster = ref<TestSubmissionRoster | null>(null)
 const answerQuestions = ref<Question[]>([])
+const answerQuestionSnapshot = ref<QuestionSnapshot[]>([])
 const answerForm = ref<Record<number, string>>({})
 
 const setMultipleAnswer = (questionNumber: number, selected: string[]) => {
@@ -137,7 +145,7 @@ const setMultipleAnswer = (questionNumber: number, selected: string[]) => {
 
 const submittedCount = computed(() => roster.value.filter(row => row.submitted).length)
 const hasEssayQuestions = computed(() =>
-  (stats.value?.questionStats || []).some((row: any) => row.questionType === 'ESSAY'),
+  testQuestions.value.some(question => question.questionType === 'ESSAY'),
 )
 const unansweredAutoGradedCount = computed(
   () => answerQuestions.value.filter(question =>
@@ -150,11 +158,13 @@ const openAnswerEntry = async (row: TestSubmissionRoster) => {
   answerDialogVisible.value = true
   answerLoading.value = true
   answerForm.value = {}
+  answerQuestionSnapshot.value = []
 
   try {
     const questionsResponse = await testAPI.getTestQuestions(Number(testId))
     answerQuestions.value = (questionsResponse.data.data || questionsResponse.data)
       .sort((a: Question, b: Question) => a.number - b.number)
+    answerQuestionSnapshot.value = createQuestionSnapshot(answerQuestions.value)
 
     const nextAnswers: Record<number, string> = {}
     answerQuestions.value.forEach(question => {
@@ -205,6 +215,7 @@ const saveStudentAnswers = async () => {
       row.studentId,
       Number(testId),
       answerForm.value,
+      answerQuestionSnapshot.value,
     )
 
     ElMessage.success(isEditing ? '답안이 수정되었습니다' : '답안이 저장되었습니다')
@@ -229,7 +240,7 @@ const openEssayGradeFromRoster = (row: TestSubmissionRoster) => {
 }
 
 const copyIncorrectQuestions = async (row: TestSubmissionRoster) => {
-  if (!row.submitted || !row.submissionId) return
+  if (!row.submitted || !row.submissionId || copyingSubmissionId.value !== null) return
 
   copyingSubmissionId.value = row.submissionId
   try {
@@ -277,6 +288,7 @@ onMounted(() => {
           </h1>
         </div>
         <div style="display: flex; gap: 12px">
+          <el-button type="success" @click="omrVisible = true">OMR 답안 입력</el-button>
           <el-button
             type="primary"
             @click="recalculateScores"
@@ -648,6 +660,7 @@ onMounted(() => {
                 type="danger"
                 plain
                 :loading="copyingSubmissionId === row.submissionId"
+                :disabled="copyingSubmissionId !== null"
                 @click="copyIncorrectQuestions(row)"
               >
                 오답 복사
@@ -661,15 +674,20 @@ onMounted(() => {
               >
                 결과 보기
               </el-button>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="hasEssayQuestions" label="서술형 점수" min-width="180" align="center">
+            <template #default="{ row }">
               <el-button
-                v-if="row.submitted && hasEssayQuestions"
+                v-if="row.submitted"
                 size="small"
                 :type="row.pendingEssayCount > 0 ? 'warning' : 'info'"
                 plain
                 @click="openEssayGradeFromRoster(row)"
               >
-                {{ row.pendingEssayCount > 0 ? `채점 (${row.pendingEssayCount})` : '채점 수정' }}
+                {{ row.pendingEssayCount > 0 ? `점수 입력 (${row.pendingEssayCount})` : '점수 입력·수정' }}
               </el-button>
+              <span v-else style="color: #909399">객관식 답안 저장 후 입력</span>
             </template>
           </el-table-column>
         </el-table>
@@ -677,6 +695,8 @@ onMounted(() => {
         <el-empty v-if="roster.length === 0" description="표시할 학생이 없습니다" />
       </el-card>
     </div>
+
+    <OmrImportDialog v-if="omrVisible" :test-id="Number(testId)" :roster="roster" @close="omrVisible = false" @saved="fetchTestDetail" />
 
     <!-- 학생별 답안 입력 다이얼로그 -->
     <el-dialog

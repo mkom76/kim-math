@@ -25,6 +25,7 @@ vi.mock('@/views/StudentsView.vue', () => ({ default: {} }))
 vi.mock('@/views/GuardianDashboardView.vue', () => ({ default: {} }))
 vi.mock('@/views/LoginView.vue', () => ({ default: {} }))
 vi.mock('@/views/PrivacyPolicyView.vue', () => ({ default: {} }))
+vi.mock('@/views/HandwrittenSolutionView.vue', () => ({ default: {} }))
 import router from './index'
 
 describe('student consent navigation', () => {
@@ -38,7 +39,7 @@ describe('student consent navigation', () => {
     await router.replace('/login')
   })
 
-  it.each(['/student/dashboard', '/student/exams', '/settings', '/students'])('gates %s before student service navigation', async path => {
+  it.each(['/student/dashboard', '/student/exams', '/student/solution-notebook', '/settings', '/students'])('gates %s before student service navigation', async path => {
     await router.push(path)
     expect(router.currentRoute.value.path).toBe('/student/consent')
   })
@@ -71,5 +72,17 @@ describe('student consent navigation', () => {
     await router.push('/student/consent')
     expect(router.currentRoute.value.path).toBe('/login')
     expect(auth.loadCurrentUser).toHaveBeenCalledOnce()
+  })
+
+  it('opens the photo Q&A route after student consent is complete', async () => {
+    auth.studentConsentRequired = false
+    await router.push('/student/solution-notebook')
+    expect(router.currentRoute.value.name).toBe('student-solution-notebook')
+  })
+
+  it.each(['/student/solution-notebook', '/solution-notebook', '/tests'])('does not grant guardians access to %s', async path => {
+    auth.role = 'GUARDIAN'
+    await router.push(path)
+    expect(router.currentRoute.value.path).toBe('/guardian')
   })
 })
