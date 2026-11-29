@@ -24,13 +24,21 @@ on:
           - homework-pdf-exam-verify
           - homework-pdf-expand-limits
           - homework-pdf-limits-verify
+          - workbook-live-setup
+          - workbook-live-stage
+          - workbook-live-run
+          - workbook-live-cleanup
+      live_packet:
+        description: Encrypted one-workbook validation packet
+        type: string
+        required: false
       expected_server_sha:
         description: Expected current server commit for the read-only preflight
         type: string
         required: false
 
 concurrency:
-  group: production-deploy
+  group: ${{ inputs.operation == 'workbook-live-stage' && format('workbook-stage-{0}', github.run_id) || 'production-deploy' }}
   cancel-in-progress: false
 
 env:
@@ -38,6 +46,40 @@ env:
   IMAGE_PREFIX: ${{ github.repository_owner }}/kim-math
 
 jobs:
+  workbook-live-check:
+    if: github.event_name == 'workflow_dispatch' && startsWith(inputs.operation, 'workbook-live-') && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      LIVE_PACKET: ${{ inputs.live_packet || inputs.expected_server_sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate bounded workbook helper
+        id: workbook-script
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_workbook_live_check.py'
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          with open(os.environ['GITHUB_ENV'],'a') as env:
+              env.write('LIVE_PACKET_B64='+base64.b64encode(os.environ['LIVE_PACKET'].encode()).decode()+'\n')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+              out.write("script<<WORKBOOK_HELPER\npython3 - <<'WORKBOOK_PY'\n")
+              out.write(Path('scripts/workbook-live-check.py').read_text())
+              out.write('\nWORKBOOK_PY\nWORKBOOK_HELPER\n')
+          PY
+      - name: Run isolated workbook validation helper
+        uses: appleboy/ssh-action@v1.0.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          command_timeout: 22m
+          envs: LIVE_PACKET_B64
+          script: ${{ steps.workbook-script.outputs.script }}
+
   build-and-push:
     if: github.event_name != 'workflow_dispatch' || inputs.operation == 'deploy'
     runs-on: ubuntu-latest
