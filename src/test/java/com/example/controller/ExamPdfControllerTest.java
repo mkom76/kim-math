@@ -177,7 +177,8 @@ class ExamPdfControllerTest {
         var saved=register(view,registration(view));
         String savedId=saved.path("id").asText();var draft=ready(upload(owner,UUID.randomUUID().toString()).path("id").asText());String draftId=draft.path("id").asText();
         mvc.perform(delete("/api/tests/pdf-imports/{id}",draftId).session(owner.session())).andExpect(status().isNoContent());
-        tx.executeWithoutResult(status->{var job=imports.findById(savedId).orElseThrow();job.setExpiresAt(LocalDateTime.of(2000,1,1,0,0));imports.save(job);});
+        // A clock tick may not advance between cancel and purge on Windows.
+        tx.executeWithoutResult(status->{for(String id:List.of(savedId,draftId)){var job=imports.findById(id).orElseThrow();job.setExpiresAt(LocalDateTime.of(2000,1,1,0,0));imports.save(job);}});
         service.purgeDrafts();assertThat(Files.exists(directory.resolve(draftId+".pdf"))).isFalse();assertThat(Files.exists(directory.resolve(savedId+".pdf"))).isTrue();
     }
     @Test void rejects_invalid_pdfs_before_ai_and_does_not_retry_ai_failure()throws Exception{

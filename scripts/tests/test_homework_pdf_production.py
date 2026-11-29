@@ -11,6 +11,59 @@ spec.loader.exec_module(ops)
 
 
 class ProductionGuardTests(unittest.TestCase):
+    def test_limits_migration_is_pinned_and_rejects_modified_sql(self):
+        data = (Path(__file__).parents[2] / ops.LIMITS_MIGRATION).read_bytes()
+        with patch.object(ops, 'source_file', return_value=data):
+            self.assertIn(b'52428800', ops.limits_source('a' * 40))
+        with patch.object(ops, 'source_file', return_value=b'DROP TABLE homeworks;'):
+            with self.assertRaisesRegex(RuntimeError, 'checksum mismatch'):
+                ops.limits_source('a' * 40)
+
+    def test_partial_limits_stop_before_backup_or_production_sql(self):
+        with patch.object(ops, 'verify_runtime'), patch.object(ops, 'verify_limits', side_effect=RuntimeError('partial limits')), \
+                patch.object(ops, 'backup_pair') as backup, patch.object(ops, 'sql') as sql:
+            with self.assertRaisesRegex(RuntimeError, 'partial limits'):
+                ops.expand_limits('a' * 40, 'b' * 40)
+            backup.assert_not_called()
+            sql.assert_not_called()
+
+    def test_failed_limits_rehearsal_never_executes_production_ddl(self):
+        with patch.object(ops, 'verify_runtime'), patch.object(ops, 'verify_limits'), \
+                patch.object(ops, 'limits_source', return_value=b'ALTER TABLE homework_pdf_questions DROP CHECK ck_pdf_question_position;'), \
+                patch.object(ops, 'sql', return_value='0\t0') as sql, patch.object(ops.shutil, 'disk_usage') as disk, \
+                patch.object(ops, 'schema_signature'), patch.object(ops, 'limits_restore_resources'), patch.object(ops, 'cleanup_failed_restore'), \
+                patch.object(ops, 'backup_pair', side_effect=lambda expected,restore_verifier:restore_verifier(Path('/backup/db.sql.gz'))), \
+                patch.object(ops, 'isolated_limits_restore', side_effect=RuntimeError('rehearsal failed')), patch.object(ops, 'atomic_file') as write:
+            disk.return_value.free = 2 * 1024 ** 3
+            with self.assertRaisesRegex(RuntimeError, 'rehearsal failed'):
+                ops.expand_limits('a' * 40, 'b' * 40)
+            self.assertTrue(all(call.args[0].startswith('SELECT ') for call in sql.call_args_list))
+            write.assert_not_called()
+
+    def test_limits_sql_is_pinned_and_partial_changes_stop_before_backup(self):
+        source = Path(__file__).parents[2] / ops.LIMITS_MIGRATION
+        with patch.object(ops, 'source_file', return_value=source.read_bytes()):
+            # Source normalization is identical to production downloads.
+            data = source.read_bytes().replace(b'\r\n', b'\n')
+            self.assertEqual(ops.hashlib.sha256(data).hexdigest(), ops.LIMITS_HASH)
+        with patch.object(ops, 'verify_runtime'), patch.object(ops, 'verify_limits', side_effect=RuntimeError('partial migration')), \
+                patch.object(ops, 'backup_pair') as backup, patch.object(ops, 'sql') as sql:
+            with self.assertRaisesRegex(RuntimeError, 'partial'):
+                ops.expand_limits('a' * 40, 'b' * 40)
+            backup.assert_not_called()
+            sql.assert_not_called()
+
+    def test_limits_verification_checks_actual_enforced_expressions(self):
+        rows = ('homework_pdf_imports\tck_pdf_import_pages\t(`page_count` between 1 and 100)\tYES\n'
+                'homework_pdf_imports\tck_pdf_import_size\t(`file_size` between 5 and 52428800)\tYES\n'
+                'homework_pdf_questions\tck_pdf_question_position\t(`position` between 1 and 300)\tYES')
+        with patch.object(ops, 'sql', return_value=rows):
+            ops.verify_limits()
+            with self.assertRaises(RuntimeError):
+                ops.verify_limits(expanded=False)
+        with patch.object(ops, 'sql', return_value=rows.replace('YES', 'NO')):
+            with self.assertRaisesRegex(RuntimeError, 'not enforced'):
+                ops.verify_limits()
     def test_exam_migration_is_pinned_to_the_reviewed_sql(self):
         source = Path(__file__).parents[2] / ops.EXAM_MIGRATION
         with patch.object(ops, 'source_file', return_value=source.read_bytes()):

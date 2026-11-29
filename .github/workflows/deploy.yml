@@ -22,6 +22,8 @@ on:
           - homework-pdf-backup
           - homework-pdf-exam-migrate
           - homework-pdf-exam-verify
+          - homework-pdf-expand-limits
+          - homework-pdf-limits-verify
       expected_server_sha:
         description: Expected current server commit for the read-only preflight
         type: string
@@ -165,7 +167,7 @@ jobs:
         run: |
           [[ "$HOMEWORK_PDF_EXPECTED_SERVER_SHA" =~ ^[a-f0-9]{40}$ ]]
           python3 -m py_compile scripts/homework-pdf-production.py
-          python3 -m unittest discover -s scripts/tests -p 'test_homework_pdf_production.py'
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
           delimiter="SCRIPT_$(openssl rand -hex 16)"
           {
             echo "script<<$delimiter"
@@ -215,6 +217,10 @@ jobs:
 
             # Restart services
             docker-compose -f docker-compose.prod.yml up -d
+
+            # Bind-mounted Nginx configuration changes need an explicit reload.
+            docker-compose -f docker-compose.prod.yml exec -T nginx nginx -t
+            docker-compose -f docker-compose.prod.yml exec -T nginx nginx -s reload
 
             # Clean up old images
             docker image prune -af

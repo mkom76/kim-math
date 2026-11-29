@@ -39,6 +39,8 @@ public class HomeworkPdfService {
     private final ExecutorService worker = new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(1),
             r->{var t=new Thread(r,"homework-pdf-analysis");t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());
     private final ScheduledExecutorService cleaner=Executors.newSingleThreadScheduledExecutor(r->{var t=new Thread(r,"homework-pdf-cleanup");t.setDaemon(true);return t;});
+    private final ConcurrentMap<String,Integer> completedPages=new ConcurrentHashMap<>();
+    private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(HomeworkPdfService.class);
     private static final ZoneId ZONE=ZoneId.of("Asia/Seoul");
     public HomeworkPdfService(HomeworkPdfImportRepository imports, HomeworkPdfQuestionRepository questions,
             HomeworkRepository homeworks, HomeworkProblemRepository problems, AcademyClassRepository classes,
@@ -97,36 +99,66 @@ public class HomeworkPdfService {
         });
     }
     private void analyze(String id) {
-        byte[] pdf=null;
         try {
             var job=tx.execute(status->imports.findById(id).orElseThrow());
             if(!"PROCESSING".equals(job.getState())) return;
-            pdf=files.read(job.getStorageKey());
             var candidates=catalog.candidates(job.getSubjectId());
-            Analysis result=mock?new Analysis(true,List.of(new DetectedQuestion("1","로컬 검증용 가상 문항입니다. 실제 PDF를 판독하지 않았습니다.",
-                    List.of(new Region(1,0.05,0.1,0.9,0.3)),(String)candidates.getFirst().get("id"),"가상 유형 제안",true))):ai.analyze(pdf,candidates);
-            if(result==null||result.questions()==null||result.questions().isEmpty()||result.questions().size()>HomeworkPdfFiles.MAX_QUESTIONS)
-                throw new IllegalArgumentException("Invalid question count");
+            var detectedQuestions=new ArrayList<DetectedQuestion>();
+            boolean complete=true;
+            completedPages.put(id,0);
+            try(var document=files.open(job.getStorageKey())) {
+                for(int start=0;start<job.getPageCount();start+=HomeworkPdfBatches.PAGES) {
+                    if(!heartbeat(id)||Thread.currentThread().isInterrupted())return;
+                    var batch=HomeworkPdfBatches.create(document,start);
+                    try {
+                        Analysis part=mock?new Analysis(true,List.of(new DetectedQuestion(Integer.toString(start+1),
+                                "로컬 검증용 가상 문항입니다. 실제 PDF를 판독하지 않았습니다.",
+                                List.of(new Region(batch.firstPage(),0.05,0.1,0.9,0.3)),(String)candidates.getFirst().get("id"),"가상 유형 제안",true))):
+                                job.getPageCount()<=HomeworkPdfBatches.PAGES?ai.analyze(batch.pdf(),candidates):
+                                ai.analyze(batch.pdf(),candidates,batch.firstPage(),batch.lastPage());
+                        detectedQuestions.addAll(HomeworkPdfBatches.owned(part,batch,job.getPageCount()));
+                        if(detectedQuestions.size()>HomeworkPdfFiles.MAX_QUESTIONS)throw new IllegalArgumentException("Question limit exceeded");
+                        complete &= part.complete();
+                    } finally {Arrays.fill(batch.pdf(),(byte)0);}
+                    completedPages.put(id,Math.min(start+HomeworkPdfBatches.PAGES,job.getPageCount()));
+                }
+            }
+            if(detectedQuestions.isEmpty())throw new IllegalArgumentException("No questions");
             var rows=new ArrayList<HomeworkPdfQuestion>();var numbers=new HashSet<String>();
-            for(var detected:result.questions()) {
-                String number=required(detected.number(),40,"문항 번호");
-                if(!numbers.add(number)) throw new IllegalArgumentException("Duplicate question numbers");
+            for(var detected:detectedQuestions) {
+                String raw=detected.number()==null?"":detected.number().trim();
+                boolean invalidNumber=raw.isBlank()||raw.length()>40||!numbers.add(raw);
+                String number=invalidNumber?"":raw;
                 validateRegions(detected.regions(),job.getPageCount());
                 var type=catalog.get(detected.typeId(),job.getSubjectId());
                 var row=new HomeworkPdfQuestion();row.setId(UUID.randomUUID().toString());row.setImportId(id);row.setPosition(rows.size()+1);
                 row.setSourceNumber(number);row.setExtractedText(required(detected.text(),6000,"문항 내용"));row.setRegionsJson(json(detected.regions()));
                 row.setSuggestedTypeId(type==null?null:type.id());row.setTypePathSnapshot(type==null?"[]":json(type.path()));
-                row.setReviewState(detected.needsReview()||type==null||type.proposed()||type.corrected()?"REVIEW_REQUIRED":"SUGGESTED");
-                row.setClassificationReason(type==null?"유형을 확정하지 못했습니다. 직접 선택해 주세요.":limited(detected.reason(),500));rows.add(row);
+                row.setReviewState(invalidNumber||detected.needsReview()||type==null||type.proposed()||type.corrected()?"REVIEW_REQUIRED":"SUGGESTED");
+                String reason=type==null?"유형을 확정하지 못했습니다. 직접 선택해 주세요.":limited(detected.reason(),500);
+                if(invalidNumber)reason="문항 번호를 확인·입력해 주세요. 인식값: "+limited(raw,160)+" / "+reason;
+                row.setClassificationReason(limited(reason,500));rows.add(row);
+                if(invalidNumber)complete=false;
             }
+            final boolean needsReview=!complete;
             tx.executeWithoutResult(status->{
                 var current=imports.findLocked(id).orElseThrow();
                 if(!"PROCESSING".equals(current.getState())||current.getExpiresAt().isBefore(now())) return;
-                questions.saveAll(rows);current.setReviewRequired(!result.complete());current.setState("REVIEW");current.setUpdatedAt(now());
+                questions.saveAll(rows);current.setReviewRequired(needsReview);current.setState("REVIEW");current.setUpdatedAt(now());
                 current.setExpiresAt(now().plusHours(24));imports.save(current);
             });
-        } catch(Exception e){failed(id,"ANALYSIS_FAILED");}
-        finally{if(pdf!=null) Arrays.fill(pdf,(byte)0);}
+        } catch(Exception e){
+            // Exception messages and upstream bodies may contain PDF content or credentials.
+            log.warn("Homework PDF analysis failed: import={}, completedPages={}, category={}",id,completedPages.getOrDefault(id,0),e.getClass().getSimpleName());
+            failed(id,"ANALYSIS_FAILED");
+        } finally {completedPages.remove(id);}
+    }
+    private boolean heartbeat(String id) {
+        return Boolean.TRUE.equals(tx.execute(status->{
+            var current=imports.findLocked(id).orElse(null);
+            if(current==null||!"PROCESSING".equals(current.getState())||current.getExpiresAt().isBefore(now()))return false;
+            current.setUpdatedAt(now());current.setExpiresAt(now().plusMinutes(20));imports.save(current);return true;
+        }));
     }
     private void failed(String id,String code) {
         tx.executeWithoutResult(status->{var job=imports.findLocked(id).orElse(null);
@@ -154,7 +186,7 @@ public class HomeworkPdfService {
             if(!request.contentsReviewed()) throw bad("문항 누락·번호·유형을 확인해 주세요.");
             String title=required(request.title(),255,"숙제명");
             if(request.memo()!=null&&request.memo().length()>2000) throw bad("메모는 2000자까지 입력해 주세요.");
-            if(request.questions()==null||request.questions().isEmpty()||request.questions().size()>HomeworkPdfFiles.MAX_QUESTIONS) throw bad("문항은 1~60개까지 등록해 주세요.");
+            if(request.questions()==null||request.questions().isEmpty()||request.questions().size()>HomeworkPdfFiles.MAX_QUESTIONS) throw bad("문항은 1~300개까지 등록해 주세요.");
             var clazz=classes.findById(job.getClassId()).orElseThrow(()->bad("반을 찾을 수 없습니다."));
             auth.assertCanModifyClass(clazz);AcademyClassPolicy.assertActive(clazz);
             var original=questions.findByImportIdOrderByPositionAsc(id);var byId=new HashMap<String,HomeworkPdfQuestion>();original.forEach(q->byId.put(q.getId(),q));
@@ -200,10 +232,11 @@ public class HomeworkPdfService {
         var rows=questions.findByImportIdOrderByPositionAsc(job.getId()).stream().map(row->new Question(row.getId(),row.getPosition(),row.getSourceNumber(),row.getExtractedText(),
                 decode(row.getRegionsJson(),new TypeReference<List<Region>>(){}),row.getSuggestedTypeId(),row.getConfirmedTypeId(),decode(row.getTypePathSnapshot(),new TypeReference<List<String>>(){}),
                 row.getClassificationReason(),"REVIEW_REQUIRED".equals(row.getReviewState()))).toList();
-        String message=switch(job.getState()) {case "PROCESSING"->"PDF 문항과 유형을 분석하고 있습니다.";case "REVIEW"->job.getReviewRequired()?"문항 누락 가능성이 있습니다. PDF와 문항 수를 꼭 확인해 주세요.":"문항과 유형을 확인한 뒤 등록해 주세요.";
+        String message=switch(job.getState()) {case "PROCESSING"->"PDF를 나눠 분석하고 있습니다. "+completedPages.getOrDefault(job.getId(),0)+" / "+job.getPageCount()+"쪽 완료. 모든 결과를 하나의 숙제로 합칩니다.";case "REVIEW"->job.getReviewRequired()?"문항 누락 가능성이 있습니다. PDF와 문항 수를 꼭 확인해 주세요.":"문항과 유형을 확인한 뒤 등록해 주세요.";
             case "REGISTERED"->"숙제 등록이 완료되었습니다.";case "FAILED"->"PDF 분석을 완료하지 못했습니다. 파일을 확인한 뒤 새 분석을 시작해 주세요.";default->"PDF 분석이 취소되었거나 만료됐습니다.";};
         return new View(job.getId(),job.getState(),job.getVersion(),job.getHomeworkId(),job.getClassId(),job.getSubjectId(),job.getOriginalFileName(),job.getPageCount(),
-                job.getCatalogVersion(),job.getReviewRequired(),job.getExpiresAt(),mock?"[가상 분석] "+message:message,rows);
+                job.getCatalogVersion(),job.getReviewRequired(),job.getExpiresAt(),mock?"[가상 분석] "+message:message,rows,
+                "PROCESSING".equals(job.getState())?completedPages.getOrDefault(job.getId(),0):("REVIEW".equals(job.getState())||"REGISTERED".equals(job.getState())?job.getPageCount():0));
     }
     public void purgeDrafts() {
         if(!enabled||!files.configured()) return;

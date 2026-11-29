@@ -10,7 +10,7 @@ export interface PdfImport {
   id: string; state: 'PROCESSING' | 'REVIEW' | 'REGISTERED' | 'FAILED' | 'CANCELLED' | 'PURGED'
   version: number; homeworkId: number | null; classId: number; subjectId: string; fileName: string
   pageCount: number; catalogVersion: string; reviewRequired: boolean; expiresAt: string; message: string
-  questions: PdfQuestion[]
+  questions: PdfQuestion[]; completedPages?: number
 }
 export interface PdfConfig {
   enabled: boolean; ready: boolean; mock: boolean; maxBytes: number; maxPages: number; maxQuestions: number
