@@ -582,10 +582,14 @@ def expand_limits(expected, source):
 def verify_limits_runtime(expected):
     verify_runtime(expected)
     verify_limits()
+    configuration = run(['docker', 'exec', 'kim-math-nginx', 'nginx', '-T'])
+    if re.findall(r'\bclient_max_body_size\s+([^;]+);', configuration) != ['51M']:
+        raise RuntimeError('Nginx upload limit differs from reviewed configuration')
     record = json.loads((BACKUPS / 'last-limits-success.json').read_text())
     if record.get('state') != 'limits-migration-verified' or record.get('migrationSha256') != LIMITS_HASH or record.get('targetFingerprint') != TARGET_FINGERPRINT:
         raise RuntimeError('Verified limits migration record is unavailable')
     emit('homework_pdf_limits_verification', 'passed')
+    emit('homework_pdf_upload_limit', '51M')
 
 
 def emit(name, value):

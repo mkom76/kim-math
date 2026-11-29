@@ -218,6 +218,10 @@ jobs:
             # Restart services
             docker-compose -f docker-compose.prod.yml up -d
 
+            # Bind-mounted Nginx configuration changes need an explicit reload.
+            docker-compose -f docker-compose.prod.yml exec -T nginx nginx -t
+            docker-compose -f docker-compose.prod.yml exec -T nginx nginx -s reload
+
             # Clean up old images
             docker image prune -af
 
