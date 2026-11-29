@@ -99,9 +99,9 @@ async function open() {
 function chooseFile(event: Event) {
   const selected = (event.target as HTMLInputElement).files?.[0]
   if (!selected) return
-  if (!selected.name.toLowerCase().endsWith('.pdf') || selected.size > (config.value?.maxBytes ?? 8 * 1024 * 1024)) {
+  if (!selected.name.toLowerCase().endsWith('.pdf') || selected.size > (config.value?.maxBytes ?? 50 * 1024 * 1024)) {
     file.value = null
-    error.value = '8MB 이하 PDF 파일을 선택해 주세요.'
+    error.value = '50MB 이하 PDF 파일을 선택해 주세요.'
     ;(event.target as HTMLInputElement).value = ''
     return
   }
@@ -124,7 +124,7 @@ async function analyze() {
   finally { if (token === generation) busy.value = false }
 }
 function addQuestion() {
-  if (draft.value.length >= (config.value?.maxQuestions ?? 60)) return
+  if (draft.value.length >= (config.value?.maxQuestions ?? 300)) return
   draft.value.push({ id: `new-${crypto.randomUUID()}`, position: draft.value.length + 1, sourceNumber: '', text: '', regions: [{ page: activePage.value, x: 0, y: 0, width: 1, height: 1 }], suggestedTypeId: null, confirmedTypeId: null, typeId: null, typePath: [], reason: '직접 추가한 문항', needsReview: true })
   contentsReviewed.value = false
 }
@@ -181,7 +181,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(pollTimer); if (pdfUrl.value)
           </div>
           <el-form-item label="숙제 PDF" required>
             <input ref="fileInput" type="file" accept="application/pdf,.pdf" aria-label="숙제 PDF 선택" :disabled="busy" @change="chooseFile" />
-            <p class="pdf-hint">8MB·20쪽·60문항 이내. 스캔본과 수식·도형이 포함된 PDF도 분석합니다.</p>
+            <p class="pdf-hint">50MB·100쪽·300문항 이내. 스캔본과 수식·도형이 포함된 PDF도 분석합니다.</p>
           </el-form-item>
           <p class="pdf-notice">{{ config?.notice }}</p>
           <el-form-item label="등록할 페이지">
@@ -195,14 +195,14 @@ onBeforeUnmount(() => { generation++; clearTimeout(pollTimer); if (pdfUrl.value)
       </template>
       <template v-else>
         <el-alert :title="job.message" :type="job.state === 'FAILED' ? 'error' : job.reviewRequired ? 'warning' : 'info'" :closable="false" />
-        <div v-if="job.state === 'PROCESSING'" class="pdf-processing"><el-progress :percentage="50" :indeterminate="true" :show-text="false" /><p>문항 번호와 내용을 읽고 유형트리와 대조하고 있습니다.</p><el-button @click="poll(job!.id, generation)">상태 다시 확인</el-button></div>
+        <div v-if="job.state === 'PROCESSING'" class="pdf-processing"><el-progress :percentage="Math.floor(100 * (job.completedPages ?? 0) / job.pageCount)" /><p>{{ job.completedPages ?? 0 }} / {{ job.pageCount }}쪽 분석 완료. 나눠 분석한 문항을 하나의 숙제로 합치고 있습니다.</p><el-button @click="poll(job!.id, generation)">상태 다시 확인</el-button></div>
         <template v-if="canReview">
           <div v-if="!readOnly" class="pdf-fields">
             <el-form-item label="숙제명" required><el-input v-model="title" maxlength="255" /></el-form-item>
             <el-form-item label="마감일"><el-date-picker v-model="dueDate" type="date" value-format="YYYY-MM-DD" placeholder="선택" /></el-form-item>
           </div>
           <div v-if="pdfUrl" class="pdf-source"><div><strong>PDF 원본</strong> <span>{{ job.fileName }}</span></div><a :href="`${pdfUrl}#page=${activePage}`" target="_blank" rel="noopener noreferrer">원본을 새 창에서 보기</a><iframe :src="`${pdfUrl}#page=${activePage}`" title="숙제 PDF 원본" /></div>
-          <div class="pdf-summary"><strong>{{ draft.length }}문항</strong><span v-if="unknownCount">미분류 {{ unknownCount }}문항</span><span v-if="readOnly">숙제 검사 번호는 아래 순서로 고정됩니다.</span><el-button v-else size="small" :disabled="draft.length >= (config?.maxQuestions ?? 60)" @click="addQuestion">누락 문항 추가</el-button></div>
+          <div class="pdf-summary"><strong>{{ draft.length }}문항</strong><span v-if="unknownCount">미분류 {{ unknownCount }}문항</span><span v-if="readOnly">숙제 검사 번호는 아래 순서로 고정됩니다.</span><el-button v-else size="small" :disabled="draft.length >= (config?.maxQuestions ?? 300)" @click="addQuestion">누락 문항 추가</el-button></div>
           <article v-for="(question, index) in draft" :key="question.id" class="pdf-question">
             <div class="pdf-question-heading"><strong>검사 {{ index + 1 }}번</strong><el-tag v-if="question.needsReview && !readOnly" type="warning">확인 필요</el-tag><el-button v-if="!readOnly" text type="danger" @click="draft.splice(index, 1)">문항 제외</el-button></div>
             <div class="pdf-fields">

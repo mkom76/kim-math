@@ -25,6 +25,8 @@ TARGET_FINGERPRINT = 'fb69afbd343e0186c389b2aaaf7c1c8123fdedfb253c0cf4f1701d0d32
 MIGRATION_HASH = '866c147c002d714ba1f9f726580a8600d9f03ce995c7c8c6fa24966e3564f528'
 PDF_VOLUME = 'kim-math_homework-pdfs'
 EXAM_TABLES = ('exam_pdf_imports', 'exam_pdf_questions')
+LIMITS_MIGRATION = 'migrations/2026-11-29-01-expand-homework-pdf-limits.sql'
+LIMITS_HASH = '4a76ca2b319297b2380afb97378a4a3c755fb08a3f1c55458eb782d3051460e0'
 EXAM_MIGRATION = 'migrations/2026-11-13-02-add-exam-pdf-imports.sql'
 EXAM_MIGRATION_HASH = 'b14d9c8c2682d21d0ebce5bce94e3acfa5a89ce9bb241410d4c2668a93ef984d'
 
@@ -158,7 +160,7 @@ def restricted_command(username, database):
             '--default-character-set=utf8mb4 --user="$1" --database="$2"', 'sh', username, database]
 
 
-def restore_check(backup, migration=None, feature_verifier=None):
+def restore_check(backup, migration=None, feature_verifier=None, preserve_rows=False):
     nonce = secrets.token_hex(12)
     database, username = scratch_names(nonce)
     password = secrets.token_hex(24)
@@ -193,8 +195,14 @@ def restore_check(backup, migration=None, feature_verifier=None):
         checked = sql('CHECK TABLE ' + ','.join('`' + name + '`' for name in names) + ';', database=database)
         if len(checked.splitlines()) != expected_tables or any(not line.endswith('\tstatus\tOK') for line in checked.splitlines()):
             raise RuntimeError('Restored table integrity check failed')
+        checksums = sql('CHECKSUM TABLE ' + ','.join('`' + name + '`' for name in names) + ';', database=database) if preserve_rows else None
         if migration is not None:
             run(restricted_command(username, database), data=password.encode() + b'\n' + migration, timeout=120)
+        if preserve_rows:
+            after = sql('CHECKSUM TABLE ' + ','.join('`' + name + '`' for name in names) + ';', database=database)
+            if checksums != after or any(line.endswith('\tNULL') for line in after.splitlines()):
+                raise RuntimeError('Restored row checksums changed during migration')
+            emit('existing_rows_preserved', True)
         (feature_verifier or verify_feature_schema)(database)
         emit('backup_restore_verification', 'passed')
         if migration is not None:
@@ -512,6 +520,74 @@ def verify_exam_runtime(expected):
     emit('exam_pdf_verification', 'passed')
 
 
+def limits_source(source):
+    data = source_file(source, LIMITS_MIGRATION).replace(b'\r\n', b'\n')
+    if hashlib.sha256(data).hexdigest() != LIMITS_HASH:
+        raise RuntimeError('Limits migration checksum mismatch')
+    return data
+
+
+def verify_limits(database=None, expanded=True):
+    rows = sql("SELECT tc.TABLE_NAME,cc.CONSTRAINT_NAME,cc.CHECK_CLAUSE,tc.ENFORCED FROM information_schema.CHECK_CONSTRAINTS cc "
+               "JOIN information_schema.TABLE_CONSTRAINTS tc ON cc.CONSTRAINT_SCHEMA=tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME=tc.CONSTRAINT_NAME "
+               "WHERE cc.CONSTRAINT_SCHEMA=DATABASE() AND tc.TABLE_NAME IN ('homework_pdf_imports','homework_pdf_questions') "
+               "ORDER BY cc.CONSTRAINT_NAME;", database=database)
+    actual = {}
+    for line in rows.splitlines():
+        table, name, clause, enforced = line.split('\t')
+        if enforced != 'YES':
+            raise RuntimeError('PDF limit is not enforced')
+        actual[(table, name)] = re.sub(r'[\s`()]+', '', clause).lower()
+    expected = {
+        ('homework_pdf_imports','ck_pdf_import_pages'): 'page_countbetween1and' + ('100' if expanded else '20'),
+        ('homework_pdf_imports','ck_pdf_import_size'): 'file_sizebetween5and' + ('52428800' if expanded else '8388608'),
+        ('homework_pdf_questions','ck_pdf_question_position'): 'positionbetween1and' + ('300' if expanded else '60')}
+    if actual != expected:
+        raise RuntimeError('PDF checks differ from reviewed limits; do not rerun partial migrations')
+
+
+def limits_source(source):
+    data = source_file(source, LIMITS_MIGRATION).replace(b'\r\n', b'\n')
+    if hashlib.sha256(data).hexdigest() != LIMITS_HASH:
+        raise RuntimeError('PDF limits migration checksum mismatch')
+    return data
+
+
+def expand_limits(expected, source):
+    verify_runtime(expected)
+    verify_limits(expanded=False)
+    migration = limits_source(source)
+    if sql('SELECT @@read_only,@@super_read_only;') != '0\t0' or shutil.disk_usage(ROOT).free < 1024 ** 3:
+        raise RuntimeError('Database is read-only or backup space is insufficient')
+    signature = schema_signature()
+    paired = backup_pair(expected)
+    directory = Path(paired['databaseBackup']).parent
+    restore_check(Path(paired['databaseBackup']), migration, verify_limits, preserve_rows=True)
+    manifest = dict(paired, state='limits-backup-verified', source=source, migrationSha256=LIMITS_HASH)
+    atomic_file(directory / 'limits-migration.json', json.dumps(manifest, indent=2).encode())
+    verify_runtime(expected)
+    verify_limits(expanded=False)
+    sql('SET SESSION lock_wait_timeout=15;\n' + migration.decode())
+    verify_limits()
+    verify_feature_schema()
+    if schema_signature() != signature:
+        raise RuntimeError('Unrelated application schema changed during limits migration')
+    verify_target(expected)
+    manifest.update(state='limits-migration-verified', existingSchemaUnchanged=True)
+    atomic_file(directory / 'limits-migration.json', json.dumps(manifest, indent=2).encode())
+    atomic_file(BACKUPS / 'last-limits-success.json', json.dumps(manifest, indent=2).encode())
+    emit('homework_pdf_limits_migration', 'passed')
+
+
+def verify_limits_runtime(expected):
+    verify_runtime(expected)
+    verify_limits()
+    record = json.loads((BACKUPS / 'last-limits-success.json').read_text())
+    if record.get('state') != 'limits-migration-verified' or record.get('migrationSha256') != LIMITS_HASH or record.get('targetFingerprint') != TARGET_FINGERPRINT:
+        raise RuntimeError('Verified limits migration record is unavailable')
+    emit('homework_pdf_limits_verification', 'passed')
+
+
 def emit(name, value):
     print(name + '=' + (str(value).lower() if isinstance(value, bool) else str(value)), flush=True)
 
@@ -598,6 +674,10 @@ def main():
         migrate_exam(expected, source)
     elif operation == 'homework-pdf-exam-verify':
         verify_exam_runtime(expected)
+    elif operation == 'homework-pdf-expand-limits':
+        expand_limits(expected, source)
+    elif operation == 'homework-pdf-limits-verify':
+        verify_limits_runtime(expected)
     else:
         raise RuntimeError('Operation not prepared; no changes performed')
 

@@ -55,8 +55,8 @@ public class ExamPdfService {
     }
     public Config configuration() {
         teacher();
-        return new Config(enabled,enabled&&files.configured()&&(mock||ai.ready()),mock,HomeworkPdfFiles.MAX_BYTES,
-                HomeworkPdfFiles.MAX_PAGES,HomeworkPdfFiles.MAX_QUESTIONS,catalog.version(),
+        return new Config(enabled,enabled&&files.configured()&&(mock||ai.ready()),mock,HomeworkPdfFiles.EXAM_MAX_BYTES,
+                HomeworkPdfFiles.EXAM_MAX_PAGES,HomeworkPdfFiles.EXAM_MAX_QUESTIONS,catalog.version(),
                 mock?"로컬 검증용 가상 분석입니다. 실제 PDF 내용으로 분류한 결과가 아닙니다.":
                 "선택한 문제·해설의 내용과 페이지 이미지가 OpenAI로 전송됩니다. 이름·연락처가 포함된 파일은 제거 후 올려 주세요. 문항·유형·정답·배점을 확인한 뒤 등록해 주세요.");
     }
@@ -68,6 +68,7 @@ public class ExamPdfService {
         if(!catalog.hasSubject(subjectId)) throw bad("과목을 선택해 주세요.");
         uuid(requestKey);
         int pages=files.validate(pdf);
+        if(pdf.length>HomeworkPdfFiles.EXAM_MAX_BYTES||pages>HomeworkPdfFiles.EXAM_MAX_PAGES)throw bad("시험 PDF는 8MB·20쪽 이내로 올려 주세요.");
         if(questionPageCount<1||questionPageCount>=pages)throw bad("문제 페이지와 해설 페이지를 각각 선택해 주세요.");
         String hash=HomeworkPdfFiles.hash(pdf);
         var clazz=classes.findById(classId).orElseThrow(()->bad("반을 찾을 수 없습니다."));
@@ -106,7 +107,7 @@ public class ExamPdfService {
             var candidates=catalog.candidates(job.getSubjectId());
             Analysis result=mock?new Analysis(true,List.of(new DetectedQuestion("1","로컬 검증용 가상 문항입니다. 실제 PDF를 판독하지 않았습니다.",
                     List.of(new Region(1,0.05,0.1,0.9,0.3)),(String)candidates.getFirst().get("id"),"가상 유형 제안",true,"2",5.0,"SUBJECTIVE",false))):ai.analyze(pdf,candidates,job.getQuestionPageCount());
-            if(result==null||result.questions()==null||result.questions().isEmpty()||result.questions().size()>HomeworkPdfFiles.MAX_QUESTIONS)
+            if(result==null||result.questions()==null||result.questions().isEmpty()||result.questions().size()>HomeworkPdfFiles.EXAM_MAX_QUESTIONS)
                 throw new IllegalArgumentException("Invalid question count");
             var rows=new ArrayList<ExamPdfQuestion>();var numbers=new HashSet<String>();
             for(var detected:result.questions()) {
@@ -158,7 +159,7 @@ public class ExamPdfService {
                     ||!catalog.version().equals(job.getCatalogVersion())) throw conflict("분석 결과가 바뀌었습니다. 다시 열어 확인해 주세요.");
             if(!request.contentsReviewed()) throw bad("문항 누락·번호·유형·정답·배점을 확인해 주세요.");
             String title=required(request.title(),255,"시험명");
-            if(request.questions()==null||request.questions().isEmpty()||request.questions().size()>HomeworkPdfFiles.MAX_QUESTIONS) throw bad("문항은 1~60개까지 등록해 주세요.");
+            if(request.questions()==null||request.questions().isEmpty()||request.questions().size()>HomeworkPdfFiles.EXAM_MAX_QUESTIONS) throw bad("문항은 1~60개까지 등록해 주세요.");
             var clazz=classes.findById(job.getClassId()).orElseThrow(()->bad("반을 찾을 수 없습니다."));
             auth.assertCanModifyClass(clazz);AcademyClassPolicy.assertActive(clazz);
             var original=questions.findByImportIdOrderByPositionAsc(id);var byId=new HashMap<String,ExamPdfQuestion>();original.forEach(q->byId.put(q.getId(),q));

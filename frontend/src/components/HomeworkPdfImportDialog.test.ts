@@ -7,7 +7,7 @@ import { homeworkQuestionTypes, homeworkTypeCatalogVersion } from '@/utils/homew
 
 vi.mock('@/api/homeworkPdf', () => ({ homeworkPdfAPI: { config: vi.fn(), upload: vi.fn(), get: vi.fn(), document: vi.fn(), register: vi.fn(), cancel: vi.fn() } }))
 const type = homeworkQuestionTypes.find(item => item.path[0] === '대수')!
-const configuration = { enabled: true, ready: true, mock: false, maxBytes: 8388608, maxPages: 20, maxQuestions: 60, catalogVersion: homeworkTypeCatalogVersion, notice: 'PDF 분석 전송 안내' }
+const configuration = { enabled: true, ready: true, mock: false, maxBytes: 52428800, maxPages: 100, maxQuestions: 300, catalogVersion: homeworkTypeCatalogVersion, notice: 'PDF 분석 전송 안내' }
 const result: PdfImport = { id: 'test-job', state: 'REVIEW', version: 1, homeworkId: null, classId: 10, subjectId: 'ALG', fileName: '숙제.pdf', pageCount: 1, catalogVersion: homeworkTypeCatalogVersion, reviewRequired: false, expiresAt: '', message: '확인 후 등록', questions: [{ id: 'question-id', position: 1, sourceNumber: '101', text: '가상 문항 내용', regions: [{ page: 1, x: 0, y: 0, width: 1, height: 1 }], suggestedTypeId: type.id, confirmedTypeId: null, typePath: [...type.path], reason: '가상 근거', needsReview: false }] }
 const wrappers: VueWrapper[] = []
 const classes = [{ id: 10, name: '가상 반', academyId: 1 }]
@@ -43,6 +43,16 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.unstubAllGlobals() })
 
 describe('PDF 숙제 등록 검토', () => {
+  it('확대 한도와 묶음 분석 진행 상태를 표시한다', async () => {
+    const processing = { ...result, state: 'PROCESSING', pageCount: 34, completedPages: 10, questions: [] }
+    vi.mocked(homeworkPdfAPI.upload).mockResolvedValue({ data: processing } as never)
+    vi.mocked(homeworkPdfAPI.get).mockResolvedValue({ data: processing } as never)
+    const wrapper = await open()
+    expect(wrapper.text()).toContain('50MB·100쪽·300문항')
+    await chooseAndAnalyze(wrapper)
+    expect(wrapper.text()).toContain('10 / 34쪽 분석 완료')
+    expect(wrapper.findAll('article')).toHaveLength(0)
+  }, 15000)
   it('선택한 페이지 범위를 전송하고 범위를 바꾸면 새 요청 키로 분석한다', async () => {
     vi.mocked(homeworkPdfAPI.upload).mockRejectedValue(new Error('network'))
     const wrapper = await open(); await chooseAndAnalyze(wrapper, '2-3,5')

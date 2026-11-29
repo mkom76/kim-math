@@ -12,7 +12,8 @@ import java.util.HexFormat;
 
 @Component
 public class HomeworkPdfFiles {
-    public static final int MAX_BYTES=8*1024*1024, MAX_PAGES=20, MAX_QUESTIONS=60;
+    public static final int MAX_BYTES=50*1024*1024, MAX_PAGES=100, MAX_QUESTIONS=300;
+    public static final int EXAM_MAX_BYTES=8*1024*1024, EXAM_MAX_PAGES=20, EXAM_MAX_QUESTIONS=60;
     private final Path root;
     public HomeworkPdfFiles(Environment env) {
         String directory=env.getProperty("app.homework-pdf.storage-dir","");
@@ -21,11 +22,11 @@ public class HomeworkPdfFiles {
     public boolean configured() {return root!=null;}
     public int validate(byte[] bytes) {
         if (bytes.length<5 || bytes.length>MAX_BYTES || bytes[0]!='%' || bytes[1]!='P' || bytes[2]!='D' || bytes[3]!='F' || bytes[4]!='-')
-            throw bad("8MB 이하 PDF 파일을 선택해 주세요.");
+            throw bad("50MB 이하 PDF 파일을 선택해 주세요.");
         try(var document=Loader.loadPDF(bytes)) {
             if(document.isEncrypted()) throw bad("암호가 없는 PDF를 올려 주세요.");
             int count=document.getNumberOfPages();
-            if(count<1 || count>MAX_PAGES) throw bad("PDF는 1~20쪽까지 등록할 수 있습니다.");
+            if(count<1 || count>MAX_PAGES) throw bad("PDF는 1~100쪽까지 등록할 수 있습니다.");
             return count;
         } catch(IOException e) {throw bad("PDF를 읽을 수 없습니다. 파일과 암호 설정을 확인해 주세요.");}
     }
@@ -45,6 +46,11 @@ public class HomeworkPdfFiles {
         var target=file(key);
         if(Files.isSymbolicLink(target) || Files.size(target)>MAX_BYTES) throw new IOException("Invalid PDF file");
         return Files.readAllBytes(target);
+    }
+    public org.apache.pdfbox.pdmodel.PDDocument open(String key) throws IOException {
+        var target=file(key);
+        if(Files.isSymbolicLink(target)||Files.size(target)>MAX_BYTES)throw new IOException("Invalid PDF file");
+        return Loader.loadPDF(target.toFile());
     }
     public void delete(String key) throws IOException {Files.deleteIfExists(file(key));}
     public static String hash(byte[] bytes) {

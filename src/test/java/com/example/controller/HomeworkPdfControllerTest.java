@@ -97,6 +97,78 @@ class HomeworkPdfControllerTest {
     JsonNode register(JsonNode view,JsonNode request)throws Exception{return mapper.readTree(mvc.perform(post("/api/homeworks/pdf-imports/{id}/register",view.path("id").asText())
             .session(owner.session()).contentType("application/json").content(mapper.writeValueAsBytes(request))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());}
 
+    @Test void invalid_recognized_numbers_remain_editable_and_registration_stays_strict()throws Exception {
+        var detected=new ArrayList<DetectedQuestion>();
+        for(String number:List.of("", "x".repeat(41), "7", "7"))detected.add(new DetectedQuestion(number,"문항 내용",
+                List.of(new Region(1,0,0,1,1)),null,"검토",false));
+        doReturn(new Analysis(true,detected)).when(ai).analyze(any(),anyList());
+        var view=ready(upload(owner,UUID.randomUUID().toString()).path("id").asText());
+        assertThat(view.path("state").asText()).isEqualTo("REVIEW");
+        assertThat(view.path("reviewRequired").asBoolean()).isTrue();
+        assertThat(view.path("questions").get(0).path("sourceNumber").asText()).isEmpty();
+        assertThat(view.path("questions").get(1).path("reason").asText()).contains("x".repeat(41));
+        assertThat(view.path("questions").get(3).path("sourceNumber").asText()).isEmpty();
+        long before=homeworks.count();var request=registration(view);
+        mvc.perform(post("/api/homeworks/pdf-imports/{id}/register",view.path("id").asText()).session(owner.session())
+                .contentType("application/json").content(request.toString())).andExpect(status().isBadRequest());
+        assertThat(homeworks.count()).isEqualTo(before);
+        for(int i=0;i<4;i++)((ObjectNode)request.path("questions").get(i)).put("sourceNumber",Integer.toString(i+1));
+        assertThat(register(view,request).path("state").asText()).isEqualTo("REGISTERED");
+    }
+    @Test void hundred_pages_and_three_hundred_questions_merge_into_exactly_one_homework()throws Exception {
+        samplePdf=pdf(100);var calls=new java.util.concurrent.atomic.AtomicInteger();
+        when(ai.analyze(any(),anyList(),anyInt(),anyInt())).thenAnswer(invocation->{
+            int batch=calls.getAndIncrement(),first=invocation.getArgument(2),last=invocation.getArgument(3);
+            var rows=new ArrayList<DetectedQuestion>();
+            for(int page=first;page<=last;page++)for(int q=0;q<3;q++)rows.add(new DetectedQuestion(
+                    Integer.toString(batch*15+(page-first)*3+q+1),"문항 내용",List.of(new Region(page,0,0,1,1)),null,"검토",false));
+            // Context-only question must not become a duplicate in the merged homework.
+            if(first>1)rows.addFirst(new DetectedQuestion("context","앞 묶음의 문항",List.of(new Region(1,0,0,1,1)),null,"",false));
+            return new Analysis(true,rows);
+        });
+        long before=homeworks.count();String key=UUID.randomUUID().toString();
+        var started=upload(owner,key);var view=ready(started.path("id").asText());
+        assertThat(view.path("state").asText()).isEqualTo("REVIEW");assertThat(calls.get()).isEqualTo(20);
+        assertThat(view.path("questions").size()).isEqualTo(300);
+        assertThat(view.path("questions").get(299).path("regions").get(0).path("page").asInt()).isEqualTo(100);
+        assertThat(homeworks.count()).isEqualTo(before);
+        var saved=register(view,registration(view));
+        assertThat(homeworks.count()).isEqualTo(before+1);
+        assertThat(problems.findByHomeworkIdOrderByPositionAsc(saved.path("homeworkId").asLong())).hasSize(300);
+        assertThat(upload(owner,key).path("homeworkId")).isEqualTo(saved.path("homeworkId"));assertThat(calls.get()).isEqualTo(20);
+    }
+    @Test void cancelling_an_inflight_batch_prevents_further_ai_calls_and_any_registration()throws Exception {
+        samplePdf=pdf(11);var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
+        var returned=new java.util.concurrent.CountDownLatch(1);
+        when(ai.analyze(any(),anyList(),anyInt(),anyInt())).thenAnswer(invocation->{
+            entered.countDown();
+            try {
+                if(!release.await(5,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("Test timed out");
+                return new Analysis(true,List.of(new DetectedQuestion("1","문항",List.of(new Region(1,0,0,1,1)),null,"",false)));
+            } finally {returned.countDown();}
+        });
+        long before=homeworks.count();var started=upload(owner,UUID.randomUUID().toString());String id=started.path("id").asText();
+        try {
+            assertThat(entered.await(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            mvc.perform(delete("/api/homeworks/pdf-imports/{id}",id).session(owner.session())).andExpect(status().isNoContent());
+        } finally {release.countDown();}
+        assertThat(returned.await(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        // Drain the single worker with a subsequent upload instead of using a timing-based sleep.
+        samplePdf=pdf(1);assertThat(ready(upload(owner,UUID.randomUUID().toString()).path("id").asText()).path("state").asText()).isEqualTo("REVIEW");
+        verify(ai,times(1)).analyze(any(),anyList(),anyInt(),anyInt());
+        assertThat(imports.findById(id).orElseThrow().getState()).isEqualTo("CANCELLED");
+        assertThat(questions.findByImportIdOrderByPositionAsc(id)).isEmpty();assertThat(homeworks.count()).isEqualTo(before);
+    }
+    @Test void later_batch_failure_never_exposes_partial_results_or_creates_homework()throws Exception {
+        samplePdf=pdf(11);var calls=new java.util.concurrent.atomic.AtomicInteger();
+        when(ai.analyze(any(),anyList(),anyInt(),anyInt())).thenAnswer(invocation->{
+            if(calls.incrementAndGet()==2)throw new IllegalStateException("mock failure");
+            return new Analysis(true,List.of(new DetectedQuestion("1","첫 묶음",List.of(new Region(1,0,0,1,1)),null,"",false)));
+        });
+        long before=homeworks.count();var view=ready(upload(owner,UUID.randomUUID().toString()).path("id").asText());
+        assertThat(view.path("state").asText()).isEqualTo("FAILED");assertThat(view.path("questions").isEmpty()).isTrue();
+        assertThat(calls.get()).isEqualTo(2);assertThat(homeworks.count()).isEqualTo(before);
+    }
     @Test void registers_once_and_keeps_fixed_question_ids_and_original_progress()throws Exception{
         Long oldProgress=tx.execute(status->{
             var clazz=em.find(AcademyClass.class,owner.clazz());
@@ -152,7 +224,7 @@ class HomeworkPdfControllerTest {
         var saved=register(view,registration(view));
         String savedId=saved.path("id").asText();var draft=ready(upload(owner,UUID.randomUUID().toString()).path("id").asText());String draftId=draft.path("id").asText();
         mvc.perform(delete("/api/homeworks/pdf-imports/{id}",draftId).session(owner.session())).andExpect(status().isNoContent());
-        tx.executeWithoutResult(status->{var job=imports.findById(savedId).orElseThrow();job.setExpiresAt(LocalDateTime.of(2000,1,1,0,0));imports.save(job);});
+        tx.executeWithoutResult(status->{for(String id:List.of(savedId,draftId)){var job=imports.findById(id).orElseThrow();job.setExpiresAt(LocalDateTime.of(2000,1,1,0,0));imports.save(job);}});
         service.purgeDrafts();assertThat(Files.exists(directory.resolve(draftId+".pdf"))).isFalse();assertThat(Files.exists(directory.resolve(savedId+".pdf"))).isTrue();
     }
     @Test void rejects_invalid_pdfs_before_ai_and_does_not_retry_ai_failure()throws Exception{
