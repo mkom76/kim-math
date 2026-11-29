@@ -620,6 +620,15 @@ def verify_target(expected):
 
 
 def preflight(expected, source):
+    # Read-only evidence is collected before health guards so failed containers remain diagnosable.
+    for container in ('kim-math-backend', 'kim-math-mysql'):
+        emit(container + '_restart_count', inspect(container, '{{.RestartCount}}'))
+        emit(container + '_oom_killed', inspect(container, '{{.State.OOMKilled}}'))
+        emit(container + '_started_at', inspect(container, '{{.State.StartedAt}}'))
+        emit(container + '_memory_limit_bytes', inspect(container, '{{.HostConfig.Memory}}'))
+        events = run(['docker', 'events', '--since', '30m', '--until', datetime.now(timezone.utc).isoformat(),
+                      '--filter', 'container=' + container, '--filter', 'event=oom', '--format', '{{.Action}}'])
+        emit(container + '_oom_events_30m', len(events.splitlines()) if events else 0)
     env = verify_target(expected)
     db = environment('kim-math-mysql')
     name = db.get('MYSQL_DATABASE', '')
@@ -633,6 +642,8 @@ def preflight(expected, source):
     emit('database', name)
     emit('mysql_version', version)
     emit('database_target_fingerprint', target_id)
+    emit('mysql_uptime_seconds', sql("SHOW GLOBAL STATUS LIKE 'Uptime';").split('\t')[-1])
+    emit('isolated_restore_schemas', sql("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'km\\_pdf\\_verify\\_%';"))
     emit('feature_tables_present', len(tables.splitlines()) if tables else 0)
     emit('database_bytes', sql('SELECT COALESCE(SUM(DATA_LENGTH+INDEX_LENGTH),0) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE();'))
     emit('non_innodb_tables', sql("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' AND ENGINE<>'InnoDB';"))
