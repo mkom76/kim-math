@@ -403,7 +403,7 @@ def registered_originals():
     return required
 
 
-def backup_pair(expected):
+def backup_pair(expected, restore_verifier=None):
     verify_runtime(expected)
     directory = backup_directory()
     backup = backup_database(directory)
@@ -431,7 +431,7 @@ def backup_pair(expected):
                     hasher.update(chunk)
             if hasher.hexdigest() != digest:
                 raise RuntimeError('Original checksum differs from the registered PDF')
-    restore_check(backup)
+    (restore_verifier or restore_check)(backup)
     manifest = {'state':'paired-backup-verified', 'database':DATABASE, 'targetFingerprint':TARGET_FINGERPRINT,
                 'server':expected, 'databaseBackup':str(backup), 'originalsBackup':str(archive),
                 'databaseSha256':file_sha256(backup),
@@ -520,15 +520,8 @@ def verify_exam_runtime(expected):
     emit('exam_pdf_verification', 'passed')
 
 
-def limits_source(source):
-    data = source_file(source, LIMITS_MIGRATION).replace(b'\r\n', b'\n')
-    if hashlib.sha256(data).hexdigest() != LIMITS_HASH:
-        raise RuntimeError('Limits migration checksum mismatch')
-    return data
-
-
-def verify_limits(database=None, expanded=True):
-    rows = sql("SELECT tc.TABLE_NAME,cc.CONSTRAINT_NAME,cc.CHECK_CLAUSE,tc.ENFORCED FROM information_schema.CHECK_CONSTRAINTS cc "
+def verify_limits(database=None, expanded=True, query=None):
+    rows = (query or sql)("SELECT tc.TABLE_NAME,cc.CONSTRAINT_NAME,cc.CHECK_CLAUSE,tc.ENFORCED FROM information_schema.CHECK_CONSTRAINTS cc "
                "JOIN information_schema.TABLE_CONSTRAINTS tc ON cc.CONSTRAINT_SCHEMA=tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME=tc.CONSTRAINT_NAME "
                "WHERE cc.CONSTRAINT_SCHEMA=DATABASE() AND tc.TABLE_NAME IN ('homework_pdf_imports','homework_pdf_questions') "
                "ORDER BY cc.CONSTRAINT_NAME;", database=database)
@@ -553,16 +546,175 @@ def limits_source(source):
     return data
 
 
+def available_memory_bytes():
+    memory = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
+    return int(memory['MemAvailable'].strip().split()[0]) * 1024
+
+
+def limits_restore_resources():
+    if available_memory_bytes() < 576 * 1024 ** 2 or shutil.disk_usage(BACKUPS).free < 1024 ** 3:
+        raise RuntimeError('Insufficient resources for the isolated restore; no production SQL applied')
+
+
+def isolated_container_guard(info, name, identity, nonce, data):
+    if not re.fullmatch(r'km-pdf-limits-verify-[a-f0-9]{24}', name) or name == 'kim-math-mysql':
+        raise RuntimeError('Unexpected isolated container name')
+    config, host = info.get('Config', {}), info.get('HostConfig', {})
+    mounts = info.get('Mounts', [])
+    if (info.get('Id') != identity or info.get('Name') != '/' + name
+            or config.get('Labels', {}).get('kim-math.pdf-restore') != nonce
+            or host.get('NetworkMode') != 'none' or host.get('PortBindings')
+            or host.get('Memory') != 320 * 1024 ** 2 or host.get('MemorySwap') != 320 * 1024 ** 2
+            or host.get('RestartPolicy', {}).get('Name') not in ('no', '')
+            or len(mounts) != 1 or mounts[0].get('Type') != 'bind'
+            or mounts[0].get('Destination') != '/var/lib/mysql' or Path(mounts[0].get('Source', '')).resolve() != data.resolve()):
+        raise RuntimeError('Isolated container identity or isolation differs from the approved plan')
+
+
+def isolated_limits_restore(backup, migration):
+    """Restore once in a separate, bounded MySQL process; never restore inside production MySQL."""
+    limits_restore_resources()
+    validate_dump(backup)
+    expected_tables = int(sql("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE';"))
+    production_restarts = inspect('kim-math-mysql', '{{.RestartCount}}')
+    image = inspect('kim-math-mysql', '{{.Image}}')
+    if not re.fullmatch('sha256:[a-f0-9]{64}', image):
+        raise RuntimeError('Unexpected installed MySQL image identity')
+    nonce = secrets.token_hex(12)
+    name = 'km-pdf-limits-verify-' + nonce
+    work = backup.parent.resolve() / ('restore-' + nonce)
+    if backup.parent.resolve().parent != BACKUPS.resolve() or work.exists():
+        raise RuntimeError('Unexpected isolated restore directory')
+    if run(['docker', 'ps', '-aq', '--filter', 'name=^/' + name + '$']):
+        raise RuntimeError('Isolated container name already exists')
+    work.mkdir(mode=0o700)
+    data = work / 'data'
+    data.mkdir(mode=0o700)
+    env_file = work / 'mysql.env'
+    atomic_file(env_file, ('MYSQL_ROOT_PASSWORD=' + secrets.token_hex(32) + '\nMYSQL_DATABASE=kim_math_validation\n').encode())
+    identity = None
+    try:
+        identity = run(['docker', 'create', '--name', name, '--network', 'none', '--restart', 'no',
+                        '--memory', '320m', '--memory-swap', '320m', '--label', 'kim-math.pdf-restore=' + nonce,
+                        '--env-file', str(env_file), '--mount', 'type=bind,source=' + str(data) + ',target=/var/lib/mysql',
+                        image, '--innodb-buffer-pool-size=32M', '--innodb-log-buffer-size=8M',
+                        '--innodb-redo-log-capacity=32M', '--performance-schema=OFF', '--max-connections=5',
+                        '--table-open-cache=64', '--table-definition-cache=400', '--skip-log-bin'])
+        if not re.fullmatch('[a-f0-9]{64}', identity):
+            raise RuntimeError('Unexpected isolated container identity')
+        def guard():
+            isolated_container_guard(json.loads(inspect(name, '{{json .}}')), name, identity, nonce, data)
+        guard()
+        run(['docker', 'start', name])
+        for attempt in range(90):
+            if inspect(name, '{{.State.Running}}') != 'true':
+                raise RuntimeError('Isolated MySQL exited; no automatic restart')
+            try:
+                run(['docker', 'exec', name, 'sh', '-c', 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql '
+                     '--protocol=tcp --host=127.0.0.1 --user=root --batch --skip-column-names -e "SELECT 1"'], timeout=5)
+                break
+            except RuntimeError:
+                if attempt == 89:
+                    raise RuntimeError('Isolated MySQL initialization timeout') from None
+                time.sleep(2)
+        guard()
+        command = ['docker', 'exec', '-i', name, 'sh', '-c',
+                   'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --user=root --batch --skip-column-names '
+                   '--binary-mode --default-character-set=utf8mb4 "$MYSQL_DATABASE"']
+        with gzip.open(backup, 'rb') as source, tempfile.TemporaryFile() as errors:
+            process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors)
+            try:
+                shutil.copyfileobj(source, process.stdin, 1024 * 1024)
+                process.stdin.close()
+                if process.wait(timeout=300):
+                    raise RuntimeError('Isolated restore failed; no production SQL applied')
+            except BrokenPipeError:
+                raise RuntimeError('Isolated restore stopped; no production SQL applied') from None
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+        def query(statement, database=None):
+            return sql(statement, container=name, database=database)
+        if query('SELECT DATABASE();') != 'kim_math_validation':
+            raise RuntimeError('Unexpected isolated database')
+        names = query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME;").splitlines()
+        if len(names) != expected_tables or any(not re.fullmatch('[A-Za-z0-9_]+', table) for table in names):
+            raise RuntimeError('Restored tables differ from the production snapshot')
+        identifiers = ','.join('`' + table + '`' for table in names)
+        checked = query('CHECK TABLE ' + identifiers + ';')
+        if len(checked.splitlines()) != expected_tables or any(not line.endswith('\tstatus\tOK') for line in checked.splitlines()):
+            raise RuntimeError('Isolated table integrity check failed')
+        before = query('CHECKSUM TABLE ' + identifiers + ';')
+        verify_limits(expanded=False, query=query)
+        run(command, data=b'SET SESSION lock_wait_timeout=15;\n' + migration, timeout=120)
+        verify_limits(query=query)
+        after = query('CHECKSUM TABLE ' + identifiers + ';')
+        if before != after or len(after.splitlines()) != expected_tables or any(line.endswith('\tNULL') for line in before.splitlines()):
+            raise RuntimeError('Isolated row checksums changed')
+        if inspect(name, '{{.State.Running}}') != 'true' or inspect(name, '{{.State.OOMKilled}}') != 'false':
+            raise RuntimeError('Isolated MySQL did not remain healthy')
+        if inspect('kim-math-mysql', '{{.RestartCount}}') != production_restarts:
+            raise RuntimeError('Production MySQL restarted during isolated validation; stop before SQL')
+        emit('existing_rows_preserved', True)
+        emit('backup_restore_verification', 'passed')
+        emit('migration_rehearsal', 'passed')
+        emit('restored_existing_tables', expected_tables)
+        emit('isolated_mysql_restore', 'passed')
+    finally:
+        if identity and re.fullmatch('[a-f0-9]{64}', identity):
+            isolated_container_guard(json.loads(inspect(name, '{{json .}}')), name, identity, nonce, data)
+            run(['docker', 'rm', '--force', '--volumes', name])
+            if work.resolve().parent != backup.parent.resolve() or work.name != 'restore-' + nonce or work.is_symlink():
+                raise RuntimeError('Unexpected isolated cleanup path')
+            # MySQL's entrypoint owns its datadir as uid 999. Return only this verified
+            # temporary bind mount to the SSH user's ownership before removing it.
+            owner = work.stat()
+            run(['docker', 'run', '--rm', '--network', 'none', '--read-only', '--user', '0',
+                 '--memory', '32m', '--memory-swap', '32m', '--mount', 'type=bind,source=' + str(data) + ',target=/cleanup',
+                 '--entrypoint', 'chown', image, '-R', str(owner.st_uid) + ':' + str(owner.st_gid), '/cleanup'])
+            shutil.rmtree(work)
+
+
+def cleanup_failed_restore(execute=True):
+    # Only the schema from the explicitly approved failed run, with matching user/grants and creation window.
+    rows = sql("SELECT TABLE_SCHEMA,MIN(UNIX_TIMESTAMP(CREATE_TIME)),MAX(UNIX_TIMESTAMP(CREATE_TIME)) "
+               "FROM information_schema.TABLES WHERE TABLE_SCHEMA LIKE 'km\\_pdf\\_verify\\_%' GROUP BY TABLE_SCHEMA;").splitlines()
+    if not rows:
+        emit('failed_restore_cleanup', 'nothing_to_clean')
+        return
+    if len(rows) != 1:
+        raise RuntimeError('Multiple old restore schemas require separate ownership review')
+    database, first, last = rows[0].split('\t')
+    match = re.fullmatch('km_pdf_verify_([a-f0-9]{24})', database)
+    start = datetime.fromisoformat('2026-11-29T06:00:34+00:00').timestamp()
+    end = datetime.fromisoformat('2026-11-29T06:00:44+00:00').timestamp()
+    if not match or not start <= float(first) <= float(last) <= end:
+        raise RuntimeError('Old restore schema creation time does not identify the failed run')
+    username = 'pdfv_' + match.group(1)
+    grants = sql("SHOW GRANTS FOR '" + username + "'@'localhost';").replace('\\', '').splitlines()
+    expected = {"GRANT USAGE ON *.* TO `" + username + "`@`localhost`",
+                "GRANT ALL PRIVILEGES ON `" + database + "`.* TO `" + username + "`@`localhost`"}
+    if set(grants) != expected:
+        raise RuntimeError('Old restore account grants differ from the isolated verifier')
+    if not execute:
+        emit('failed_restore_cleanup', 'ownership_verified')
+        return
+    sql('DROP DATABASE `' + database + "`; DROP USER '" + username + "'@'localhost';")
+    emit('failed_restore_cleanup', 'passed')
+
+
 def expand_limits(expected, source):
     verify_runtime(expected)
     verify_limits(expanded=False)
     migration = limits_source(source)
     if sql('SELECT @@read_only,@@super_read_only;') != '0\t0' or shutil.disk_usage(ROOT).free < 1024 ** 3:
         raise RuntimeError('Database is read-only or backup space is insufficient')
+    limits_restore_resources()
+    cleanup_failed_restore()
     signature = schema_signature()
-    paired = backup_pair(expected)
+    paired = backup_pair(expected, restore_verifier=lambda backup: isolated_limits_restore(backup, migration))
     directory = Path(paired['databaseBackup']).parent
-    restore_check(Path(paired['databaseBackup']), migration, verify_limits, preserve_rows=True)
     manifest = dict(paired, state='limits-backup-verified', source=source, migrationSha256=LIMITS_HASH)
     atomic_file(directory / 'limits-migration.json', json.dumps(manifest, indent=2).encode())
     verify_runtime(expected)
@@ -644,6 +796,7 @@ def preflight(expected, source):
     emit('database_target_fingerprint', target_id)
     emit('mysql_uptime_seconds', sql("SHOW GLOBAL STATUS LIKE 'Uptime';").split('\t')[-1])
     emit('isolated_restore_schemas', sql("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'km\\_pdf\\_verify\\_%';"))
+    cleanup_failed_restore(execute=False)
     emit('feature_tables_present', len(tables.splitlines()) if tables else 0)
     emit('database_bytes', sql('SELECT COALESCE(SUM(DATA_LENGTH+INDEX_LENGTH),0) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE();'))
     emit('non_innodb_tables', sql("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' AND ENGINE<>'InnoDB';"))

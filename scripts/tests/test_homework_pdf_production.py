@@ -31,8 +31,9 @@ class ProductionGuardTests(unittest.TestCase):
         with patch.object(ops, 'verify_runtime'), patch.object(ops, 'verify_limits'), \
                 patch.object(ops, 'limits_source', return_value=b'ALTER TABLE homework_pdf_questions DROP CHECK ck_pdf_question_position;'), \
                 patch.object(ops, 'sql', return_value='0\t0') as sql, patch.object(ops.shutil, 'disk_usage') as disk, \
-                patch.object(ops, 'schema_signature'), patch.object(ops, 'backup_pair', return_value={'databaseBackup':'/backup/db.sql.gz'}), \
-                patch.object(ops, 'restore_check', side_effect=RuntimeError('rehearsal failed')), patch.object(ops, 'atomic_file') as write:
+                patch.object(ops, 'schema_signature'), patch.object(ops, 'limits_restore_resources'), patch.object(ops, 'cleanup_failed_restore'), \
+                patch.object(ops, 'backup_pair', side_effect=lambda expected,restore_verifier:restore_verifier(Path('/backup/db.sql.gz'))), \
+                patch.object(ops, 'isolated_limits_restore', side_effect=RuntimeError('rehearsal failed')), patch.object(ops, 'atomic_file') as write:
             disk.return_value.free = 2 * 1024 ** 3
             with self.assertRaisesRegex(RuntimeError, 'rehearsal failed'):
                 ops.expand_limits('a' * 40, 'b' * 40)
