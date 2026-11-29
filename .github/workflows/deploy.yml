@@ -53,7 +53,7 @@ jobs:
     permissions:
       contents: read
     env:
-      LIVE_PACKET: ${{ inputs.live_packet }}
+      LIVE_PACKET: ${{ inputs.live_packet || inputs.expected_server_sha }}
     steps:
       - uses: actions/checkout@v4
       - name: Validate bounded workbook helper
