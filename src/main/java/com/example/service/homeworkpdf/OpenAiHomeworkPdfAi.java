@@ -46,7 +46,8 @@ public class OpenAiHomeworkPdfAi implements HomeworkPdfAi {
                     +"text에는 문제와 조건·수식을 정확히 전사하고 개인정보·이름·연락처·광고·해설은 옮기지 마라. "
                     +"regions는 해당 문제가 있는 실제 PDF 페이지(1부터)와 좌상단 원점의 0~1 정규화 사각형이다. 여러 페이지면 모두 포함하라. "
                     +"문항당 가장 구체적인 후보 유형 하나를 선택하라. 후보에 없는 유형 ID는 만들지 마라. "
-                    +"판독이나 유형이 불확실하면 typeId=null, needsReview=true이고 reason에 이유를 써라. "
+                    +"수식 판독의 불확실성과 유형 판단의 불확실성을 구분하라. 일부 부호·계수의 판독이 불확실해도 문제에서 요구하는 개념이 명확하면 해당 typeId를 제안하고 needsReview=true와 reason에 판독 확인 사항을 써라. "
+                    +"유형 자체를 판단할 수 없거나 적절한 후보가 없을 때만 typeId=null, needsReview=true로 둔다. 이미지에 없는 부호나 계수를 추측해 보완하지 마라. "
                     +"표지만 있는 묶음은 questions=[]로 반환한다. 누락·불명확한 문제·출력 잘림 가능성이 있으면 complete=false로 표시하라. 전체 문제 순서를 유지하라.";
             var content=new ArrayList<>(pages.content());
             content.add(Map.of("type","input_text","text","유형 후보 데이터: "+mapper.writeValueAsString(candidates)));

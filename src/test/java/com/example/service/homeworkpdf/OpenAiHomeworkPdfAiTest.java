@@ -64,6 +64,7 @@ class OpenAiHomeworkPdfAiTest {
         assertThat(content.get(2).path("text").asText()).contains("PDF 페이지 2");
         assertThat(content.get(4).path("text").asText()).contains("sample-type", "공통수학1");
         assertThat(body.path("instructions").asText()).contains("각 수식과 같은 행의 구간 조건", "1~2쪽");
+        assertThat(body.path("instructions").asText()).contains("수식 판독의 불확실성과 유형 판단의 불확실성을 구분", "이미지에 없는 부호나 계수를 추측해 보완하지 마라");
         assertThat(body.at("/text/format/strict").asBoolean()).isTrue();
         assertThat(body.at("/text/format/schema/additionalProperties").asBoolean()).isFalse();
     }
