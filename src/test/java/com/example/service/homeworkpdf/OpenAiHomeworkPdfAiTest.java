@@ -51,7 +51,11 @@ class OpenAiHomeworkPdfAiTest {
             return request.writeTo(output, ExchangeStrategies.withDefaults())
                     .then(Mono.defer(output::getBodyAsString)).doOnNext(sent::set).map(ignored -> response(envelope));
         });
-        var result = ai.analyze(pdf(2), candidates);
+        byte[] source=pdf(2);
+        var prepared=ai.prepare(source,candidates,1,2);
+        assertThat(sent.get()).as("rendering must not start the remote call").isNull();
+        java.util.Arrays.fill(source,(byte)0);
+        var result = prepared.call();
         assertThat(result.questions().getFirst().number()).isEqualTo("101");
         var body = mapper.readTree(sent.get());
         assertThat(body.path("store").asBoolean()).isFalse();

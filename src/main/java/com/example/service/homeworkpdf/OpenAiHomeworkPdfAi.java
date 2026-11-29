@@ -30,6 +30,10 @@ public class OpenAiHomeworkPdfAi implements HomeworkPdfAi {
         return analyze(pdf,candidates,1,5);
     }
     @Override public PdfTypes.Analysis analyze(byte[] pdf,List<Map<String,Object>> candidates,int firstPage,int lastPage) {
+        try{return prepare(pdf,candidates,firstPage,lastPage).call();}
+        catch(Exception e){throw failure();}
+    }
+    @Override public java.util.concurrent.Callable<PdfTypes.Analysis> prepare(byte[] pdf,List<Map<String,Object>> candidates,int firstPage,int lastPage) {
         if(!ready()) throw new IllegalStateException("AI 연결 설정이 필요합니다.");
         try {
             var pages=PdfPageImages.render(pdf);
@@ -54,6 +58,11 @@ public class OpenAiHomeworkPdfAi implements HomeworkPdfAi {
             var body=Map.of("model",model,"store",false,"max_output_tokens",24000,"reasoning",Map.of("effort","low"),
                     "instructions",instructions,"input",List.of(Map.of("role","user","content",content)),
                     "text",Map.of("format",Map.of("type","json_schema","name","homework_questions","strict",true,"schema",schema())));
+            return ()->request(body);
+        } catch(Exception e) {throw failure();}
+    }
+    private PdfTypes.Analysis request(Map<String,?> body) {
+        try {
             JsonNode response=client.post().uri("/v1/responses").contentType(MediaType.APPLICATION_JSON).bodyValue(body)
                     .retrieve().bodyToMono(JsonNode.class).timeout(Duration.ofSeconds(150)).block();
             if(response==null || !"completed".equals(response.path("status").asText())) throw new IllegalStateException();
@@ -65,9 +74,10 @@ public class OpenAiHomeworkPdfAi implements HomeworkPdfAi {
             return mapper.readValue(text.toString(),PdfTypes.Analysis.class);
         } catch(Exception e) {
             // Do not expose upstream response bodies, PDF content or credentials.
-            throw new IllegalStateException("PDF 분석을 완료하지 못했습니다. 자동으로 재시도하지 않습니다.");
+            throw failure();
         }
     }
+    private static IllegalStateException failure(){return new IllegalStateException("PDF 분석을 완료하지 못했습니다. 자동으로 재시도하지 않습니다.");}
     private static Map<String,Object> object(Map<String,Object> properties) {
         return Map.of("type","object","properties",properties,"required",new ArrayList<>(properties.keySet()),"additionalProperties",false);
     }

@@ -56,6 +56,8 @@ class HomeworkPdfControllerTest {
         samplePdf=pdf(1);
         tx=new TransactionTemplate(manager);owner=fixture(null,TeacherAcademyRole.TEACHER);
         when(ai.ready()).thenReturn(true);when(ai.model()).thenReturn("mock-test");
+        doCallRealMethod().when(ai).prepare(any(),anyList(),anyInt(),anyInt());
+        when(ai.analyze(any(),anyList(),anyInt(),anyInt())).thenAnswer(invocation->ai.analyze(invocation.getArgument(0),invocation.getArgument(1)));
         when(ai.analyze(any(),anyList())).thenAnswer(invocation->{
             List<Map<String,Object>> candidates=invocation.getArgument(1);
             return new Analysis(true,List.of(new DetectedQuestion("101","첫 문항의 조건과 수식",List.of(new Region(1,0,0,1,0.4)),(String)candidates.getFirst().get("id"),"문항 조건에 해당",false),
@@ -117,7 +119,7 @@ class HomeworkPdfControllerTest {
     }
     @Test void hundred_pages_and_three_hundred_questions_merge_into_exactly_one_homework()throws Exception {
         samplePdf=pdf(100);var calls=new java.util.concurrent.atomic.AtomicInteger();
-        when(ai.analyze(any(),anyList(),anyInt(),anyInt())).thenAnswer(invocation->{
+        doAnswer(invocation->{
             int batch=calls.getAndIncrement(),first=invocation.getArgument(2),last=invocation.getArgument(3);
             var rows=new ArrayList<DetectedQuestion>();
             for(int page=first;page<=last;page++)for(int q=0;q<3;q++)rows.add(new DetectedQuestion(
@@ -125,7 +127,7 @@ class HomeworkPdfControllerTest {
             // Context-only question must not become a duplicate in the merged homework.
             if(first>1)rows.addFirst(new DetectedQuestion("context","앞 묶음의 문항",List.of(new Region(1,0,0,1,1)),null,"",false));
             return new Analysis(true,rows);
-        });
+        }).when(ai).analyze(any(),anyList(),anyInt(),anyInt());
         long before=homeworks.count();String key=UUID.randomUUID().toString();
         var started=upload(owner,key);var view=ready(started.path("id").asText());
         assertThat(view.path("state").asText()).isEqualTo("REVIEW");assertThat(calls.get()).isEqualTo(20);
@@ -137,16 +139,16 @@ class HomeworkPdfControllerTest {
         assertThat(problems.findByHomeworkIdOrderByPositionAsc(saved.path("homeworkId").asLong())).hasSize(300);
         assertThat(upload(owner,key).path("homeworkId")).isEqualTo(saved.path("homeworkId"));assertThat(calls.get()).isEqualTo(20);
     }
-    @Test void cancelling_an_inflight_batch_prevents_further_ai_calls_and_any_registration()throws Exception {
+    @Test void cancelling_inflight_batches_prevents_any_registration()throws Exception {
         samplePdf=pdf(11);var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
         var returned=new java.util.concurrent.CountDownLatch(1);
-        when(ai.analyze(any(),anyList(),anyInt(),anyInt())).thenAnswer(invocation->{
+        doAnswer(invocation->{
             entered.countDown();
             try {
                 if(!release.await(5,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("Test timed out");
                 return new Analysis(true,List.of(new DetectedQuestion("1","문항",List.of(new Region(1,0,0,1,1)),null,"",false)));
             } finally {returned.countDown();}
-        });
+        }).when(ai).analyze(any(),anyList(),anyInt(),anyInt());
         long before=homeworks.count();var started=upload(owner,UUID.randomUUID().toString());String id=started.path("id").asText();
         try {
             assertThat(entered.await(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
@@ -155,19 +157,20 @@ class HomeworkPdfControllerTest {
         assertThat(returned.await(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
         // Drain the single worker with a subsequent upload instead of using a timing-based sleep.
         samplePdf=pdf(1);assertThat(ready(upload(owner,UUID.randomUUID().toString()).path("id").asText()).path("state").asText()).isEqualTo("REVIEW");
-        verify(ai,times(1)).analyze(any(),anyList(),anyInt(),anyInt());
+        // Three calls may already be in flight, plus the subsequent one-page upload.
+        verify(ai,atMost(4)).analyze(any(),anyList(),anyInt(),anyInt());
         assertThat(imports.findById(id).orElseThrow().getState()).isEqualTo("CANCELLED");
         assertThat(questions.findByImportIdOrderByPositionAsc(id)).isEmpty();assertThat(homeworks.count()).isEqualTo(before);
     }
     @Test void later_batch_failure_never_exposes_partial_results_or_creates_homework()throws Exception {
         samplePdf=pdf(11);var calls=new java.util.concurrent.atomic.AtomicInteger();
-        when(ai.analyze(any(),anyList(),anyInt(),anyInt())).thenAnswer(invocation->{
+        doAnswer(invocation->{
             if(calls.incrementAndGet()==2)throw new IllegalStateException("mock failure");
             return new Analysis(true,List.of(new DetectedQuestion("1","첫 묶음",List.of(new Region(1,0,0,1,1)),null,"",false)));
-        });
+        }).when(ai).analyze(any(),anyList(),anyInt(),anyInt());
         long before=homeworks.count();var view=ready(upload(owner,UUID.randomUUID().toString()).path("id").asText());
         assertThat(view.path("state").asText()).isEqualTo("FAILED");assertThat(view.path("questions").isEmpty()).isTrue();
-        assertThat(calls.get()).isEqualTo(2);assertThat(homeworks.count()).isEqualTo(before);
+        assertThat(calls.get()).isBetween(2,3);assertThat(homeworks.count()).isEqualTo(before);
     }
     @Test void registers_once_and_keeps_fixed_question_ids_and_original_progress()throws Exception{
         Long oldProgress=tx.execute(status->{
