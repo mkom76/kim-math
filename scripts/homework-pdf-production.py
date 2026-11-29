@@ -624,12 +624,6 @@ def preflight(expected, source):
     for container in ('kim-math-backend', 'kim-math-mysql'):
         emit(container + '_restart_count', inspect(container, '{{.RestartCount}}'))
         emit(container + '_oom_killed', inspect(container, '{{.State.OOMKilled}}'))
-    until = datetime.now(timezone.utc).isoformat()
-    events = run(['docker', 'events', '--since', '30m', '--until', until, '--filter', 'container=kim-math-mysql',
-                  '--filter', 'event=oom', '--filter', 'event=die', '--format', '{{.Action}} {{index .Actor.Attributes "exitCode"}}'])
-    emit('mysql_recent_oom_events', sum(line.startswith('oom ') for line in events.splitlines()))
-    emit('mysql_recent_exit_137_events', sum(line == 'die 137' for line in events.splitlines()))
-    emit('mysql_memory_limit_bytes', inspect('kim-math-mysql', '{{.HostConfig.Memory}}'))
         emit(container + '_started_at', inspect(container, '{{.State.StartedAt}}'))
         emit(container + '_memory_limit_bytes', inspect(container, '{{.HostConfig.Memory}}'))
         events = run(['docker', 'events', '--since', '30m', '--until', datetime.now(timezone.utc).isoformat(),
