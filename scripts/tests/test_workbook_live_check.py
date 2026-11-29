@@ -27,7 +27,7 @@ class WorkbookCheckTests(unittest.TestCase):
             write.assert_not_called()
 
     def test_fixed_workbook_and_generation_bound_are_present(self):
-        self.assertEqual(check.PARTS,14)
+        self.assertEqual(check.PARTS,3)
         self.assertEqual(check.WORK.name,check.TASK)
         self.assertEqual(len(check.PAYLOAD_SHA),64)
         self.assertNotIn('mysql',check.WORK.parts)
