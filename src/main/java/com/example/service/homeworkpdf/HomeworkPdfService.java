@@ -107,7 +107,10 @@ public class HomeworkPdfService {
             boolean complete=true;
             completedPages.put(id,0);
             try(var document=files.open(job.getStorageKey())) {
-                for(int start=0;start<job.getPageCount();start+=HomeworkPdfBatches.PAGES) {
+                if(!mock) {
+                    var result=HomeworkPdfParallelAnalysis.analyze(document,ai,candidates,()->heartbeat(id),done->completedPages.put(id,done));
+                    detectedQuestions.addAll(result.questions());complete=result.complete();
+                } else for(int start=0;start<job.getPageCount();start+=HomeworkPdfBatches.PAGES) {
                     if(!heartbeat(id)||Thread.currentThread().isInterrupted())return;
                     var batch=HomeworkPdfBatches.create(document,start);
                     try {

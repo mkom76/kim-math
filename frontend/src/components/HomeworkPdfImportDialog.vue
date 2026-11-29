@@ -197,6 +197,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(pollTimer); if (pdfUrl.value)
         <el-alert :title="job.message" :type="job.state === 'FAILED' ? 'error' : job.reviewRequired ? 'warning' : 'info'" :closable="false" />
         <div v-if="job.state === 'PROCESSING'" class="pdf-processing"><el-progress :percentage="Math.floor(100 * (job.completedPages ?? 0) / job.pageCount)" /><p>{{ job.completedPages ?? 0 }} / {{ job.pageCount }}쪽 분석 완료. 나눠 분석한 문항을 하나의 숙제로 합치고 있습니다.</p><el-button @click="poll(job!.id, generation)">상태 다시 확인</el-button></div>
         <template v-if="canReview">
+          <p v-if="!readOnly" class="pdf-hint">각 문항의 ‘유형트리에서 선택’을 눌러 과목·단원·유형을 직접 선택하거나 AI 제안을 수정할 수 있습니다.</p>
           <div v-if="!readOnly" class="pdf-fields">
             <el-form-item label="숙제명" required><el-input v-model="title" maxlength="255" /></el-form-item>
             <el-form-item label="마감일"><el-date-picker v-model="dueDate" type="date" value-format="YYYY-MM-DD" placeholder="선택" /></el-form-item>
@@ -209,7 +210,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(pollTimer); if (pdfUrl.value)
               <el-form-item label="PDF 문항 번호"><el-input v-model="question.sourceNumber" :disabled="readOnly" maxlength="40" /></el-form-item>
               <el-form-item label="PDF 시작 페이지"><el-input-number v-model="question.regions[0]!.page" :min="1" :max="job.pageCount" :disabled="readOnly" @change="activePage = question.regions[0]!.page" /></el-form-item>
             </div>
-            <el-form-item label="문항 유형"><HomeworkQuestionTypePicker v-model="question.typeId" :subject-id="job.subjectId" :disabled="readOnly" /></el-form-item>
+            <el-form-item label="문항 유형"><HomeworkQuestionTypePicker v-model="question.typeId" :subject-id="job.subjectId" :disabled="readOnly" @update:model-value="contentsReviewed = false" /></el-form-item>
             <p v-if="question.reason" class="pdf-hint">분류 근거: {{ question.reason }}</p>
             <el-form-item label="인식한 문항 내용"><el-input v-model="question.text" type="textarea" :rows="3" maxlength="6000" :disabled="readOnly" /></el-form-item>
           </article>

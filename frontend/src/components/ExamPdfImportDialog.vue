@@ -193,6 +193,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(pollTimer); if (pdfUrl.value)
         <el-alert :title="job.message" :type="job.state === 'FAILED' ? 'error' : job.reviewRequired ? 'warning' : 'info'" :closable="false" />
         <div v-if="job.state === 'PROCESSING'" class="pdf-processing"><el-progress :percentage="50" :indeterminate="true" :show-text="false" /><p>문항 번호와 내용을 읽고 유형트리와 대조하고 있습니다.</p><el-button @click="poll(job!.id, generation)">상태 다시 확인</el-button></div>
         <template v-if="canReview">
+          <p v-if="!readOnly" class="pdf-hint">각 문항의 ‘유형트리에서 선택’을 눌러 과목·단원·유형을 직접 선택하거나 AI 제안을 수정할 수 있습니다.</p>
           <p class="pdf-hint">아래 PDF는 선택한 문제 페이지를 먼저, 해설 페이지를 뒤에 모은 분석본입니다. 페이지 번호는 이 분석본의 1쪽부터 표시합니다. 객관식 정답은 1~5, 복수 정답은 1,3처럼 입력해 주세요.</p>
           <div v-if="!readOnly" class="pdf-fields">
             <el-form-item label="시험명" required><el-input v-model="title" maxlength="255" /></el-form-item>
@@ -205,7 +206,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(pollTimer); if (pdfUrl.value)
               <el-form-item label="PDF 문항 번호"><el-input v-model="question.sourceNumber" :disabled="readOnly" maxlength="40" /></el-form-item>
               <el-form-item label="PDF 시작 페이지"><el-input-number v-model="question.regions[0]!.page" :min="1" :max="job.questionPageCount" :disabled="readOnly" @change="activePage = question.regions[0]!.page" /></el-form-item>
             </div>
-            <el-form-item label="문항 유형"><HomeworkQuestionTypePicker v-model="question.typeId" :subject-id="job.subjectId" :disabled="readOnly" /></el-form-item>
+            <el-form-item label="문항 유형"><HomeworkQuestionTypePicker v-model="question.typeId" :subject-id="job.subjectId" :disabled="readOnly" @update:model-value="contentsReviewed = false" /></el-form-item>
             <div class="pdf-fields">
               <el-form-item label="인식한 정답"><el-input v-model="question.answer" :disabled="readOnly" maxlength="1000" placeholder="해설에 없으면 직접 입력" /></el-form-item>
               <el-form-item label="배점"><el-input-number :model-value="question.points ?? undefined" @update:model-value="question.points = $event ?? null" :min="0.1" :max="1000" :disabled="readOnly" /></el-form-item>

@@ -43,6 +43,20 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.unstubAllGlobals() })
 
 describe('PDF 숙제 등록 검토', () => {
+  it('직접 선택한 유형을 제출하고 유형 변경 뒤에는 확인을 다시 받는다', async () => {
+    const chosen = homeworkQuestionTypes.find(item => item.path[0] === '대수' && item.id !== type.id)!
+    const wrapper = await open(); await chooseAndAnalyze(wrapper)
+    wrapper.findAllComponents(ElCheckbox).at(-1)!.vm.$emit('update:modelValue', true)
+    await flushPromises()
+    wrapper.findComponent({ name: 'HomeworkQuestionTypePicker' }).vm.$emit('update:modelValue', chosen.id)
+    await flushPromises()
+    expect(button(wrapper, '문항 숙제 등록').attributes('disabled')).toBeDefined()
+    wrapper.findAllComponents(ElCheckbox).at(-1)!.vm.$emit('update:modelValue', true)
+    await flushPromises()
+    vi.mocked(homeworkPdfAPI.register).mockResolvedValue({ data: { ...result, state: 'REGISTERED', homeworkId: 202 } } as never)
+    await button(wrapper, '문항 숙제 등록').trigger('click'); await flushPromises()
+    expect(vi.mocked(homeworkPdfAPI.register).mock.calls[0]![1].questions[0]!.typeId).toBe(chosen.id)
+  }, 15000)
   it('확대 한도와 묶음 분석 진행 상태를 표시한다', async () => {
     const processing = { ...result, state: 'PROCESSING', pageCount: 34, completedPages: 10, questions: [] }
     vi.mocked(homeworkPdfAPI.upload).mockResolvedValue({ data: processing } as never)
