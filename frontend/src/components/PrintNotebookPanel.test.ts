@@ -103,3 +103,14 @@ it('copies the exact registration token and reports clipboard failure', async ()
     expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('복사가 허용되지'))
   } finally { w.unmount(); vi.unstubAllGlobals() }
 })
+
+it('requires explicit variant choice when multiple materials are available', async () => {
+  api.get.mockImplementation((path: string) => Promise.resolve({data: path.endsWith('/materials') ? [
+    {id:'a',version:'1',examId:289,title:'A형'}, {id:'s',version:'2',examId:289,title:'S형'}
+  ] : []}))
+  const w = mount(Panel, {props:{testId:289,roster:[{studentId:1,studentName:'가상',submitted:true}]},global:{stubs}})
+  await w.find('button').trigger('click'); await flushPromises()
+  expect(w.text()).toContain('0명 선택')
+  expect(w.findAll('button').find(b=>b.text()==='선택한 학생 오답노트 제작')!.attributes()).toHaveProperty('disabled')
+  w.unmount()
+})
