@@ -1,0 +1,39 @@
+name: Notebook Storage Check
+on:
+  pull_request:
+    paths:
+      - backend/Dockerfile
+      - docker-compose.prod.yml
+      - .github/workflows/print-notebook-storage-check.yml
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check deployment scripts
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+      - name: Validate Compose with placeholder configuration
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-placeholder
+          MYSQL_DATABASE: isolated_check
+          MYSQL_USER: isolated_check
+          MYSQL_PASSWORD: isolated-placeholder
+          ALLOWED_ORIGINS: http://localhost
+          YOUTUBE_API_KEY: unused
+          OPENAI_API_KEY: unused
+          PRINT_NOTEBOOK_ENABLED: 'true'
+        run: docker compose -f docker-compose.prod.yml config --quiet
+      - name: Build backend locally without publishing
+        run: docker build -f backend/Dockerfile -t notebook-storage-check .
+      - name: Verify non-root write access and volume persistence
+        shell: bash
+        run: |
+          set -euo pipefail
+          volume="notebook-check-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker volume create "$volume"
+          trap 'docker volume rm "$volume"' EXIT
+          docker run --rm --network none --entrypoint sh -v "$volume:/var/lib/kim-math/print-notebooks" notebook-storage-check -c 'test "$(id -un)" = spring && test "$(id -u)" != 0 && printf storage-check > /var/lib/kim-math/print-notebooks/check.txt'
+          docker run --rm --network none --entrypoint sh -v "$volume:/var/lib/kim-math/print-notebooks" notebook-storage-check -c 'test "$(cat /var/lib/kim-math/print-notebooks/check.txt)" = storage-check'
