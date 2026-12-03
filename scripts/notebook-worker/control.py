@@ -3,7 +3,7 @@ import json, os, subprocess, sys, tkinter as tk, uuid
 from pathlib import Path
 from tkinter import ttk, messagebox, filedialog
 import base64
-from worker import protect, checked_url
+from worker import protect, checked_url, checked_token
 
 def main():
     root=tk.Tk();root.title('김수학 오답노트 제작 PC');root.geometry('680x420')
@@ -17,7 +17,7 @@ def main():
     def add():
         try:
             if not name.get().strip() or not token.get().strip():raise ValueError('이름과 등록 키를 입력하세요.')
-            cfg={'server':checked_url(url.get().strip()),'name':name.get().strip(),'protected_token':base64.b64encode(protect(token.get().strip().encode())).decode()}
+            cfg={'server':checked_url(url.get().strip()),'name':name.get().strip(),'protected_token':base64.b64encode(protect(checked_token(token.get()).encode())).decode()}
             (store/(uuid.uuid4().hex+'.credentials.json')).write_text(json.dumps(cfg,ensure_ascii=False),encoding='utf8');token.set('');status.set('연결을 저장했습니다. 제작 대기를 시작하세요.')
         except Exception as e:messagebox.showerror('연결 오류',str(e))
     ttk.Button(root,text='반별 연결 추가',command=add).pack(pady=6)
