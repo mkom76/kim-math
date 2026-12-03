@@ -23,6 +23,7 @@ const visible = ref(false),
   workers = ref<Worker[]>([])
 const selections = ref<Record<number, string>>({}),
   token = ref(''),
+  tokenVisible = ref(false),
   error = ref(''),
   requestKey = ref('')
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -78,6 +79,7 @@ async function open() {
 function close() {
   if (timer) clearTimeout(timer)
   token.value = ''
+  tokenVisible.value = false
 }
 async function create() {
   const students = props.roster
@@ -114,6 +116,15 @@ async function register() {
     await refresh()
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(message(e))
+  }
+}
+async function copyToken() {
+  if (!token.value) return
+  try {
+    await navigator.clipboard.writeText(token.value)
+    ElMessage.success('등록 키를 복사했습니다. 제작 PC 프로그램에 붙여넣으세요.')
+  } catch {
+    ElMessage.error('복사가 허용되지 않았습니다. 키 보기를 누른 뒤 직접 복사해 주세요.')
   }
 }
 async function revoke(w: Worker) {
@@ -186,8 +197,11 @@ onBeforeUnmount(close)
       type="warning"
       :closable="false"
       title="등록 키를 제작 PC 설정에 입력하세요. 창을 닫으면 다시 표시되지 않습니다."
-      ><el-input :model-value="token" readonly type="password" show-password
-    /></el-alert>
+      >
+      <el-input :model-value="token" readonly :type="tokenVisible ? 'text' : 'password'" aria-label="PC 등록 키" />
+      <el-button @click="copyToken">등록 키 복사</el-button>
+      <el-button @click="tokenVisible = !tokenVisible">{{ tokenVisible ? '키 숨기기' : '키 보기' }}</el-button>
+    </el-alert>
     <div v-for="w in workers" :key="w.id" class="job-row">
       <span
         >{{ w.name }} ·

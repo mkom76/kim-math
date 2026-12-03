@@ -1,18 +1,20 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import Panel from './PrintNotebookPanel.vue'
+import { ElMessage } from 'element-plus'
+const prompt = vi.hoisted(() => vi.fn())
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
 vi.mock('@/api/client', () => ({ default: api }))
 vi.mock('element-plus', () => ({
   ElMessage: { warning: vi.fn(), success: vi.fn(), error: vi.fn() },
-  ElMessageBox: { prompt: vi.fn(), confirm: vi.fn() },
+  ElMessageBox: { prompt, confirm: vi.fn() },
 }))
 const stubs = {
   'el-button': {
     template: '<button :disabled="$attrs.disabled" @click="$emit(\'click\')"><slot/></button>',
   },
   'el-dialog': { props: ['modelValue'], template: '<section v-if="modelValue"><slot/></section>' },
-  'el-alert': { props: ['title'], template: '<p>{{title}}</p>' },
+  'el-alert': { props: ['title'], template: '<div>{{title}}<slot/></div>' },
   'el-select': { template: '<select><slot/></select>' },
   'el-option': { template: '<option/>' },
   'el-divider': true,
@@ -76,4 +78,28 @@ describe('PrintNotebookPanel', () => {
     ).toHaveProperty('disabled')
     w.unmount()
   })
+})
+
+it('copies the exact registration token and reports clipboard failure', async () => {
+  const key = '11111111-1111-1111-1111-111111111111.' + 'a'.repeat(43)
+  api.get.mockResolvedValue({ data: [] })
+  api.post.mockResolvedValue({ data: { token: key } })
+  prompt.mockResolvedValue({ value: 'Test PC', action: 'confirm' })
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const w = mount(Panel, { props: { testId: 289, roster: [] }, global: { stubs } })
+  try {
+    await w.find('button').trigger('click')
+    await flushPromises()
+    await w.findAll('button').find(b => b.text() === '이 반의 제작 PC 등록')!.trigger('click')
+    await flushPromises()
+    const copy = w.findAll('button').find(b => b.text() === '등록 키 복사')!
+    await copy.trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(key)
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    await copy.trigger('click')
+    await flushPromises()
+    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('복사가 허용되지'))
+  } finally { w.unmount(); vi.unstubAllGlobals() }
 })

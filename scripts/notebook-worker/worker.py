@@ -17,6 +17,13 @@ def protect(data, decrypt=False):
     try:return ctypes.string_at(dst.data,dst.size)
     finally:ctypes.windll.kernel32.LocalFree(dst.data)
 
+def checked_token(value):
+    import re
+    value=value.strip()
+    if not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.[A-Za-z0-9_-]{43}', value):
+        raise ValueError('등록 키가 올바르지 않습니다. 사이트의 등록 키 복사 버튼으로 다시 복사하세요.')
+    return value
+
 def checked_url(url, allow_local=False):
     u=urllib.parse.urlsplit(url)
     if u.username or u.password or u.query or u.fragment or not u.hostname: raise ValueError('서버 주소 오류')

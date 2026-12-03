@@ -4,6 +4,12 @@ from unittest.mock import patch
 import worker, maker
 
 class WorkerTests(unittest.TestCase):
+    def test_masked_and_page_text_cannot_be_saved_as_token(self):
+        valid=str(uuid.uuid4())+'.'+'a'*43
+        self.assertEqual(worker.checked_token(' '+valid+' '),valid)
+        for value in ('•'*80, 'page text', '', valid+' extra'):
+            with self.assertRaises(ValueError):worker.checked_token(value)
+
     def test_url_credentials_and_insecure_remote_blocked(self):
         for url in ('http://remote.example','https://user:pass@example.com','https://example.com?key=x'):
             with self.assertRaises(ValueError):worker.checked_url(url)
