@@ -16,6 +16,7 @@ import { parseMultipleAnswer, serializeMultipleAnswer } from '@/utils/examAnswer
 import { createQuestionSnapshot } from '@/utils/questionSnapshot'
 import { copyTextToClipboard, formatIncorrectQuestionNumbers } from '@/utils/incorrectQuestions'
 import ErrorCauseEditor from '@/components/ErrorCauseEditor.vue'
+import PrintNotebookPanel from '@/components/PrintNotebookPanel.vue'
 import OmrImportDialog from '@/components/OmrImportDialog.vue'
 import { errorCauseStatus } from '@/utils/errorCauses'
 import type { ErrorCauses } from '@/api/client'
@@ -287,7 +288,7 @@ onMounted(() => {
             {{ test?.title || '시험 상세보기' }}
           </h1>
         </div>
-        <div style="display: flex; gap: 12px">
+        <div style="display: flex; gap: 12px; flex-wrap: wrap"><PrintNotebookPanel :test-id="Number(testId)" :roster="roster" />
           <el-button type="success" @click="omrVisible = true">OMR 답안 입력</el-button>
           <el-button
             type="primary"
