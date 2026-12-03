@@ -5,7 +5,9 @@ from unittest.mock import MagicMock, patch
 import sys
 BASE=Path(__file__).resolve().parents[1]/'notebook-worker'
 sys.path.insert(0,str(BASE))
-import control
+# GUI is mocked: this suite also runs on headless Linux deployment runners.
+with patch.dict(sys.modules, {'tkinter': MagicMock()}):
+    import control
 
 class StartupTests(unittest.TestCase):
     def run_startup(self, configured):
@@ -20,7 +22,7 @@ class StartupTests(unittest.TestCase):
                 def get(self):return self.value
                 def set(self,value):self.value=value
             root=MagicMock(); process=MagicMock();process.poll.return_value=None
-            with patch.dict(os.environ,{'LOCALAPPDATA':tmp}), patch.object(control.tk,'Tk',return_value=root), patch.object(control.tk,'StringVar',Var), patch.object(control,'ttk'), patch.object(control.subprocess,'Popen',return_value=process) as spawn:
+            with patch.dict(os.environ,{'LOCALAPPDATA':tmp}), patch.object(control.subprocess,'CREATE_NO_WINDOW',0,create=True), patch.object(control.tk,'Tk',return_value=root), patch.object(control.tk,'StringVar',Var), patch.object(control,'ttk'), patch.object(control.subprocess,'Popen',return_value=process) as spawn:
                 control.main()
                 callbacks=[call.args[1] for call in root.after.call_args_list if call.args[0]==100]
                 if configured:
