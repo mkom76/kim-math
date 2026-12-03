@@ -31,6 +31,74 @@ describe('Q&A 실제 필체 조합과 손글씨 보완 글꼴', () => {
     const plan = planHandwriting({ ...solution, title: '값' }, measure)
     expect(plan.marks.find((m) => m.text === '값')?.native).toBe(false)
   })
+  it('운영에서 실패한 긴 다항식 풀이를 생략 없이 자동 줄바꿈한다', () => {
+    const s = {
+      title: '인수분해로 모든 실수에서의 부등식 확인하기',
+      steps: [
+        '조건을 정리하면 모든 실수 x에 대하여 g(x)-f(x)=x⁴+(8/3)x³+a≥0이어야 한다.',
+        '특히 x=-2를 대입하면 a-16/3≥0이므로 a≥16/3이 필요하다.',
+        '인수분해하면 g(x)-f(x)=(1/3)(x+2)²(3x²-4x+4)+a-16/3이다.',
+        '(x+2)²≥0이고 3x²-4x+4=3(x-2/3)²+8/3>0이다. 따라서 a≥16/3이면 모든 실수 x에서 g(x)-f(x)≥0이 성립한다.',
+        '결국 조건은 a≥16/3이며, 이를 만족하는 정수 a의 최솟값은 6이다.',
+      ],
+      answer: '③ 6',
+      diagram: '',
+    }
+    const plan = planHandwriting(s, measure)
+    expect(plan.marks.map((m) => m.text).join('')).toBe(
+      [s.title, ...s.steps, `답: ${s.answer}`].join('').replace(/\s/g, ''),
+    )
+    for (const m of plan.marks) {
+      expect(m.x + m.w).toBeLessThanOrEqual(912)
+      expect(m.y + m.h).toBeLessThanOrEqual(plan.height)
+    }
+  })
+  it('긴 등식은 연산자를 다음 줄 앞으로 옮기며 항을 보존한다', () => {
+    const term = 'a_{123}^{2}'
+    const plan = planHandwriting(
+      { ...solution, title: '확인', steps: [Array(9).fill(term).join('+')] },
+      measure,
+    )
+    const plus = plan.marks.filter((m) => m.text === '+')
+    expect(plus).toHaveLength(8)
+    expect(plus.some((m) => m.x === 48)).toBe(true)
+    expect(plan.marks.filter((m) => m.text === 'a')).toHaveLength(9)
+    expect(plan.marks.every((m) => m.x + m.w <= 912)).toBe(true)
+  })
+  it('반복된 분수·근호·지수 구조는 줄을 바꿔도 잘리거나 사라지지 않는다', () => {
+    const expression = Array(8).fill('\\frac{-2}{x-2}+\\sqrt{x^{2}+1}').join('=')
+    const plan = planHandwriting({ ...solution, title: '확인', steps: [expression] }, measure)
+    expect(plan.marks.filter((m) => m.text === 'bar')).toHaveLength(16)
+    expect(plan.marks.filter((m) => m.text === 'root')).toHaveLength(8)
+    expect(plan.marks.filter((m) => m.text === '=')).toHaveLength(7)
+    expect(plan.marks.every((m) => m.x + m.w <= 912)).toBe(true)
+  })
+  it('연산자가 없는 긴 곱도 숫자와 지수의 내부를 자르지 않고 넘긴다', () => {
+    const expression = '(12345x^{2})(67890y^{3})'.repeat(4)
+    const plan = planHandwriting({ ...solution, title: '확인', steps: [expression] }, measure)
+    expect(plan.marks.map((m) => m.text).join('')).toContain('(12345x2)(67890y3)'.repeat(4))
+    expect(plan.marks.every((m) => m.x + m.w <= 912)).toBe(true)
+  })
+  it('한 줄보다 큰 분수 자체는 분자·분모를 임의로 쪼개지 않는다', () => {
+    expect(() =>
+      planHandwriting({ ...solution, steps: ['\\frac{' + 'x+'.repeat(100) + '1}{2}'] }, measure),
+    ).toThrow()
+  })
+  it('유니코드 지수도 바로 앞의 괄호에서 떨어져 다음 줄로 가지 않는다', () => {
+    const plan = planHandwriting(
+      { ...solution, title: '확인', steps: ['(12345x)²'.repeat(6)] },
+      measure,
+    )
+    const powers = plan.marks.filter((m) => m.text === '²')
+    expect(powers).toHaveLength(6)
+    for (const power of powers) {
+      const previous = plan.marks[plan.marks.indexOf(power) - 1]!
+      expect(previous.text).toBe(')')
+      expect(power.y).toBeLessThan(previous.y + previous.h)
+      expect(power.y + power.h).toBeGreaterThan(previous.y)
+      expect(previous.x).toBeLessThan(power.x)
+    }
+  })
   it('새로 배치한 글씨가 페이지 밖으로 나가지 않는다', () => {
     const s = {
       ...solution,

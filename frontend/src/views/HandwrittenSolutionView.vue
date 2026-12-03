@@ -687,11 +687,17 @@ onBeforeUnmount(() => {
             }}
           </p>
           <div v-if="serviceConfig?.enabled" class="question-quota">
-            <strong>하루 최대 {{ serviceConfig.dailyLimit }}번 질문할 수 있어요.</strong>
-            <p>질문 횟수는 매일 밤 12시(한국 시간)에 초기화돼요.</p>
-            <p v-if="serviceConfig.ready || dailyLimitReached">
-              오늘 남은 질문 {{ serviceConfig.remainingToday }} / {{ serviceConfig.dailyLimit }}회
-            </p>
+            <template v-if="serviceConfig.personalDailyLimitExempt">
+              <strong>수희쌤 계정은 하루 질문 횟수 제한 없이 이용할 수 있어요.</strong>
+              <p>서비스 전체 이용 한도에 도달하면 잠시 이용이 제한될 수 있어요.</p>
+            </template>
+            <template v-else>
+              <strong>하루 최대 {{ serviceConfig.dailyLimit }}번 질문할 수 있어요.</strong>
+              <p>질문 횟수는 매일 밤 12시(한국 시간)에 초기화돼요.</p>
+              <p v-if="serviceConfig.ready || dailyLimitReached">
+                오늘 남은 질문 {{ serviceConfig.remainingToday }} / {{ serviceConfig.dailyLimit }}회
+              </p>
+            </template>
           </div>
           <div v-if="dailyLimitReached" class="daily-limit-notice" role="status" aria-live="polite">
             <strong>오늘 질문 {{ serviceConfig?.dailyLimit }}번을 모두 사용했어요.</strong>

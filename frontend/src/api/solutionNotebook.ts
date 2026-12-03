@@ -76,6 +76,7 @@ export interface NotebookLiveConfig {
   dailyLimit: number
   remainingToday: number
   dailyLimitReached: boolean
+  personalDailyLimitExempt?: boolean
   retentionMinutes: number
   notice: string
 }

@@ -13,6 +13,35 @@ import static org.assertj.core.api.Assertions.*;
 import static com.example.service.notebook.NotebookPhotoTrialServiceTest.photo;
 
 class HandwrittenSolutionServiceTest {
+    @Test void suhuiCanAskFourthQuestionWhileStudentsRemainLimitedAndRestartKeepsCounters() throws Exception {
+        var repository=org.mockito.Mockito.mock(com.example.repository.TeacherRepository.class);
+        org.mockito.Mockito.when(repository.findById(8L)).thenReturn(Optional.of(
+                com.example.entity.Teacher.builder().id(8L).username("suhui").build()));
+        var policy=new NotebookDailyLimitPolicy(repository);
+        var env=new org.springframework.mock.env.MockEnvironment()
+                .withProperty("app.solution-notebook.live.enabled","true")
+                .withProperty("app.solution-notebook.live.usage-dir",root.toString());
+        var ai=new NotebookPhotoTrialServiceTest.FakeAi();
+        var teacher=new Owner("TEACHER",8L,1L,null,"session","ACADEMY_ADMIN");
+        var s=new HandwrittenSolutionService(ai,new ObjectMapper(),env,policy);
+        try {
+            for(int i=0;i<4;i++) {
+                String id=s.start(teacher,photo(),0).id();
+                for(int k=0;k<300 && s.status(teacher,id).state()!=State.SUCCEEDED;k++) Thread.sleep(10);
+                assertThat(s.status(teacher,id).state()).isEqualTo(State.SUCCEEDED);
+                s.delete(teacher,id);
+            }
+            assertThat(s.configuration(teacher).ready()).isTrue();
+            assertThat(s.configuration(teacher).personalDailyLimitExempt()).isTrue();
+            assertThat(s.configuration(teacher).dailyLimitReached()).isFalse();
+            assertThat(s.configuration(OWNER).personalDailyLimitExempt()).isFalse();
+            assertThat(s.configuration(OWNER).remainingToday()).isEqualTo(3);
+        }finally{s.close();}
+        var restarted=new HandwrittenSolutionService(ai,new ObjectMapper(),env,policy);
+        try {assertThat(restarted.configuration(teacher).ready()).isTrue();
+            assertThat(restarted.configuration(teacher).personalDailyLimitExempt()).isTrue();
+        }finally{restarted.close();}
+    }
     @TempDir Path root;
     static final Owner OWNER = new Owner("STUDENT",1L,1L,1L,"session","null");
     HandwrittenSolutionService service(NotebookPhotoTrialServiceTest.FakeAi ai) {
