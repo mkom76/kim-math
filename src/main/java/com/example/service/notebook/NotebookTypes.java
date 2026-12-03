@@ -10,6 +10,7 @@ public final class NotebookTypes {
     public enum Scenario { SUCCESS, UNREADABLE, TIMEOUT, RATE_LIMIT, MATH_FAILED, IMAGE_FAILED }
     public enum State { QUEUED, READING, SOLVING, VERIFYING, RENDERING, CHECKING_IMAGE, SUCCEEDED, FAILED, REVIEW_REQUIRED }
     public enum Kind { READ, SOLUTION }
+    public enum RenderMode { SERVER_IMAGE, CLIENT_HANDWRITING, NONE }
     // Built only from server-side authentication/session state, never request JSON.
     public record Owner(String role, Long userId, Long academyId, Long classId, String sessionId, String effectiveRole) {}
     public record ReadRequest(String fixture, Scenario scenario) {}
@@ -17,7 +18,14 @@ public final class NotebookTypes {
     public record Solution(String title, List<String> steps, String answer, String diagram) {}
     public record JobView(String id, Kind kind, State state, String mode, String question,
                           List<String> uncertainties, Solution solution, boolean imageAvailable,
-                          boolean verified, String message, Instant expiresAt, NotebookVerification.Report verification) {
+                          boolean verified, String message, Instant expiresAt, NotebookVerification.Report verification, RenderMode renderMode) {
+        // Keep existing mock clients and Java call sites source-compatible.
+        public JobView(String id, Kind kind, State state, String mode, String question,
+                       List<String> uncertainties, Solution solution, boolean imageAvailable,
+                       boolean verified, String message, Instant expiresAt, NotebookVerification.Report verification) {
+            this(id, kind, state, mode, question, uncertainties, solution, imageAvailable,
+                    verified, message, expiresAt, verification, RenderMode.SERVER_IMAGE);
+        }
         public JobView(String id, Kind kind, State state, String mode, String question,
                        List<String> uncertainties, Solution solution, boolean imageAvailable,
                        boolean verified, String message, Instant expiresAt) {

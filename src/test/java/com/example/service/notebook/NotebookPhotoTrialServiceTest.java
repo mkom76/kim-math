@@ -32,7 +32,7 @@ class NotebookPhotoTrialServiceTest {
         var ai=new FakeAi();String id;
         try(var closeable=new Trial(service(ai))){var s=closeable.s;id=s.start(OWNER,photo(),90).id();var result=complete(s,id);
             assertThat(result.mode()).isEqualTo("live");assertThat(result.state()).isEqualTo(State.SUCCEEDED);
-            assertThat(ai.calls).containsExactly("solve","math","render","image");assertThat(s.image(OWNER,id)).isNotEmpty();
+            assertThat(ai.calls).containsExactly("solve","math");assertThat(result.renderMode()).isEqualTo(RenderMode.CLIENT_HANDWRITING);assertThat(result.verified()).isFalse();assertThat(result.imageAvailable()).isFalse();assertThatThrownBy(()->s.image(OWNER,id)).isInstanceOf(ResponseStatusException.class);
             for(var other:List.of(new Owner("STUDENT",2L,1L,1L,"session","null"),new Owner("STUDENT",1L,2L,1L,"session","null"),new Owner("STUDENT",1L,1L,2L,"session","null"),new Owner("STUDENT",1L,1L,1L,"other","null"),new Owner("TEACHER",1L,1L,null,"session","TEACHER"))){
                 assertThatThrownBy(()->s.status(other,id)).isInstanceOf(ResponseStatusException.class);assertThatThrownBy(()->s.image(other,id)).isInstanceOf(ResponseStatusException.class);assertThatThrownBy(()->s.delete(other,id)).isInstanceOf(ResponseStatusException.class);
             }
@@ -46,11 +46,11 @@ class NotebookPhotoTrialServiceTest {
             ai.ready=false;assertThatThrownBy(()->t.s.start(OWNER,photo(),0)).isInstanceOf(ResponseStatusException.class);assertThat(ai.calls).isEmpty();assertThat(Files.exists(temp.resolve("paid.used"))).isFalse();
         }
     }
-    @Test void mathFailureStopsBeforePaidImageAndImageFailureHidesImage() throws Exception {
+    @Test void mathPassIsEnoughForDirectCompositionRegardlessOfLegacyImageProvider() throws Exception {
         for(boolean math:List.of(false,true)){
             Files.deleteIfExists(temp.resolve("paid.used"));var ai=new FakeAi();ai.math=math;ai.image=false;
-            try(var t=new Trial(service(ai))){var j=complete(t.s,t.s.start(OWNER,photo(),0).id());assertThat(j.state()).isEqualTo(math?State.REVIEW_REQUIRED:State.FAILED);assertThat(j.imageAvailable()).isFalse();assertThatThrownBy(()->t.s.image(OWNER,j.id())).isInstanceOf(ResponseStatusException.class);
-                assertThat(ai.calls.size()).isEqualTo(math?4:2);if(math)assertThat(j.solution()).isNotNull();assertThat(t.s.configuration(OWNER).used()).isTrue();}
+            try(var t=new Trial(service(ai))){var j=complete(t.s,t.s.start(OWNER,photo(),0).id());assertThat(j.state()).isEqualTo(math?State.SUCCEEDED:State.FAILED);assertThat(j.imageAvailable()).isFalse();assertThatThrownBy(()->t.s.image(OWNER,j.id())).isInstanceOf(ResponseStatusException.class);
+                assertThat(ai.calls.size()).isEqualTo(2);if(math)assertThat(j.solution()).isNotNull();assertThat(t.s.configuration(OWNER).used()).isTrue();}
         }
     }
     @Test void upstreamFailureDoesNotRetryOrExposeProviderBody() throws Exception {
@@ -64,8 +64,8 @@ class NotebookPhotoTrialServiceTest {
         byte[] normalized=NotebookPhotoCodec.photo(photo(),90);var image=javax.imageio.ImageIO.read(new ByteArrayInputStream(normalized));assertThat(image.getWidth()).isEqualTo(20);assertThat(image.getHeight()).isEqualTo(40);
         assertThatThrownBy(()->NotebookPhotoCodec.photo(new byte[NotebookPhotoCodec.MAX_BYTES+1],0)).isInstanceOf(ResponseStatusException.class);assertThatThrownBy(()->NotebookPhotoCodec.photo(photo(),45)).isInstanceOf(ResponseStatusException.class);
     }
-    @Test void imageApiFailurePreservesReviewedTextAndDoesNotRetry() throws Exception {
-        var ai=new FakeAi();ai.renderFail=true;try(var t=new Trial(service(ai))){var j=complete(t.s,t.s.start(OWNER,photo(),0).id());assertThat(j.state()).isEqualTo(State.REVIEW_REQUIRED);assertThat(j.solution().answer()).isEqualTo("2");assertThat(j.imageAvailable()).isFalse();assertThat(j.message()).doesNotContain("private");assertThat(ai.calls).containsExactly("solve","math","render");}
+    @Test void unavailableImageApiIsNeverCalledAndCannotBlockDirectComposition() throws Exception {
+        var ai=new FakeAi();ai.renderFail=true;try(var t=new Trial(service(ai))){var j=complete(t.s,t.s.start(OWNER,photo(),0).id());assertThat(j.state()).isEqualTo(State.SUCCEEDED);assertThat(j.solution().answer()).isEqualTo("2");assertThat(j.imageAvailable()).isFalse();assertThat(j.message()).doesNotContain("private");assertThat(ai.calls).containsExactly("solve","math");}
     }
     @Test void productionProfileOrNonLoopbackBindCannotEnableTrial() {
         for(String profile:List.of("prod","test")){

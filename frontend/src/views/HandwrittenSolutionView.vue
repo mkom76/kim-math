@@ -58,6 +58,7 @@ const resultImage = ref(''),
   resultSolution = ref<NotebookSolution | null>(null),
   resultMessage = ref('')
 const composedImage = ref('')
+const directComposition = ref(false)
 const compositionState = ref<'idle' | 'preparing' | 'ready' | 'fallback'>('idle')
 const useComposedImage = ref(true)
 const compositionUsesFont = ref(false)
@@ -127,7 +128,14 @@ function removeJob(id: string) {
   void remove(id).catch(() => undefined)
 }
 async function prepareComposition(job: NotebookJob, requestEpoch: number) {
-  if (job.state !== 'SUCCEEDED' || !job.verified || !job.imageAvailable || !job.solution) return
+  const direct = job.renderMode === 'CLIENT_HANDWRITING'
+  const mathPassed = job.verification?.stage === 'MATH' && job.verification.verdict === 'PASSED'
+  if (
+    job.state !== 'SUCCEEDED' ||
+    !job.solution ||
+    (direct ? !mathPassed : !job.verified || !job.imageAvailable)
+  )
+    return false
   cancelComposition()
   const version = ++compositionEpoch
   compositionState.value = 'preparing'
@@ -145,12 +153,19 @@ async function prepareComposition(job: NotebookJob, requestEpoch: number) {
         timer = setTimeout(() => resolve({ ok: false }), 8000)
       }),
     ])
-    if (disposed || requestEpoch !== epoch || version !== compositionEpoch || !resultImage.value)
+    if (
+      disposed ||
+      requestEpoch !== epoch ||
+      version !== compositionEpoch ||
+      (direct ? !resultSolution.value : !resultImage.value) ||
+      Date.parse(job.expiresAt) <= Date.now()
+    )
       return
     if (result.ok) {
       composedImage.value = URL.createObjectURL(result.blob)
       compositionUsesFont.value = result.usedFallbackFont
       compositionState.value = 'ready'
+      return true
     } else compositionState.value = 'fallback'
   } catch {
     if (!disposed && requestEpoch === epoch && version === compositionEpoch)
@@ -159,12 +174,14 @@ async function prepareComposition(job: NotebookJob, requestEpoch: number) {
     clearTimeout(timer)
     if (version === compositionEpoch) cancelComposition = () => {}
   }
+  return false
 }
 function clearResult() {
   cancelComposition()
   compositionEpoch++
   if (composedImage.value) URL.revokeObjectURL(composedImage.value)
   composedImage.value = ''
+  directComposition.value = false
   compositionState.value = 'idle'
   useComposedImage.value = true
   compositionUsesFont.value = false
@@ -178,6 +195,9 @@ function clearResult() {
   clearTimeout(expiryTimer)
 }
 function cancel() {
+  cancelComposition()
+  compositionEpoch++
+  if (directComposition.value) clearResult()
   epoch++
   controller?.abort()
   controller = null
@@ -361,7 +381,24 @@ async function generatePhoto() {
     resultMode.value = 'live'
     resultSolution.value = job.solution
     resultMessage.value = job.message
-    if (job.imageAvailable && job.verified) {
+    if (job.renderMode === 'CLIENT_HANDWRITING') {
+      if (
+        job.state !== 'SUCCEEDED' ||
+        job.verification?.stage !== 'MATH' ||
+        job.verification.verdict !== 'PASSED' ||
+        !job.solution
+      ) {
+        resultSolution.value = null
+        error.value = '풀이의 수학 검증 결과를 확인하지 못했어요.'
+        tab.value = 'text'
+      } else {
+        directComposition.value = true
+        busy.value = '손글씨 조합 중'
+        const rendered = await prepareComposition(job, n)
+        if (n !== epoch) return
+        tab.value = rendered ? 'image' : 'text'
+      }
+    } else if (job.imageAvailable && job.verified) {
       const blob = await (
         production ? solutionNotebookAPI.liveImage : solutionNotebookAPI.photoImage
       )(job.id)
@@ -453,7 +490,24 @@ async function generate() {
     if (n !== epoch) return
     resultSolution.value = job.solution
     resultMessage.value = job.message
-    if (job.imageAvailable && job.verified) {
+    if (job.renderMode === 'CLIENT_HANDWRITING') {
+      if (
+        job.state !== 'SUCCEEDED' ||
+        job.verification?.stage !== 'MATH' ||
+        job.verification.verdict !== 'PASSED' ||
+        !job.solution
+      ) {
+        resultSolution.value = null
+        error.value = '풀이의 수학 검증 결과를 확인하지 못했어요.'
+        tab.value = 'text'
+      } else {
+        directComposition.value = true
+        busy.value = '손글씨 조합 중'
+        const rendered = await prepareComposition(job, n)
+        if (n !== epoch) return
+        tab.value = rendered ? 'image' : 'text'
+      }
+    } else if (job.imageAvailable && job.verified) {
       const blob = await solutionNotebookAPI.image(job.id)
       if (n !== epoch) return
       if (blob.type !== 'image/png') throw new Error('이미지 형식을 확인하지 못했어요.')
@@ -654,15 +708,14 @@ onBeforeUnmount(() => {
             class="confirm-question"
           >
             <input v-model="trialConsent" type="checkbox" :disabled="!!busy" />이름·얼굴·연락처가
-            없는 문제 사진이며, 사진·문제·풀이와 선생님 필체 참고 2개의 OpenAI 전송 안내를
-            확인했어요.
+            없는 문제 사진이며, 문제 사진과 문제·풀이 텍스트의 OpenAI 전송 안내를 확인했어요.
           </label>
           <label
             v-if="photo && !serviceConfig?.enabled && trialConfig.ready"
             class="confirm-question"
           >
             <input v-model="trialConsent" type="checkbox" :disabled="!!busy" />개인정보 없는
-            샘플이며, 사진·풀이·필체 참고 2개의 OpenAI 전송과 예상 $0.08~$0.15 비용을 확인했어요.
+            샘플이며, 문제 사진과 문제·풀이 텍스트의 OpenAI 전송 및 승인된 시험 예산을 확인했어요.
             시험 예산은 $1이며 확정 과금 상한은 아닙니다.
           </label>
           <button
@@ -756,9 +809,12 @@ onBeforeUnmount(() => {
               <el-icon><FullScreen /></el-icon>
             </button>
           </div>
-          <div v-if="!sampleVisible && resultImage" class="handwriting-style">
+          <div
+            v-if="!sampleVisible && (resultImage || directComposition)"
+            class="handwriting-style"
+          >
             <div
-              v-if="compositionState === 'ready'"
+              v-if="compositionState === 'ready' && resultImage"
               class="handwriting-choices"
               role="group"
               aria-label="해설 이미지 종류"
@@ -782,13 +838,17 @@ onBeforeUnmount(() => {
               풀이 텍스트를 수희쌤 필체로 옮겼어요.<template v-if="compositionUsesFont">
                 일부 글자는 비슷한 손글씨로 보완했어요.</template
               >
-              AI 이미지와 비교할 수 있어요.
+              <template v-if="resultImage">AI 이미지와 비교할 수 있어요.</template>
             </p>
             <p v-else-if="compositionState === 'preparing'" role="status">
               수희쌤 필체를 적용하고 있어요.
             </p>
             <p v-else-if="compositionState === 'fallback'">
-              이 풀이는 기존 AI 이미지로 보여드려요.
+              {{
+                directComposition
+                  ? '이 수식은 이미지로 옮기기 어려워 검증된 풀이 텍스트로 보여드려요.'
+                  : '이 풀이는 기존 AI 이미지로 보여드려요.'
+              }}
             </p>
           </div>
           <p v-if="sampleVisible" class="sample-disclaimer">
@@ -898,10 +958,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <p class="notebook-privacy">
-      사진 선택만으로는 외부 전송하지 않습니다. 풀이 받기를 누르면 사진·문제·풀이와 필체 참고 2개를
-      OpenAI로 전송합니다. 사진 안의 개인정보도 포함될 수 있으니 이름·얼굴·연락처를 제외해주세요.
-      서비스는 사진·결과를 학습 기록으로 저장하지 않으며, 임시 결과는 요청 후 약 10분 안에
-      삭제합니다. 취소·화면 종료 시 삭제를 요청합니다. 새로고침하면 진행 상태를 다시 불러올 수
+      사진 선택만으로는 외부 전송하지 않습니다. 풀이 받기를 누르면 문제 사진과 문제·풀이 텍스트를
+      OpenAI로 전송해 판독·수학 검증을 합니다. 필체 참고나 생성 이미지는 전송하지 않으며, 손글씨
+      이미지는 이 기기에서 조합합니다. 사진 안의 개인정보도 포함될 수 있으니 이름·얼굴·연락처를
+      제외해주세요. 서비스는 사진·결과를 학습 기록으로 저장하지 않으며, 임시 결과는 요청 후 약 10분
+      안에 삭제합니다. 취소·화면 종료 시 삭제를 요청합니다. 새로고침하면 진행 상태를 다시 불러올 수
       없으므로 완성된 이미지는 저장해주세요. 사용 한도 기록은 최근 35일의 계정별 횟수와 이번
       달·지난달의 전체 횟수만 남기도록 다음 이용 요청 시 정리합니다. OpenAI는 API 자료를 기본적으로
       모델 훈련에 사용하지 않지만 악용 감시 기록을 통상 최대 30일 보관할 수 있습니다.

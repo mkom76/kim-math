@@ -42,7 +42,7 @@ public class OpenAiNotebookPhotoAi implements NotebookPhotoAi {
                 .codecs(c -> c.defaultCodecs().maxInMemorySize(12 * 1024 * 1024)).build();
         this.mapper = mapper; this.configured = configured; this.references = List.copyOf(references.subList(0, Math.min(2, references.size())));
     }
-    public boolean ready() {return configured && references.size() == 2;}
+    public boolean ready() {return configured;}
     public synchronized List<Usage> usage() {return List.copyOf(usage);}
     public synchronized List<Failure> failures() {return List.copyOf(failures);}
 
@@ -69,7 +69,7 @@ public class OpenAiNotebookPhotoAi implements NotebookPhotoAi {
                 "원본 사진과 후보 풀이를 독립적으로 검토해라. 원문 전사, 조건, 계산, 부호, 정의역과 정답이 모두 맞아야 통과한다. 불확실하면 통과시키지 마라. 후보 데이터: " + data(draft), photo);
     }
     public byte[] render(Draft draft) {
-        if (!ready()) throw failure("실제 AI 연결 설정이 필요합니다.");
+        if (!ready() || references.size() != 2) throw failure("실제 AI 연결 설정이 필요합니다.");
         var parts = new LinkedMultiValueMap<String, Object>();
         parts.add("model", "gpt-image-2"); parts.add("quality", "medium"); parts.add("size", "1024x1536");
         parts.add("n", "1"); parts.add("output_format", "png");
