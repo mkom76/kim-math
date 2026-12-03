@@ -69,6 +69,9 @@ youtube:
 # 켜려면 PUSH_ENABLED=true + FCM_CREDENTIALS_PATH(서비스계정 JSON 경로) 지정.
 # 경로를 비워두면 GOOGLE_APPLICATION_CREDENTIALS(ADC)로 폴백.
 app:
+  print-notebook:
+    enabled: ${PRINT_NOTEBOOK_ENABLED:false}
+    storage-dir: ${PRINT_NOTEBOOK_STORAGE_DIR:}
   homework-pdf:
     enabled: ${HOMEWORK_PDF_ENABLED:false}
     storage-dir: ${HOMEWORK_PDF_STORAGE_DIR:}
