@@ -43,6 +43,8 @@ services:
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS}
       - YOUTUBE_API_KEY=${YOUTUBE_API_KEY}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - PRINT_NOTEBOOK_ENABLED=${PRINT_NOTEBOOK_ENABLED:-false}
+      - PRINT_NOTEBOOK_STORAGE_DIR=/var/lib/kim-math/print-notebooks
       - HOMEWORK_PDF_ENABLED=${HOMEWORK_PDF_ENABLED:-false}
       - HOMEWORK_PDF_STORAGE_DIR=/var/lib/kim-math/homework-pdfs
       - HOMEWORK_PDF_MODEL=${HOMEWORK_PDF_MODEL:-gpt-6.1-sol}
@@ -61,6 +63,7 @@ services:
     secrets:
       - firebase_adminsdk
     volumes:
+      - print-notebooks:/var/lib/kim-math/print-notebooks
       - notebook-usage:/var/lib/kim-math/notebook-usage
       - homework-pdfs:/var/lib/kim-math/homework-pdfs
       - ${SOLUTION_NOTEBOOK_REFERENCE_HOST_DIR:-./notebook-reference-data}:/run/notebook-references:ro
@@ -116,6 +119,8 @@ networks:
     driver: bridge
 
 volumes:
+  print-notebooks:
+    driver: local
   homework-pdfs:
     driver: local
   notebook-usage:
