@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onBeforeUnmount } from 'vue'
+import { computed, ref, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import client from '@/api/client'
 const props = defineProps<{
@@ -26,6 +26,9 @@ const selections = ref<Record<number, string>>({}),
   tokenVisible = ref(false),
   error = ref(''),
   requestKey = ref('')
+const settingsOpen = ref(false), studentsOpen = ref(false), now = ref(Date.now())
+const selectedCount = computed(() => props.roster.filter(s => s.submitted && selections.value[s.studentId]).length)
+const connected = computed(() => workers.value.some(w => !w.revoked && w.lastSeen && now.value - new Date(w.lastSeen).getTime() < 90000))
 let timer: ReturnType<typeof setTimeout> | undefined
 const base = () => `/tests/${props.testId}/print-notebooks`
 const label: Record<string, string> = {
@@ -57,6 +60,7 @@ async function refresh() {
     materials.value = m.data
     jobs.value = j.data
     workers.value = w.data
+    now.value = Date.now()
     error.value = ''
   } catch (e) {
     error.value = message(e)
@@ -68,9 +72,11 @@ async function poll() {
 }
 async function open() {
   visible.value = true
+  settingsOpen.value = false
+  studentsOpen.value = false
   await refresh()
   selections.value = Object.fromEntries(
-    props.roster.filter((s) => s.submitted).map((s) => [s.studentId, materials.value[0]?.id || '']),
+    props.roster.filter((s) => s.submitted).map((s) => [s.studentId, materials.value.length === 1 ? materials.value[0]!.id : '']),
   )
   requestKey.value = crypto.randomUUID()
   if (timer) clearTimeout(timer)
@@ -165,7 +171,10 @@ onBeforeUnmount(close)
       type="warning"
       :closable="false"
     />
-    <div class="student-list">
+    <p v-if="materials.length">{{ selectedCount }}명 선택 · {{ materials.length === 1 ? materials[0]?.title : '학생별 시험지를 선택하세요' }}</p>
+    <p role="status">{{ connected ? '제작 PC 연결됨 · 요청하면 자동으로 제작합니다.' : '제작 PC 연결 대기 · PC 프로그램이 실행되면 제작됩니다.' }}</p>
+    <el-button @click="studentsOpen = !studentsOpen">{{ studentsOpen ? '학생 목록 접기' : '학생·시험지 변경' }}</el-button>
+    <div v-show="studentsOpen || materials.length > 1" class="student-list">
       <div v-for="s in roster.filter((s) => s.submitted)" :key="s.studentId" class="student-row">
         <span>{{ s.studentName }}</span
         ><el-select v-model="selections[s.studentId]" placeholder="제외" style="width: 70%"
@@ -177,7 +186,7 @@ onBeforeUnmount(close)
         /></el-select>
       </div>
     </div>
-    <el-button type="primary" :loading="busy" :disabled="!materials.length" @click="create"
+    <el-button type="primary" :loading="busy" :disabled="!materials.length || !selectedCount" @click="create"
       >선택한 학생 오답노트 제작</el-button
     >
     <p>제작 PC가 꺼져 있으면 대기합니다. 완성 파일은 30일간 보관합니다.</p>
@@ -191,6 +200,8 @@ onBeforeUnmount(close)
       ><el-button v-if="j.downloadable" @click="download(j)">ZIP 다운로드</el-button>
     </div>
     <el-divider />
+    <el-button @click="settingsOpen = !settingsOpen">{{ settingsOpen ? '설정 닫기' : '제작 PC 설정' }}</el-button>
+    <div v-show="settingsOpen">
     <el-button @click="register">이 반의 제작 PC 등록</el-button>
     <el-alert
       v-if="token"
@@ -213,6 +224,7 @@ onBeforeUnmount(close)
               : '연결 대기'
         }}</span
       ><el-button v-if="!w.revoked" @click="revoke(w)">연결 해제</el-button>
+    </div>
     </div>
   </el-dialog>
 </template>
