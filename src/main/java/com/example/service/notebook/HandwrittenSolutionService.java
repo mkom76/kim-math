@@ -16,18 +16,24 @@ import java.util.concurrent.*;
 @Service
 public class HandwrittenSolutionService {
     public record LiveConfig(boolean enabled, boolean ready, boolean preview, String mode,
-                             int dailyLimit, int remainingToday, int retentionMinutes, String notice, boolean dailyLimitReached) {}
+                             int dailyLimit, int remainingToday, int retentionMinutes, String notice, boolean dailyLimitReached,
+                             boolean personalDailyLimitExempt) {}
     private final NotebookPhotoAi ai;
     private final boolean enabled, preview;
     private final int dailyLimit;
     private final Clock clock;
     private final NotebookUsageLedger ledger;
+    private java.util.function.Predicate<Owner> dailyLimitExempt = owner -> false;
     private final Map<String, Job> jobs = new HashMap<>();
     private final ExecutorService workers = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(2), r -> {var t = new Thread(r, "notebook-live-worker"); t.setDaemon(true); return t;}, new ThreadPoolExecutor.AbortPolicy());
     private final ScheduledExecutorService cleaner = Executors.newSingleThreadScheduledExecutor(r -> {var t = new Thread(r, "notebook-live-cleaner"); t.setDaemon(true); return t;});
 
     @org.springframework.beans.factory.annotation.Autowired
+    public HandwrittenSolutionService(NotebookPhotoAi ai, ObjectMapper mapper, Environment env, NotebookDailyLimitPolicy policy) {
+        this(ai, mapper, env);
+        this.dailyLimitExempt = policy::exempt;
+    }
     public HandwrittenSolutionService(NotebookPhotoAi ai, ObjectMapper mapper, Environment env) {
         this(ai, mapper, env.getProperty("app.solution-notebook.live.enabled", Boolean.class, false)
                         && (!env.getProperty("app.solution-notebook.live.preview", Boolean.class, false)
@@ -48,21 +54,22 @@ public class HandwrittenSolutionService {
     }
     public synchronized LiveConfig configuration(Owner owner) {
         purge();
+        boolean exempt = validOwner(owner) && dailyLimitExempt.test(owner);
         String notice = preview ? "로컬 화면 검증용 가짜 응답입니다. 실제 사진 판독·유료 AI 호출은 하지 않습니다."
                 : "문제 사진과 문제·풀이 텍스트를 OpenAI로 전송해 읽고 검토합니다. 손글씨 이미지는 이 기기에서 조합합니다. 이름·얼굴·연락처 없이 한 문제만 담아주세요. AI 해설에는 오류가 있을 수 있어요.";
-        if (!enabled) return new LiveConfig(false, false, false, "live", dailyLimit, 0, 10, "손글씨 풀이를 준비하고 있어요. 준비된 샘플을 먼저 볼 수 있습니다.", false);
-        if (!validOwner(owner) || !ai.ready()) return new LiveConfig(true, false, preview, "live", dailyLimit, 0, 10, "지금은 풀이를 준비 중입니다. 잠시 후 다시 이용해주세요.", false);
+        if (!enabled) return new LiveConfig(false, false, false, "live", dailyLimit, 0, 10, "손글씨 풀이를 준비하고 있어요. 준비된 샘플을 먼저 볼 수 있습니다.", false, exempt);
+        if (!validOwner(owner) || !ai.ready()) return new LiveConfig(true, false, preview, "live", dailyLimit, 0, 10, "지금은 풀이를 준비 중입니다. 잠시 후 다시 이용해주세요.", false, exempt);
         try {
-            var q = ledger.quota(account(owner));
+            var q = ledger.quota(account(owner), exempt);
             return new LiveConfig(true, q.available(), preview, "live", dailyLimit, q.remainingToday(), 10,
-                    q.available() ? notice : q.remainingToday() == 0 ? "오늘 질문 " + dailyLimit + "번을 모두 사용했어요. 밤 12시(한국 시간)에 횟수가 초기화되면 다시 질문할 수 있어요." : "현재 서비스 이용 한도에 도달했어요. 나중에 다시 이용해주세요.", q.remainingToday() == 0);
-        } catch (ResponseStatusException e) {return new LiveConfig(true, false, preview, "live", dailyLimit, 0, 10, "지금은 이용 횟수를 확인할 수 없어 요청을 중단했어요. 잠시 후 다시 이용해주세요.", false);}
+                    q.available() ? notice : !exempt && q.remainingToday() == 0 ? "오늘 질문 " + dailyLimit + "번을 모두 사용했어요. 밤 12시(한국 시간)에 횟수가 초기화되면 다시 질문할 수 있어요." : "현재 서비스 이용 한도에 도달했어요. 나중에 다시 이용해주세요.", !exempt && q.remainingToday() == 0, exempt);
+        } catch (ResponseStatusException e) {return new LiveConfig(true, false, preview, "live", dailyLimit, 0, 10, "지금은 이용 횟수를 확인할 수 없어 요청을 중단했어요. 잠시 후 다시 이용해주세요.", false, exempt);}
     }
     public synchronized void requireReady(Owner owner) {
         LiveConfig config = configuration(owner);
         if (!config.enabled() || !validOwner(owner) || !ai.ready()) throw error(HttpStatus.SERVICE_UNAVAILABLE, config.notice());
         // Re-read persistent counters; capacity and quota are checked again immediately before reserving.
-        var q = ledger.quota(account(owner));
+        var q = ledger.quota(account(owner), config.personalDailyLimitExempt());
         if (!q.available()) throw error(HttpStatus.TOO_MANY_REQUESTS, config.notice());
     }
     public synchronized JobView start(Owner owner, byte[] bytes, int rotation) {
@@ -73,7 +80,7 @@ public class HandwrittenSolutionService {
         if (jobs.values().stream().filter(j -> !terminal(j.state)).count() >= 2)
             throw error(HttpStatus.SERVICE_UNAVAILABLE, "다른 풀이를 처리 중입니다. 잠시 후 다시 시도해주세요.");
         byte[] photo = NotebookPhotoCodec.photo(bytes, rotation);
-        try {ledger.reserve(account(owner));} catch (RuntimeException e) {Arrays.fill(photo, (byte)0); throw e;}
+        try {ledger.reserve(account(owner), dailyLimitExempt.test(owner));} catch (RuntimeException e) {Arrays.fill(photo, (byte)0); throw e;}
         var job = new Job(UUID.randomUUID().toString(), owner, clock.instant().plusSeconds(600), photo);
         jobs.put(job.id, job);
         try {job.task = workers.submit(() -> run(job));}

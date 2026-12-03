@@ -11,6 +11,17 @@ import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
 
 class NotebookUsageLedgerTest {
+    @Test void personalExemptionStillCountsAndEnforcesGlobalDailyAndMonthlyLimits() {
+        var first = ledger("2026-11-12T00:00:00Z",3,5,6);
+        for (int i=0;i<5;i++) first.reserve("TEACHER:1",true);
+        assertThat(first.quota("TEACHER:1",true).available()).isFalse();
+        assertThatThrownBy(() -> first.reserve("TEACHER:1",true)).isInstanceOf(ResponseStatusException.class);
+        var next = ledger("2026-11-12T15:00:00Z",3,5,6);
+        next.reserve("TEACHER:1",true);
+        assertThat(next.quota("TEACHER:1",true).available()).isFalse();
+        assertThat(next.quota("STUDENT:1").available()).isFalse();
+        assertThatThrownBy(() -> next.reserve("TEACHER:1",true)).isInstanceOf(ResponseStatusException.class);
+    }
     @TempDir Path root;
     final ObjectMapper mapper = new ObjectMapper();
     NotebookUsageLedger ledger(String time, int personal, int daily, int monthly) {

@@ -94,6 +94,23 @@ describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
     expect(api.livePhoto).not.toHaveBeenCalled()
     view.unmount()
   })
+  it('개인 한도 면제 계정에는 남은 3회와 자정 초기화 대신 면제 안내를 표시한다', async () => {
+    api.liveConfig.mockResolvedValue({
+      enabled: true,
+      ready: true,
+      dailyLimit: 3,
+      remainingToday: 0,
+      dailyLimitReached: false,
+      personalDailyLimitExempt: true,
+    })
+    const view = mountView()
+    await flushPromises()
+    expect(view.get('.question-quota').text()).toContain('하루 질문 횟수 제한 없이')
+    expect(view.get('.question-quota').text()).not.toContain('오늘 남은 질문')
+    expect(view.get('.question-quota').text()).not.toContain('밤 12시')
+    expect(view.find('.daily-limit-notice').exists()).toBe(false)
+    view.unmount()
+  })
   it('3회 소진 후 추가 사진에는 자정 안내를 표시하고 새 AI 요청을 막는다', async () => {
     api.liveConfig.mockResolvedValue({
       enabled: true,
