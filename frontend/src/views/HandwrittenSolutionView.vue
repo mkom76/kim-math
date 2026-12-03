@@ -57,13 +57,24 @@ const verification = ref<NotebookVerification | null>(null)
 const resultImage = ref(''),
   resultSolution = ref<NotebookSolution | null>(null),
   resultMessage = ref('')
+const composedImage = ref('')
+const compositionState = ref<'idle' | 'preparing' | 'ready' | 'fallback'>('idle')
+const useComposedImage = ref(true)
+const compositionUsesFont = ref(false)
+let compositionEpoch = 0
+let cancelComposition = () => {}
+const showingComposed = computed(
+  () => !sampleVisible.value && useComposedImage.value && !!composedImage.value,
+)
 const sampleQuestion = '유리함수 f(x)=(2x+1)/(x−1)의 그래프를 그리고, 두 점근선의 교점을 구하시오.'
 const backPath = computed(() => (auth.role === 'STUDENT' ? '/student/more' : '/students'))
 const photoStyle = computed(() => ({
   transform: `rotate(${rotation.value}deg)`,
   maxWidth: rotation.value % 180 ? '55%' : '100%',
 }))
-const displayedImage = computed(() => (sampleVisible.value ? sampleUrl : resultImage.value))
+const displayedImage = computed(() =>
+  sampleVisible.value ? sampleUrl : showingComposed.value ? composedImage.value : resultImage.value,
+)
 const phases: Record<string, string> = {
   QUEUED: '작업 대기',
   READING: '문제 읽기',
@@ -115,7 +126,48 @@ function removeJob(id: string) {
   liveJobs.delete(id)
   void remove(id).catch(() => undefined)
 }
+async function prepareComposition(job: NotebookJob, requestEpoch: number) {
+  if (job.state !== 'SUCCEEDED' || !job.verified || !job.imageAvailable || !job.solution) return
+  cancelComposition()
+  const version = ++compositionEpoch
+  compositionState.value = 'preparing'
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const result = await Promise.race([
+      import('@/lib/handwritingComposer').then((module) =>
+        module.composeNotebookSolution(job.solution!),
+      ),
+      new Promise<{ ok: false }>((resolve) => {
+        cancelComposition = () => {
+          clearTimeout(timer)
+          resolve({ ok: false })
+        }
+        timer = setTimeout(() => resolve({ ok: false }), 8000)
+      }),
+    ])
+    if (disposed || requestEpoch !== epoch || version !== compositionEpoch || !resultImage.value)
+      return
+    if (result.ok) {
+      composedImage.value = URL.createObjectURL(result.blob)
+      compositionUsesFont.value = result.usedFallbackFont
+      compositionState.value = 'ready'
+    } else compositionState.value = 'fallback'
+  } catch {
+    if (!disposed && requestEpoch === epoch && version === compositionEpoch)
+      compositionState.value = 'fallback'
+  } finally {
+    clearTimeout(timer)
+    if (version === compositionEpoch) cancelComposition = () => {}
+  }
+}
 function clearResult() {
+  cancelComposition()
+  compositionEpoch++
+  if (composedImage.value) URL.revokeObjectURL(composedImage.value)
+  composedImage.value = ''
+  compositionState.value = 'idle'
+  useComposedImage.value = true
+  compositionUsesFont.value = false
   if (resultImage.value) URL.revokeObjectURL(resultImage.value)
   resultImage.value = ''
   resultSolution.value = null
@@ -316,6 +368,7 @@ async function generatePhoto() {
       if (n !== epoch) return
       if (blob.type !== 'image/png') throw new Error('이미지 형식을 확인하지 못했어요.')
       resultImage.value = URL.createObjectURL(blob)
+      void prepareComposition(job, n)
       tab.value = 'image'
     } else {
       error.value = job.message
@@ -405,6 +458,7 @@ async function generate() {
       if (n !== epoch) return
       if (blob.type !== 'image/png') throw new Error('이미지 형식을 확인하지 못했어요.')
       resultImage.value = URL.createObjectURL(blob)
+      void prepareComposition(job, n)
       tab.value = 'image'
     } else {
       error.value = job.message
@@ -702,6 +756,41 @@ onBeforeUnmount(() => {
               <el-icon><FullScreen /></el-icon>
             </button>
           </div>
+          <div v-if="!sampleVisible && resultImage" class="handwriting-style">
+            <div
+              v-if="compositionState === 'ready'"
+              class="handwriting-choices"
+              role="group"
+              aria-label="해설 이미지 종류"
+            >
+              <button
+                type="button"
+                :aria-pressed="useComposedImage"
+                @click="useComposedImage = true"
+              >
+                수희쌤 필체
+              </button>
+              <button
+                type="button"
+                :aria-pressed="!useComposedImage"
+                @click="useComposedImage = false"
+              >
+                AI 이미지
+              </button>
+            </div>
+            <p v-if="showingComposed" class="composition-notice">
+              풀이 텍스트를 수희쌤 필체로 옮겼어요.<template v-if="compositionUsesFont">
+                일부 글자는 비슷한 손글씨로 보완했어요.</template
+              >
+              AI 이미지와 비교할 수 있어요.
+            </p>
+            <p v-else-if="compositionState === 'preparing'" role="status">
+              수희쌤 필체를 적용하고 있어요.
+            </p>
+            <p v-else-if="compositionState === 'fallback'">
+              이 풀이는 기존 AI 이미지로 보여드려요.
+            </p>
+          </div>
           <p v-if="sampleVisible" class="sample-disclaimer">
             아래 예제의 사전 제작 해설입니다. 새로 올린 사진을 분석한 결과가 아니에요.
           </p>
@@ -766,9 +855,11 @@ onBeforeUnmount(() => {
             <img
               :src="displayedImage"
               :alt="
-                resultMode === 'live'
-                  ? '문제 사진에서 생성한 AI 손글씨 해설'
-                  : '유리함수의 점근선과 그래프를 설명하는 사전 제작 손글씨 해설'
+                showingComposed
+                  ? '풀이 텍스트를 수희쌤 필체로 조합한 해설'
+                  : resultMode === 'live'
+                    ? '문제 사진에서 생성한 AI 손글씨 해설'
+                    : '유리함수의 점근선과 그래프를 설명하는 사전 제작 손글씨 해설'
               "
             />
           </button>
@@ -788,12 +879,18 @@ onBeforeUnmount(() => {
                   ? resultMode === 'live'
                     ? 'AI 해설 · 오류가 있을 수 있어요'
                     : '모의 API · 예제용 사전 제작 이미지'
-                  : '별도 모델 훈련 없이 만든 해설 시안'
+                  : '해설 시안'
             }}</span
             ><a
               v-if="displayedImage"
               :href="displayedImage"
-              :download="resultMode === 'live' ? '김수학_AI해설.png' : '김수학_모의해설.png'"
+              :download="
+                showingComposed
+                  ? '김수학_수희쌤필체.png'
+                  : resultMode === 'live'
+                    ? '김수학_AI해설.png'
+                    : '김수학_모의해설.png'
+              "
               ><el-icon><Download /></el-icon>이미지 저장</a
             >
           </div>
