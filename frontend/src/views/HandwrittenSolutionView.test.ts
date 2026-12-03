@@ -23,6 +23,8 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('@/api/solutionNotebook', () => ({ solutionNotebookAPI: api }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+const composer = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/handwritingComposer', () => ({ composeNotebookSolution: composer }))
 const revoke = vi.fn()
 function mountView() {
   return mount(HandwrittenSolutionView, {
@@ -50,6 +52,7 @@ async function choose(wrapper: ReturnType<typeof mountView>, file: File) {
 describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    composer.mockReset().mockResolvedValue({ ok: false })
     api.config.mockResolvedValue({
       enabled: false,
       mode: 'mock',
@@ -562,5 +565,93 @@ describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
       else Reflect.deleteProperty(HTMLImageElement.prototype, 'decode')
     }
     expect(api.liveRemove).toHaveBeenCalledWith('real-1')
+  })
+  async function compositionResult(state = 'SUCCEEDED', verified = true) {
+    api.config.mockResolvedValue({ enabled: true, mode: 'mock', fixture: 'rational-asymptote' })
+    api.read.mockResolvedValue({
+      id: 'read-compose',
+      mode: 'mock',
+      state: 'SUCCEEDED',
+      question: '가상 문제',
+    })
+    api.solve.mockResolvedValue({
+      id: 'compose',
+      mode: 'mock',
+      state,
+      question: '가상 문제',
+      solution: {
+        title: '계산',
+        steps: ['a=2, b=3이므로', 'a+b=5이다.'],
+        answer: '5',
+        diagram: '',
+      },
+      imageAvailable: verified,
+      verified,
+      message: '가상 결과',
+      expiresAt: new Date(Date.now() + 600000).toISOString(),
+    })
+    api.image.mockResolvedValue(new Blob(['server-original'], { type: 'image/png' }))
+    URL.createObjectURL = vi.fn((blob: Blob) =>
+      blob.size === 8 ? 'blob:composed' : 'blob:original',
+    )
+    const view = mountView()
+    await flushPromises()
+    await view.get('.mock-read-button').trigger('click')
+    await flushPromises()
+    return view
+  }
+  it('검토가 끝난 풀이를 실제 필체로 조합하고 기존 AI 이미지와 전환·저장할 수 있다', async () => {
+    composer.mockResolvedValue({
+      ok: true,
+      blob: new Blob(['composed'], { type: 'image/png' }),
+      usedFallbackFont: true,
+    })
+    const view = await compositionResult()
+    expect(composer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ answer: '5' }))
+    expect(view.get('.sample-image-button img').attributes('src')).toBe('blob:composed')
+    expect(view.get('.composition-notice').text()).toContain('일부 글자는 비슷한 손글씨')
+    expect(view.get('a[download]').attributes('download')).toBe('김수학_수희쌤필체.png')
+    await view.get('.handwriting-choices button:last-child').trigger('click')
+    expect(view.get('.sample-image-button img').attributes('src')).toBe('blob:original')
+    expect(view.get('a[download]').attributes('download')).toBe('김수학_모의해설.png')
+    expect(api.image).toHaveBeenCalledTimes(1)
+    expect(fetch).not.toHaveBeenCalled()
+    view.unmount()
+    expect(revoke).toHaveBeenCalledWith('blob:composed')
+    expect(revoke).toHaveBeenCalledWith('blob:original')
+  })
+  it('복잡한 수식의 조합 실패에는 기존 AI 이미지를 유지한다', async () => {
+    const view = await compositionResult()
+    expect(view.get('.sample-image-button img').attributes('src')).toBe('blob:original')
+    expect(view.text()).toContain('기존 AI 이미지로 보여드려요')
+    expect(view.find('.handwriting-choices').exists()).toBe(false)
+    view.unmount()
+  })
+  it('검증에 실패한 풀이를 필체로 조합해 우회 노출하지 않는다', async () => {
+    const view = await compositionResult('REVIEW_REQUIRED', false)
+    expect(composer).not.toHaveBeenCalled()
+    expect(view.find('a[download]').exists()).toBe(false)
+    expect(api.image).not.toHaveBeenCalled()
+    view.unmount()
+  })
+  it('새 사진 선택 후 늦게 끝난 필체 조합 결과는 표시하지 않는다', async () => {
+    let resolve!: (value: { ok: true; blob: Blob; usedFallbackFont: boolean }) => void
+    composer.mockImplementation(
+      () =>
+        new Promise((r) => {
+          resolve = r
+        }),
+    )
+    const view = await compositionResult()
+    await choose(view, new File(['new'], 'new.png', { type: 'image/png' }))
+    resolve({
+      ok: true,
+      blob: new Blob(['composed'], { type: 'image/png' }),
+      usedFallbackFont: false,
+    })
+    await flushPromises()
+    expect(view.find('.sample-image-button').exists()).toBe(false)
+    expect(URL.createObjectURL).not.toHaveBeenCalledWith(expect.objectContaining({ size: 8 }))
+    view.unmount()
   })
 })
