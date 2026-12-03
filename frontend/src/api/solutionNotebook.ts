@@ -39,6 +39,7 @@ export interface NotebookJob {
   question: string
   uncertainties: string[]
   solution: NotebookSolution | null
+  renderMode?: 'SERVER_IMAGE' | 'CLIENT_HANDWRITING' | 'NONE'
   imageAvailable: boolean
   verified: boolean
   message: string

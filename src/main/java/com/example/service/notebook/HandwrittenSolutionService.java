@@ -49,7 +49,7 @@ public class HandwrittenSolutionService {
     public synchronized LiveConfig configuration(Owner owner) {
         purge();
         String notice = preview ? "로컬 화면 검증용 가짜 응답입니다. 실제 사진 판독·유료 AI 호출은 하지 않습니다."
-                : "사진·문제·풀이와 필체 참고 2개를 OpenAI로 전송해 손글씨 해설을 만듭니다. 이름·얼굴·연락처 없이 한 문제만 담아주세요. AI 해설에는 오류가 있을 수 있어요.";
+                : "문제 사진과 문제·풀이 텍스트를 OpenAI로 전송해 읽고 검토합니다. 손글씨 이미지는 이 기기에서 조합합니다. 이름·얼굴·연락처 없이 한 문제만 담아주세요. AI 해설에는 오류가 있을 수 있어요.";
         if (!enabled) return new LiveConfig(false, false, false, "live", dailyLimit, 0, 10, "손글씨 풀이를 준비하고 있어요. 준비된 샘플을 먼저 볼 수 있습니다.", false);
         if (!validOwner(owner) || !ai.ready()) return new LiveConfig(true, false, preview, "live", dailyLimit, 0, 10, "지금은 풀이를 준비 중입니다. 잠시 후 다시 이용해주세요.", false);
         try {
@@ -87,32 +87,28 @@ public class HandwrittenSolutionService {
             synchronized (this) {if (!alive(job)) return; job.question = draft.question();}
             if (!stage(job, State.VERIFYING)) return;
             var mathReport = ai.verifyMathReport(job.photo, draft);
+            if (mathReport == null || mathReport.stage() != NotebookVerification.Stage.MATH)
+                mathReport = NotebookVerification.empty(NotebookVerification.Stage.MATH, NotebookVerification.Verdict.INVALID_RESPONSE);
             synchronized (this) {if (!alive(job)) return; job.verification = mathReport;}
             if (!mathReport.passed()) {
                 synchronized (this) {if (alive(job)) {job.state = State.FAILED; job.message = "문제와 풀이의 수학 검증을 통과하지 못했어요. 아래 검증 내용을 확인해주세요.";}}
                 return;
             }
-            synchronized (this) {if (!alive(job)) return; job.solution = draft.solution();}
-            if (!stage(job, State.RENDERING)) return;
-            byte[] image = ai.render(draft);
-            if (!stage(job, State.CHECKING_IMAGE)) {Arrays.fill(image, (byte)0); return;}
-            var imageReport = ai.verifyImageReport(image, draft);
-            boolean passed = imageReport.passed();
+            // Only verified math is released. Handwriting is composed in the client;
+            // no image-generation or image-verification AI requests are made here.
             synchronized (this) {
-                if (!alive(job)) {Arrays.fill(image, (byte)0); return;}
-                job.verification = imageReport;
-                job.verified = passed; job.image = passed ? image : null;
-                if (!passed) Arrays.fill(image, (byte)0);
-                job.state = passed ? State.SUCCEEDED : State.REVIEW_REQUIRED;
+                if (!alive(job)) return;
+                job.solution = draft.solution();
+                job.verified = false; // Legacy flag refers only to a server-verified image.
+                job.state = State.SUCCEEDED;
                 job.message = preview ? "로컬 검증용 가짜 결과입니다. 실제 사진을 분석한 해설이 아닙니다."
-                        : passed ? "손글씨 해설이 준비됐어요. AI 해설에는 오류가 있을 수 있으니 풀이와 답을 확인해주세요."
-                        : "손글씨 이미지가 검증을 통과하지 못해 풀이 텍스트를 제공합니다. 아래 검증 내용을 확인해주세요.";
+                        : "수학 검증을 통과한 풀이 텍스트입니다. AI 풀이에는 오류가 있을 수 있으니 확인해주세요.";
             }
         } catch (Exception e) {
             synchronized (this) {if (alive(job)) {
                 job.state = job.solution == null ? State.FAILED : State.REVIEW_REQUIRED;
                 job.message = job.solution == null ? "풀이를 완성하지 못했어요. 잠시 후 다시 이용해주세요."
-                        : "손글씨 이미지를 완성하지 못해 풀이 텍스트를 먼저 제공합니다.";
+                        : "풀이 처리 중 문제가 발생했어요. 검토한 텍스트가 있으면 먼저 제공합니다.";
             }}
         } finally {Arrays.fill(job.photo, (byte)0);}
     }
@@ -130,7 +126,7 @@ public class HandwrittenSolutionService {
     private synchronized boolean stage(Job j, State s) {if (!alive(j)) return false; j.state = s; return true;}
     private boolean alive(Job j) {return jobs.get(j.id) == j && clock.instant().isBefore(j.expiresAt);}
     private Job find(Owner o, String id) {purge(); var j = jobs.get(id); if (j == null || !j.owner.equals(o)) throw error(HttpStatus.NOT_FOUND, "작업이 없거나 접근할 수 없습니다. 만료됐다면 다시 시작해주세요."); return j;}
-    private JobView view(Job j) {return new JobView(j.id, Kind.SOLUTION, j.state, "live", j.question, List.of(), j.solution, j.verified && j.image != null, j.verified, j.message, j.expiresAt, j.verification);}
+    private JobView view(Job j) {return new JobView(j.id, Kind.SOLUTION, j.state, "live", j.question, List.of(), j.solution, j.verified && j.image != null, j.verified, j.message, j.expiresAt, j.verification, j.state == State.SUCCEEDED ? RenderMode.CLIENT_HANDWRITING : RenderMode.NONE);}
     private synchronized void purge() {var expired = jobs.values().stream().filter(j -> !clock.instant().isBefore(j.expiresAt)).toList(); for (var j : expired) {jobs.remove(j.id); clear(j);}}
     private void clear(Job j) {if (j.task != null) j.task.cancel(true); Arrays.fill(j.photo, (byte)0); if (j.image != null) Arrays.fill(j.image, (byte)0);}
     @PreDestroy public synchronized void close() {for (var j : jobs.values()) clear(j); jobs.clear(); workers.shutdownNow(); cleaner.shutdownNow();}
