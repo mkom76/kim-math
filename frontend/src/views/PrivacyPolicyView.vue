@@ -18,7 +18,7 @@ const contactLabel = computed(
         <div>
           <p class="eyebrow">킴매스 학생</p>
           <h1>개인정보처리방침</h1>
-          <p class="effective-date">최종 개정: 2026년 11월 12일</p>
+          <p class="effective-date">최종 개정: 2026년 12월 5일</p>
         </div>
       </header>
 
@@ -80,8 +80,10 @@ const contactLabel = computed(
           받기를 누르면 문제 사진과 판독한 문제·풀이 텍스트를 OpenAI API에 전송합니다. 계정 ID·소속
           학원·반·연락처를 별도 항목으로 전송하지 않지만 사진 안의 이름이나 얼굴은 포함될 수
           있으므로 촬영 전에 제외해주세요. 해당 자료는 문제 판독·풀이 작성·수학 검증에 사용됩니다.
-          손글씨 이미지는 이용자 기기에서 조합하며, 교사의 필체 참고나 조합 이미지는 OpenAI에
-          전송하지 않습니다. OpenAI는 API 자료를 기본적으로 모델 훈련에 사용하지 않으며, 악용 감시
+          운영 설정에 따라 손글씨 이미지를 이용자 기기에서 조합하거나, 검증된 풀이와 교사의 필체
+          참고 자료를 OpenAI API에 전송해 생성합니다. 이미지 생성 방식에서는 생성된 해설 이미지도
+          OpenAI API에 전송해 수식과 정답이 검증된 풀이와 일치하는지 확인합니다. OpenAI는 API 자료를
+          기본적으로 모델 훈련에 사용하지 않으며, 악용 감시
           기록은 통상 최대 30일 보관될 수 있습니다.
           <a
             href="https://developers.openai.com/api/docs/guides/your-data"

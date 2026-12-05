@@ -77,6 +77,7 @@ export interface NotebookLiveConfig {
   remainingToday: number
   dailyLimitReached: boolean
   personalDailyLimitExempt?: boolean
+  renderMode?: 'SERVER_IMAGE' | 'CLIENT_HANDWRITING'
   retentionMinutes: number
   notice: string
 }

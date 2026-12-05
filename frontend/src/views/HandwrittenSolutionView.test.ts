@@ -597,6 +597,7 @@ describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
     verified = true,
     direct = false,
     directReport: unknown = { stage: 'MATH', verdict: 'PASSED', issues: [] },
+    server = false,
   ) {
     api.config.mockResolvedValue({ enabled: true, mode: 'mock', fixture: 'rational-asymptote' })
     api.read.mockResolvedValue({
@@ -616,7 +617,7 @@ describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
         answer: '5',
         diagram: '',
       },
-      renderMode: direct ? 'CLIENT_HANDWRITING' : undefined,
+      renderMode: server ? 'SERVER_IMAGE' : direct ? 'CLIENT_HANDWRITING' : undefined,
       verification: direct ? directReport : undefined,
       imageAvailable: direct ? false : verified,
       verified: direct ? false : verified,
@@ -633,6 +634,19 @@ describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
     await flushPromises()
     return view
   }
+  it('검토된 서버 손글씨 이미지는 조각 조합으로 덮어쓰지 않는다', async () => {
+    composer.mockResolvedValue({
+      ok: true,
+      blob: new Blob(['composed'], { type: 'image/png' }),
+      usedFallbackFont: false,
+    })
+    const view = await compositionResult('SUCCEEDED', true, false, undefined, true)
+    expect(view.get('.sample-image-button img').attributes('src')).toBe('blob:original')
+    expect(composer).not.toHaveBeenCalled()
+    expect(view.find('.handwriting-choices').exists()).toBe(false)
+    expect(api.image).toHaveBeenCalledOnce()
+    view.unmount()
+  })
   it('검토가 끝난 풀이를 실제 필체로 조합하고 기존 AI 이미지와 전환·저장할 수 있다', async () => {
     composer.mockResolvedValue({
       ok: true,
