@@ -3,6 +3,7 @@ import { planHandwriting, composeNotebookSolution, missingHandwriting } from './
 import type { NotebookSolution } from '@/api/solutionNotebook'
 import setFixture from './__fixtures__/sets-notebook.json'
 import inkAtlas from '@/assets/handwriting/glyphs.json'
+import logicFixture from './__fixtures__/reverse-implication-notebook.json'
 
 const solution: NotebookSolution = {
   title: '값',
@@ -31,6 +32,49 @@ const availableSet: NotebookSolution = {
   })),
 }
 describe('일반 글꼴 없는 선생님 필기 조합', () => {
+  it('새로 쓴 글자가 오래된 단어 이미지에 가려지지 않는다', () => {
+    const fresh = Array.from('므동와된모q시')
+    const text =
+      'q의 분모가 0이므로 두 조건은 동시에 성립하지 않는다. A와 B가 모두 조건을 만족하면 된다.'
+    const input = { ...solution, steps: [text] }
+    expect(missingHandwriting(input)).toEqual([])
+    const plan = planHandwriting(input)
+    for (const glyph of fresh)
+      expect(
+        plan.marks.some((mark) => mark.text === glyph),
+        glyph,
+      ).toBe(true)
+    expect(
+      Object.keys(inkAtlas).filter(
+        (key) => key.length > 1 && fresh.some((glyph) => key.includes(glyph)),
+      ),
+    ).toEqual([])
+    expect(plan.marks.map((mark) => mark.text).join('')).toContain(text.replace(/\s/g, ''))
+  })
+  it('추가 필기로 새 명제 문제의 한글 설명·수식·두 경우를 빠짐없이 배치한다', () => {
+    const before = JSON.stringify(logicFixture)
+    expect(missingHandwriting(logicFixture as NotebookSolution)).toEqual([])
+    const plan = planHandwriting(logicFixture as NotebookSolution)
+    const text = plan.marks.map((mark) => mark.text).join('')
+    for (const paragraph of [logicFixture.title, ...logicFixture.steps])
+      expect(text).toContain(paragraph.replace(/\s/g, ''))
+    for (const drawing of logicFixture.drawings)
+      for (const label of drawing.labels) expect(text).toContain(label.text.replace(/\s/g, ''))
+    for (const glyph of Array.from('역구간참야까개'))
+      expect(
+        plan.marks.some((mark) => mark.text === glyph),
+        glyph,
+      ).toBe(true)
+    expect(plan.frames.map((frame) => frame.afterStep)).toEqual([4])
+    expect(
+      plan.marks
+        .filter((mark) => mark.answer)
+        .map((mark) => mark.text)
+        .join(''),
+    ).toBe('∴③18')
+    expect(plan.usedFallbackFont).toBe(false)
+    expect(JSON.stringify(logicFixture)).toBe(before)
+  })
   it('모든 신규·기존 조각이 같은 굵기·잡티 보정 단계를 거친다', () => {
     for (const [text, glyph] of Object.entries(inkAtlas)) {
       expect(glyph.inkVersion, text).toBe(1)

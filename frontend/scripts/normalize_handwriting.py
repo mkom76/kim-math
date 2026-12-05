@@ -121,6 +121,50 @@ def restroke(mask, stroke):
         d.ellipse((xx - radius, yy - radius, xx + radius, yy + radius), fill=255)
     return im.resize((mask.shape[1], mask.shape[0]), Image.Resampling.LANCZOS)
 
+def separated_strokes(mask, stroke):
+    """Keep narrow gaps and existing counters while thickening original strokes."""
+    corrected = restroke(mask, stroke)
+    alpha = np.asarray(corrected).copy()
+    parts = components(mask)
+    if len(parts) > 1:
+        distances = []
+        for part in parts:
+            region = np.zeros(mask.shape, dtype=bool)
+            for y, x in part:
+                region[y, x] = True
+            distances.append(distance(~region))
+        owners = np.argmin(np.stack(distances), axis=0) + 1
+        painted = alpha > 110
+        padded = np.pad(owners, 1)
+        ink = np.pad(painted, 1)
+        boundary = np.zeros(mask.shape, dtype=bool)
+        for dy, dx in ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)):
+            other = padded[1 + dy:1 + dy + mask.shape[0], 1 + dx:1 + dx + mask.shape[1]]
+            other_ink = ink[1 + dy:1 + dy + mask.shape[0], 1 + dx:1 + dx + mask.shape[1]]
+            boundary |= painted & other_ink & (owners != other)
+        alpha[boundary & ~mask] = 0
+    # Keep the interior of genuine letter counters at their original positions.
+    padded = np.pad(mask, 1)
+    for part in components(~padded):
+        if any(y == 0 or x == 0 or y == padded.shape[0] - 1 or x == padded.shape[1] - 1 for y, x in part):
+            continue
+        region = np.zeros(mask.shape, dtype=bool)
+        for y, x in part:
+            region[y - 1, x - 1] = True
+        depths = distance(region)
+        protected = region & (depths > stroke / 2)
+        if not protected.any():
+            protected = region & (depths == depths.max())
+        alpha[protected] = 0
+    # Keep narrow original paper channels open as the surrounding ink widens.
+    paper = skeleton(~mask)
+    padded_paper = np.pad(paper, 1)
+    channels = paper.copy()
+    for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        channels |= padded_paper[1 + dy:1 + dy + mask.shape[0], 1 + dx:1 + dx + mask.shape[1]]
+    alpha[channels & ~mask] = 0
+    return Image.fromarray(alpha)
+
 def prepare(text, glyph):
     """Normalize em size and ink width, guarding detached strokes and holes."""
     if glyph.get('inkVersion') == VERSION:
@@ -161,8 +205,11 @@ def prepare(text, glyph):
             used -= 0.4
             corrected = restroke(mask, used)
         if topology(np.asarray(corrected) > 110) != before_topology:
-            corrected = Image.fromarray(mask.astype('uint8') * 255)
-            used = 0
+            corrected = separated_strokes(mask, TARGET)
+            used = TARGET
+            if topology(np.asarray(corrected) > 110) != before_topology:
+                corrected = Image.fromarray(mask.astype('uint8') * 255)
+                used = 0
     after = np.asarray(corrected) > 110
     indexed = Image.fromarray(np.rint(np.asarray(corrected) / 17).astype('uint8')).convert('P')
     indexed.putpalette([16, 22, 30] * 256)

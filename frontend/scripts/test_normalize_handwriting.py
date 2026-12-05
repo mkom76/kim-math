@@ -50,5 +50,15 @@ class InkPreparationTest(unittest.TestCase):
         second, report = prepare('가', first)
         self.assertEqual(first, second)
         self.assertTrue(report['alreadyPrepared'])
+
+    def test_narrow_gaps_can_gain_ink_without_merging_strokes_or_closing_counter(self):
+        image = Image.new('L', (100, 120))
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((15, 25, 40, 80), outline=255, width=1)
+        draw.line((42, 20, 42, 100), fill=255, width=1)
+        prepared, report = prepare('역', asset(image))
+        self.assertEqual(topology(mask(prepared)), (2, 1))
+        self.assertTrue(report['topologyPreserved'])
+        self.assertGreater(width(mask(prepared)) / EM, 0.025)
 if __name__ == '__main__':
     unittest.main()
