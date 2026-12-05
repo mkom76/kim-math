@@ -40,6 +40,39 @@ interface Box {
   d: number
   marks: Mark[]
 }
+export interface HandwritingOptions {
+  highlight?: boolean
+  emphasis?: readonly { step: number; text: string }[]
+}
+interface HighlightBand {
+  x: number
+  y: number
+  w: number
+  h: number
+  step: number
+  text: string
+}
+
+function keyResults(solution: NotebookSolution) {
+  const results: { step: number; text: string }[] = []
+  let definition: { step: number; text: string } | undefined
+  let value: { step: number; text: string } | undefined
+  solution.steps.slice(0, -1).forEach((text, index) => {
+    const formula = /(?:따라서|즉|그러므로)\s+([^가-힣]+?)(?:이다)?[.!]?\s*$/u
+      .exec(text)?.[1]
+      ?.trim()
+    if (!definition && formula && formula.length <= 120 && /[=≤≥⇒]/u.test(formula))
+      definition = { step: index + 1, text: formula }
+    const scalar = /(?:^|[,;]\s*)([A-Za-z]\s*=\s*-?\d+(?:\.\d+)?)(?:이다)?[.!]?\s*$/u.exec(
+      text,
+    )?.[1]
+    if (scalar) value = { step: index + 1, text: scalar }
+  })
+  if (definition) results.push(definition)
+  if (value && (value.step !== definition?.step || value.text !== definition.text))
+    results.push(value)
+  return results
+}
 type Measure = (text: string, em: number) => number
 const symbols: Record<string, string> = {
   le: '≤',
@@ -346,6 +379,7 @@ export function planHandwriting(
   measure: Measure = () => {
     throw new Error('font-rendering-disabled')
   },
+  options: HandwritingOptions = {},
 ) {
   if (
     !solution ||
@@ -374,12 +408,16 @@ export function planHandwriting(
     pad = 48,
     maxWidth = width - pad * 2,
     marks: Mark[] = [],
+    highlights: HighlightBand[] = [],
     shapes: NotebookDrawing['shapes'] = [],
     frames: { afterStep: number; x: number; y: number; width: number; height: number }[] = []
   let y = 48,
     lines = 0
+  const emphasis = (options.emphasis ?? keyResults(solution)).slice(0, 4)
   // Preserve every proof step in order. Drawing descriptions are replaced only by their exact geometry.
   sections.forEach(({ text: section, step }, index) => {
+    const sectionStart = marks.length
+    const sectionLines: { start: number; end: number }[] = []
     for (const line of section.replace(/\r/g, '').split('\n')) {
       const parsed = parseHandwriting(line)
       if (parsed.type !== 'row') return fail()
@@ -398,9 +436,11 @@ export function planHandwriting(
         if (!row.length) return
         const b = layout({ type: 'row', children: row }, em, measure)
         y += b.a
+        const start = marks.length
         marks.push(
           ...shifted(b, pad, y).map((m) => ({ ...m, answer: index === sections.length - 1 })),
         )
+        sectionLines.push({ start, end: marks.length })
         y += b.d + em * 0.55
         row = []
         lines++
@@ -426,6 +466,58 @@ export function planHandwriting(
       }
       flush()
     }
+    if (options.highlight !== false) {
+      const ranges: { start: number; end: number; text: string }[] = []
+      if (step === -1)
+        ranges.push({ start: sectionStart, end: marks.length, text: solution.answer })
+      else if (step > 0) {
+        for (const selected of emphasis.filter((item) => item.step === step)) {
+          if (
+            typeof selected.text !== 'string' ||
+            !selected.text.trim() ||
+            selected.text.length > 120
+          )
+            continue
+          // Match whole laid-out glyphs; never guess a cut through a word or fraction.
+          let target: string[]
+          try {
+            target = layout(parseHandwriting(selected.text), em, measure).marks.map((m) => m.text)
+          } catch {
+            continue
+          }
+          if (!target.length) continue
+          for (let at = sectionStart; at + target.length <= marks.length; at++) {
+            if (target.every((text, i) => marks[at + i]!.text === text)) {
+              ranges.push({ start: at, end: at + target.length, text: selected.text })
+              break
+            }
+          }
+        }
+      }
+      for (const range of ranges) {
+        for (const line of sectionLines) {
+          const selected = marks.slice(
+            Math.max(range.start, line.start),
+            Math.min(range.end, line.end),
+          )
+          if (!selected.length || range.end <= line.start || range.start >= line.end) continue
+          const left = Math.min(...selected.map((m) => m.x))
+          const right = Math.max(...selected.map((m) => m.x + m.w))
+          const top = Math.min(...selected.map((m) => m.y))
+          const bottom = Math.max(...selected.map((m) => m.y + m.h))
+          const x = Math.max(8, left - em * 0.13)
+          const bandY = top + Math.min((bottom - top) * 0.18, em * 0.14)
+          highlights.push({
+            x,
+            y: bandY,
+            w: Math.min(width - 8, right + em * 0.13) - x,
+            h: bottom - bandY + em * 0.08,
+            step,
+            text: range.text,
+          })
+        }
+      }
+    }
     y += em * 0.25
     if (step > 0) {
       for (const drawing of drawings.filter((d) => d.afterStep === step)) {
@@ -448,7 +540,7 @@ export function planHandwriting(
   if (frames.length !== drawings.length) return fail()
   const height = Math.ceil(y + 32)
   if (!marks.length || lines > 100 || width * height * 2.25 > 6_000_000) return fail()
-  return { width, height, marks, shapes, frames, usedFallbackFont: false as const }
+  return { width, height, marks, shapes, frames, highlights, usedFallbackFont: false as const }
 }
 
 function planDrawing(drawing: NotebookDrawing, steps: number, measure: Measure) {
@@ -543,6 +635,7 @@ export type HandwritingResult =
   | { ok: false; missingGlyphs?: string[] }
 export async function composeNotebookSolution(
   solution: NotebookSolution,
+  options: HandwritingOptions = {},
 ): Promise<HandwritingResult> {
   try {
     const missing = missingHandwriting(solution)
@@ -550,13 +643,16 @@ export async function composeNotebookSolution(
     const canvas = document.createElement('canvas'),
       ctx = canvas.getContext('2d')
     if (!ctx) return { ok: false }
-    const plan = planHandwriting(solution)
+    const plan = planHandwriting(solution, undefined, options)
     const source = await images()
     canvas.width = Math.ceil(plan.width * 1.5)
     canvas.height = Math.ceil(plan.height * 1.5)
     ctx.scale(1.5, 1.5)
     ctx.fillStyle = '#fff'
     ctx.fillRect(0, 0, plan.width, plan.height)
+    // Paint translucent marker ink behind all handwriting and fixed math geometry.
+    ctx.fillStyle = 'rgba(255, 229, 70, 0.52)'
+    for (const band of plan.highlights) ctx.fillRect(band.x, band.y, band.w, band.h)
     ctx.strokeStyle = '#10161e'
     ctx.lineWidth = 1.8
     ctx.lineCap = 'round'

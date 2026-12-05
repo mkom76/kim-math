@@ -33,6 +33,49 @@ const availableSet: NotebookSolution = {
   })),
 }
 describe('일반 글꼴 없는 선생님 필기 조합', () => {
+  it('핵심 함수식·매개변수·정답만 강조하고 필기와 수식 배치는 보존한다', () => {
+    const input = rationalFixture as NotebookSolution
+    const before = JSON.stringify(input)
+    const plain = planHandwriting(input, undefined, { highlight: false })
+    const highlighted = planHandwriting(input)
+    expect(highlighted.marks).toEqual(plain.marks)
+    expect(highlighted.shapes).toEqual(plain.shapes)
+    expect([highlighted.width, highlighted.height]).toEqual([plain.width, plain.height])
+    expect(plain.highlights).toEqual([])
+    expect(highlighted.highlights.map((band) => band.text)).toEqual([
+      'f(x)=7+\\frac{k}{x-3}',
+      'k=16',
+      '② -1',
+    ])
+    expect(
+      highlighted.highlights.every(
+        (band) =>
+          band.w > 0 &&
+          band.h > 0 &&
+          band.x >= 0 &&
+          band.y >= 0 &&
+          band.x + band.w <= highlighted.width &&
+          band.y + band.h <= highlighted.height,
+      ),
+    ).toBe(true)
+    expect(JSON.stringify(input)).toBe(before)
+  })
+  it('줄바꿈된 긴 수식의 형광펜도 각 줄 안에서 나누고 그림은 건드리지 않는다', () => {
+    const expression = 'x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1'
+    const input = { ...solution, steps: [expression] }
+    const plan = planHandwriting(input, undefined, { emphasis: [{ step: 1, text: expression }] })
+    const bands = plan.highlights.filter((band) => band.step === 1)
+    expect(bands.length).toBeGreaterThan(1)
+    expect(new Set(bands.map((band) => band.y)).size).toBe(bands.length)
+    expect(bands.every((band) => band.x >= 0 && band.x + band.w <= plan.width)).toBe(true)
+    const set = planHandwriting(setFixture as NotebookSolution)
+    expect(
+      set.highlights.every(
+        (band) =>
+          !set.frames.some((frame) => band.y < frame.y + frame.height && band.y + band.h > frame.y),
+      ),
+    ).toBe(true)
+  })
   it('새 단어 필기로 유리함수 해설의 문장·분수·정답을 빠짐없이 조합한다', () => {
     const before = JSON.stringify(rationalFixture)
     expect(missingHandwriting(rationalFixture as NotebookSolution)).toEqual([])
