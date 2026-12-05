@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { planHandwriting, composeNotebookSolution, missingHandwriting } from './handwritingComposer'
 import type { NotebookSolution } from '@/api/solutionNotebook'
 import setFixture from './__fixtures__/sets-notebook.json'
+import inkAtlas from '@/assets/handwriting/glyphs.json'
 
 const solution: NotebookSolution = {
   title: '값',
@@ -30,6 +31,14 @@ const availableSet: NotebookSolution = {
   })),
 }
 describe('일반 글꼴 없는 선생님 필기 조합', () => {
+  it('모든 신규·기존 조각이 같은 굵기·잡티 보정 단계를 거친다', () => {
+    for (const [text, glyph] of Object.entries(inkAtlas)) {
+      expect(glyph.inkVersion, text).toBe(1)
+      expect(glyph.src, text).toMatch(/^data:image\/png;base64,/)
+      expect(glyph.padX, text).toBeGreaterThan(0)
+      expect(glyph.padY, text).toBeGreaterThan(0)
+    }
+  })
   it('부족한 글자를 일반 글꼴로 채우지 않고 정확한 목록을 반환한다', async () => {
     const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     try {

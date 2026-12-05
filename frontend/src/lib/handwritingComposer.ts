@@ -11,6 +11,7 @@ interface Glyph {
   padX: number
   padY: number
   kind?: string
+  inkVersion: number
 }
 const glyphs: Record<string, Glyph> = { ...atlas }
 glyphs['−'] = glyphs['-']!
@@ -515,6 +516,9 @@ function planDrawing(drawing: NotebookDrawing, steps: number, measure: Measure) 
 
 let loaded: Promise<Record<string, HTMLImageElement>> | undefined
 function images() {
+  // New crops must use the same ink preparation as the rest of the atlas.
+  if (Object.values(glyphs).some((glyph) => glyph.inkVersion !== 1))
+    return Promise.reject(new Error('unprepared-handwriting'))
   loaded ??= Promise.all(
     Object.entries(glyphs).map(async ([key, glyph]) => {
       const image = new Image()
@@ -587,10 +591,15 @@ export async function composeNotebookSolution(
     }
     for (const mark of plan.marks) {
       ctx.fillStyle = mark.answer ? '#c7353d' : '#10161e'
+      if (mark.text === 'bar') {
+        const h = mark.em * 0.0444
+        ctx.fillRect(mark.x, mark.y + (mark.h - h) / 2, mark.w, h)
+        continue
+      }
       const vector = !glyphs[mark.text] ? mathStrokes[mark.text] : undefined
       if (vector) {
         ctx.strokeStyle = ctx.fillStyle
-        ctx.lineWidth = Math.max(0.8, mark.em * 0.035)
+        ctx.lineWidth = Math.max(0.8, mark.em * 0.0444)
         for (const stroke of vector.strokes) {
           ctx.beginPath()
           stroke.forEach(([x, y], i) => {

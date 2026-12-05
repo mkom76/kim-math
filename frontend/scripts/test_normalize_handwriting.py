@@ -1,0 +1,54 @@
+"""Ink geometry regressions; fixtures are simple shapes, never font glyphs."""
+import unittest, io, base64
+from PIL import Image, ImageDraw
+from normalize_handwriting import prepare, topology, width, EM
+import numpy as np
+
+def asset(image):
+    rgba = Image.new('RGBA', image.size, (16, 22, 30, 0))
+    rgba.putalpha(image)
+    b = io.BytesIO()
+    rgba.save(b, format='PNG')
+    return {'src': 'data:image/png;base64,' + base64.b64encode(b.getvalue()).decode(), 'w': image.width, 'h': image.height, 'height': 0.84, 'baseline': 0.79, 'padX': 0, 'padY': 0, 'kind': 'hangul'}
+
+def mask(glyph):
+    return np.asarray(Image.open(io.BytesIO(base64.b64decode(glyph['src'].split(',')[1]))).convert('RGBA').getchannel('A')) > 110
+
+class InkPreparationTest(unittest.TestCase):
+
+    def test_different_pen_widths_converge_without_losing_the_stroke(self):
+        widths = []
+        for stroke in (3, 14):
+            image = Image.new('L', (90, 120))
+            d = ImageDraw.Draw(image)
+            d.line((45, 12, 45, 108), fill=255, width=stroke)
+            prepared, report = prepare('가', asset(image))
+            widths.append(width(mask(prepared)) / EM)
+            self.assertTrue(report['topologyPreserved'])
+            self.assertEqual(topology(mask(prepared)), (1, 0))
+        self.assertLess(abs(widths[0] - widths[1]), 0.008)
+        for value in widths:
+            self.assertAlmostEqual(value, 0.0444, delta=0.008)
+
+    def test_speck_is_removed_but_detached_dot_bottom_stroke_and_hole_survive(self):
+        image = Image.new('L', (120, 120))
+        d = ImageDraw.Draw(image)
+        d.ellipse((20, 28, 55, 63), outline=255, width=4)
+        d.ellipse((34, 9, 40, 15), fill=255)
+        d.line((80, 15, 80, 90), fill=255, width=4)
+        d.line((23, 87, 60, 87), fill=255, width=4)
+        d.point((1, 110), fill=255)
+        prepared, report = prepare('히', asset(image))
+        self.assertEqual(report['removedComponents'], 1)
+        self.assertEqual(topology(mask(prepared)), (4, 1))
+        self.assertTrue(report['topologyPreserved'])
+
+    def test_prepared_assets_are_not_processed_twice(self):
+        image = Image.new('L', (40, 100))
+        ImageDraw.Draw(image).line((20, 8, 20, 92), fill=255, width=4)
+        first, _ = prepare('가', asset(image))
+        second, report = prepare('가', first)
+        self.assertEqual(first, second)
+        self.assertTrue(report['alreadyPrepared'])
+if __name__ == '__main__':
+    unittest.main()
