@@ -62,7 +62,7 @@ public class HandwrittenSolutionService {
         boolean exempt = validOwner(owner) && dailyLimitExempt.test(owner);
         String notice = preview ? "로컬 화면 검증용 가짜 응답입니다. 실제 사진 판독·유료 AI 호출은 하지 않습니다."
                 : serverImages
-                    ? "문제 사진과 문제·풀이 텍스트를 OpenAI로 전송해 읽고 검토합니다. 검증된 풀이와 선생님 필체 참고 자료로 이미지를 만들고, 생성 이미지의 수식을 다시 검토합니다. 이름·얼굴·연락처 없이 한 문제만 담아주세요. AI 해설에는 오류가 있을 수 있어요."
+                    ? "문제 사진과 문제·풀이 텍스트를 OpenAI로 전송해 읽고 검토합니다. 검증된 풀이와 선생님 필체 참고 자료로 이미지를 만들고, 생성 이미지의 수식과 그림을 다시 검토합니다. 이름·얼굴·연락처 없이 한 문제만 담아주세요. AI 해설에는 오류가 있을 수 있어요."
                     : "문제 사진과 문제·풀이 텍스트를 OpenAI로 전송해 읽고 검토합니다. 손글씨 이미지는 이 기기에서 조합합니다. 이름·얼굴·연락처 없이 한 문제만 담아주세요. AI 해설에는 오류가 있을 수 있어요.";
         RenderMode renderMode = serverImages ? RenderMode.SERVER_IMAGE : RenderMode.CLIENT_HANDWRITING;
         if (!enabled) return new LiveConfig(false, false, false, "live", dailyLimit, 0, 10, "손글씨 풀이를 준비하고 있어요. 준비된 샘플을 먼저 볼 수 있습니다.", false, exempt, renderMode);
@@ -152,7 +152,7 @@ public class HandwrittenSolutionService {
                 job.image = candidate.clone();
                 job.verified = true;
                 job.state = State.SUCCEEDED;
-                job.message = "선생님 필체를 참고한 손글씨 해설입니다. 생성 이미지의 수식을 검토했지만 AI 해설에는 오류가 있을 수 있어요.";
+                job.message = "선생님 필체를 참고한 손글씨 해설입니다. 생성 이미지의 수식과 그림을 검토했지만 AI 해설에는 오류가 있을 수 있어요.";
             }
         } finally {if (candidate != null) Arrays.fill(candidate, (byte)0);}
     }
