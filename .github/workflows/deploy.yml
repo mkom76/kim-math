@@ -15,6 +15,10 @@ on:
           - notebook-prepare
           - notebook-activate
           - notebook-verify
+          - notebook-style-prepare
+          - notebook-style-activate
+          - notebook-style-verify
+          - notebook-style-disable
           - homework-pdf-preflight
           - homework-pdf-migrate
           - homework-pdf-activate
@@ -118,6 +122,7 @@ jobs:
       NOTEBOOK_REF1_A: ${{ secrets.NOTEBOOK_TRANSFER_REF1_A }}
       NOTEBOOK_REF1_B: ${{ secrets.NOTEBOOK_TRANSFER_REF1_B }}
       NOTEBOOK_REF2: ${{ secrets.NOTEBOOK_TRANSFER_REF2 }}
+      NOTEBOOK_REF3: ${{ secrets.NOTEBOOK_TRANSFER_REF3 }}
     steps:
       - uses: actions/checkout@v4
       - name: Validate expected revision and prepare operation script
@@ -143,7 +148,7 @@ jobs:
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           command_timeout: 3m
-          envs: NOTEBOOK_OPERATION,NOTEBOOK_EXPECTED_SERVER_SHA,NOTEBOOK_SOURCE_SHA,NOTEBOOK_REF1_A,NOTEBOOK_REF1_B,NOTEBOOK_REF2
+          envs: NOTEBOOK_OPERATION,NOTEBOOK_EXPECTED_SERVER_SHA,NOTEBOOK_SOURCE_SHA,NOTEBOOK_REF1_A,NOTEBOOK_REF1_B,NOTEBOOK_REF2,NOTEBOOK_REF3
           script: ${{ steps.notebook-script.outputs.script }}
 
   homework-pdf-operations:
