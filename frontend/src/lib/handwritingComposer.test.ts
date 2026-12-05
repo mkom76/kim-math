@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { parseHandwriting, planHandwriting, composeNotebookSolution } from './handwritingComposer'
 import type { NotebookSolution } from '@/api/solutionNotebook'
+import setFixture from './__fixtures__/sets-notebook.json'
 
 const measure = (text: string, em: number) => Array.from(text).length * em * 0.7
 const solution: NotebookSolution = {
@@ -10,6 +11,67 @@ const solution: NotebookSolution = {
   diagram: '',
 }
 describe('Q&A 실제 필체 조합과 손글씨 보완 글꼴', () => {
+  it('집합 문제의 모든 증명·정답과 두 그림의 정확한 라벨을 손실 없이 고정한다', () => {
+    const s = setFixture as NotebookSolution
+    const plan = planHandwriting(s, measure)
+    expect(plan.frames.map((frame) => frame.afterStep)).toEqual([3, 6])
+    expect(plan.shapes.map((shape) => shape.kind)).toEqual([
+      'arrow',
+      'arrow',
+      'arrow',
+      'ellipse',
+      'ellipse',
+    ])
+    // Every proof section remains contiguous and in order, including both upper bounds and the witness.
+    const text = plan.marks.map((mark) => mark.text).join('')
+    for (const step of s.steps) expect(text).toContain(step.replace(/\s/g, ''))
+    expect(
+      plan.marks
+        .filter((mark) => mark.answer)
+        .map((mark) => mark.text)
+        .join(''),
+    ).toBe('답:12')
+    expect(text).toContain('10→4')
+    expect(text).not.toContain('4→4')
+    const drawingMarks = plan.frames.map((frame) =>
+      plan.marks
+        .filter((mark) => mark.y >= frame.y && mark.y + mark.h <= frame.y + frame.height)
+        .map((mark) => mark.text)
+        .join(''),
+    )
+    expect(drawingMarks[0]).toContain('4710234') // Source 4,7,10 followed by destinations 2,3,4.
+    expect(drawingMarks[1]).toContain('6,87,103,4,5')
+    for (const [index, label] of s.drawings![0]!.labels.entries()) {
+      expect(drawingMarks[0]).toContain(label.text.replace(/\s/g, ''))
+      expect(index).toBeLessThan(7)
+    }
+    expect(
+      plan.marks.every(
+        (mark) =>
+          mark.x >= 0 &&
+          mark.y >= 0 &&
+          mark.x + mark.w <= plan.width &&
+          mark.y + mark.h <= plan.height,
+      ),
+    ).toBe(true)
+    expect(plan.marks.some((mark) => !mark.native && /[0-9]/.test(mark.text))).toBe(true)
+  })
+  it('그림도 반복 렌더링해도 숫자·화살표·배치가 달라지지 않는다', () => {
+    expect(planHandwriting(setFixture as NotebookSolution, measure)).toEqual(
+      planHandwriting(setFixture as NotebookSolution, measure),
+    )
+  })
+  it.each(['outside', 'unknown', 'overlap', 'missing-step'])(
+    '잘못된 그림을 삭제하거나 추측해 고치지 않는다: %s',
+    (caseName) => {
+      const s = structuredClone(setFixture) as NotebookSolution
+      if (caseName === 'outside') s.drawings![0]!.shapes[0]!.x2 = 999
+      if (caseName === 'unknown') Object.assign(s.drawings![0]!.shapes[0]!, { kind: 'svg' })
+      if (caseName === 'overlap') s.drawings![0]!.labels.push({ ...s.drawings![0]!.labels[0]! })
+      if (caseName === 'missing-step') s.drawings![0]!.afterStep = 99
+      expect(() => planHandwriting(s, measure)).toThrow()
+    },
+  )
   it('제목·모든 단계·그림 설명·정답을 순서대로 빠짐없이 배치한다', () => {
     const s = { ...solution, diagram: '그림 설명도 보존' }
     const plan = planHandwriting(s, measure)

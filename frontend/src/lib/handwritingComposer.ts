@@ -1,6 +1,6 @@
 import atlas from '@/assets/handwriting/glyphs.json'
 import supplementUrl from '@/assets/handwriting/km-handwriting-supplement.woff2?url'
-import type { NotebookSolution } from '@/api/solutionNotebook'
+import type { NotebookDrawing, NotebookSolution } from '@/api/solutionNotebook'
 
 interface Glyph {
   src: string
@@ -60,6 +60,12 @@ const symbols: Record<string, string> = {
   gamma: 'γ',
   theta: 'θ',
   pi: 'π',
+  cap: '∩',
+  cup: '∪',
+  subset: '⊂',
+  subseteq: '⊆',
+  emptyset: '∅',
+  setminus: '−',
 }
 const phrases = Object.keys(glyphs)
   .filter((key) => glyphs[key]?.kind === 'phrase')
@@ -308,21 +314,26 @@ export function planHandwriting(solution: NotebookSolution, measure: Measure) {
     solution.steps.some((step) => typeof step !== 'string')
   )
     return fail()
+  const drawings = solution.drawings ?? []
+  if (!Array.isArray(drawings) || drawings.length > 3) return fail()
   const sections = [
-    solution.title,
-    ...solution.steps,
-    solution.diagram || '',
-    `답: ${solution.answer}`,
-  ].filter((text) => text.trim())
-  if (sections.join('\n').length > 12000) return fail()
+    { text: solution.title, step: 0 },
+    ...solution.steps.map((text, i) => ({ text, step: i + 1 })),
+    { text: drawings.length ? '' : solution.diagram || '', step: 0 },
+    { text: `답: ${solution.answer}`, step: -1 },
+  ].filter(({ text }) => text.trim())
+  if (sections.map((s) => s.text).join('\n').length > 12000) return fail()
   const width = 960,
-    em = 44,
+    em = drawings.length ? 36 : 44,
     pad = 48,
     maxWidth = width - pad * 2,
-    marks: Mark[] = []
+    marks: Mark[] = [],
+    shapes: NotebookDrawing['shapes'] = [],
+    frames: { afterStep: number; x: number; y: number; width: number; height: number }[] = []
   let y = 48,
     lines = 0
-  sections.forEach((section, index) => {
+  // Preserve every proof step in order. Drawing descriptions are replaced only by their exact geometry.
+  sections.forEach(({ text: section, step }, index) => {
     for (const line of section.replace(/\r/g, '').split('\n')) {
       const parsed = parseHandwriting(line)
       if (parsed.type !== 'row') return fail()
@@ -370,10 +381,91 @@ export function planHandwriting(solution: NotebookSolution, measure: Measure) {
       flush()
     }
     y += em * 0.25
+    if (step > 0) {
+      for (const drawing of drawings.filter((d) => d.afterStep === step)) {
+        const panel = planDrawing(drawing, solution.steps.length, measure)
+        frames.push({ afterStep: step, x: pad, y, width: maxWidth, height: drawing.height })
+        marks.push(...panel.marks.map((mark) => ({ ...mark, x: mark.x + pad, y: mark.y + y })))
+        shapes.push(
+          ...panel.shapes.map((shape) => ({
+            ...shape,
+            x1: shape.x1 + pad,
+            x2: shape.x2 + pad,
+            y1: shape.y1 + y,
+            y2: shape.y2 + y,
+          })),
+        )
+        y += drawing.height + em * 0.5
+      }
+    }
   })
+  if (frames.length !== drawings.length) return fail()
   const height = Math.ceil(y + 32)
   if (!marks.length || lines > 100 || width * height * 2.25 > 6_000_000) return fail()
-  return { width, height, marks, usedFallbackFont: marks.some((m) => m.native) }
+  return { width, height, marks, shapes, frames, usedFallbackFont: marks.some((m) => m.native) }
+}
+
+function planDrawing(drawing: NotebookDrawing, steps: number, measure: Measure) {
+  const inside = (x: number, y: number) =>
+    Number.isFinite(x) &&
+    Number.isFinite(y) &&
+    x >= 24 &&
+    x <= 840 &&
+    y >= 24 &&
+    y <= drawing.height - 24
+  if (
+    !Number.isInteger(drawing.afterStep) ||
+    drawing.afterStep < 1 ||
+    drawing.afterStep > steps ||
+    !Number.isInteger(drawing.height) ||
+    drawing.height < 120 ||
+    drawing.height > 600 ||
+    !Array.isArray(drawing.shapes) ||
+    !drawing.shapes.length ||
+    drawing.shapes.length > 40 ||
+    !Array.isArray(drawing.labels) ||
+    !drawing.labels.length ||
+    drawing.labels.length > 40
+  )
+    return fail()
+  for (const shape of drawing.shapes) {
+    if (
+      !['ellipse', 'line', 'arrow'].includes(shape.kind) ||
+      !inside(shape.x1, shape.y1) ||
+      !inside(shape.x2, shape.y2) ||
+      (shape.x1 === shape.x2 && shape.y1 === shape.y2) ||
+      (shape.kind === 'ellipse' && (shape.x2 - shape.x1 < 32 || shape.y2 - shape.y1 < 32))
+    )
+      return fail()
+  }
+  const marks: Mark[] = [],
+    rectangles: { x: number; y: number; w: number; h: number }[] = []
+  for (const label of drawing.labels) {
+    if (
+      typeof label.text !== 'string' ||
+      !label.text.trim() ||
+      label.text.length > 120 ||
+      /[\u0000-\u001f]/u.test(label.text) ||
+      !inside(label.x, label.y)
+    )
+      return fail()
+    const box = layout(parseHandwriting(label.text), 30, measure)
+    if (label.x + box.w > 852 || label.y + box.a + box.d > drawing.height - 8) return fail()
+    const rect = { x: label.x, y: label.y, w: box.w, h: box.a + box.d }
+    if (
+      rectangles.some(
+        (other) =>
+          rect.x < other.x + other.w + 4 &&
+          rect.x + rect.w + 4 > other.x &&
+          rect.y < other.y + other.h + 4 &&
+          rect.y + rect.h + 4 > other.y,
+      )
+    )
+      return fail()
+    rectangles.push(rect)
+    marks.push(...shifted(box, label.x, label.y + box.a))
+  }
+  return { marks, shapes: drawing.shapes }
 }
 
 let loadedFont: Promise<void> | undefined
@@ -431,6 +523,38 @@ export async function composeNotebookSolution(
     ctx.scale(1.5, 1.5)
     ctx.fillStyle = '#fff'
     ctx.fillRect(0, 0, plan.width, plan.height)
+    ctx.strokeStyle = '#10161e'
+    ctx.lineWidth = 1.8
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    for (const shape of plan.shapes) {
+      ctx.beginPath()
+      if (shape.kind === 'ellipse') {
+        ctx.ellipse(
+          (shape.x1 + shape.x2) / 2,
+          (shape.y1 + shape.y2) / 2,
+          (shape.x2 - shape.x1) / 2,
+          (shape.y2 - shape.y1) / 2,
+          0,
+          0,
+          Math.PI * 2,
+        )
+      } else {
+        ctx.moveTo(shape.x1, shape.y1)
+        ctx.lineTo(shape.x2, shape.y2)
+        if (shape.kind === 'arrow') {
+          const angle = Math.atan2(shape.y2 - shape.y1, shape.x2 - shape.x1)
+          for (const offset of [-0.45, 0.45]) {
+            ctx.moveTo(shape.x2, shape.y2)
+            ctx.lineTo(
+              shape.x2 - 12 * Math.cos(angle + offset),
+              shape.y2 - 12 * Math.sin(angle + offset),
+            )
+          }
+        }
+      }
+      ctx.stroke()
+    }
     for (const mark of plan.marks) {
       ctx.fillStyle = mark.answer ? '#c7353d' : '#10161e'
       if (mark.native) {

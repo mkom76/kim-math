@@ -15,7 +15,14 @@ public final class NotebookTypes {
     public record Owner(String role, Long userId, Long academyId, Long classId, String sessionId, String effectiveRole) {}
     public record ReadRequest(String fixture, Scenario scenario) {}
     public record SolveRequest(String readJobId, String question, boolean confirmed, String grade, String depth, Scenario scenario) {}
-    public record Solution(String title, List<String> steps, String answer, String diagram) {}
+    public record DrawingShape(String kind, double x1, double y1, double x2, double y2) {}
+    public record DrawingLabel(String text, double x, double y) {}
+    public record Drawing(int afterStep, int height, List<DrawingShape> shapes, List<DrawingLabel> labels) {}
+    public record Solution(String title, List<String> steps, String answer, String diagram, List<Drawing> drawings) {
+        public Solution(String title, List<String> steps, String answer, String diagram) {
+            this(title, steps, answer, diagram, null);
+        }
+    }
     public record JobView(String id, Kind kind, State state, String mode, String question,
                           List<String> uncertainties, Solution solution, boolean imageAvailable,
                           boolean verified, String message, Instant expiresAt, NotebookVerification.Report verification, RenderMode renderMode) {

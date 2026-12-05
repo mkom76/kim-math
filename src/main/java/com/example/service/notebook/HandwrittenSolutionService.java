@@ -21,6 +21,7 @@ public class HandwrittenSolutionService {
     private final NotebookPhotoAi ai;
     private final boolean enabled, preview;
     private boolean serverImages;
+    private boolean codeHandwriting;
     private final int dailyLimit;
     private final Clock clock;
     private final NotebookUsageLedger ledger;
@@ -44,10 +45,11 @@ public class HandwrittenSolutionService {
                 env.getProperty("app.solution-notebook.live.daily-limit", Integer.class, 3),
                 env.getProperty("app.solution-notebook.live.global-daily-limit", Integer.class, 20),
                 env.getProperty("app.solution-notebook.live.global-monthly-limit", Integer.class, 200), Clock.systemUTC());
-        String renderMode = env.getProperty("app.solution-notebook.live.render-mode", "client-handwriting");
-        if (!Set.of("client-handwriting", "server-image").contains(renderMode))
+        String renderMode = env.getProperty("app.solution-notebook.live.render-mode", "code-handwriting");
+        if (!Set.of("client-handwriting", "server-image", "code-handwriting").contains(renderMode))
             throw new IllegalArgumentException("Invalid notebook render mode");
         this.serverImages = "server-image".equals(renderMode) && !preview;
+        this.codeHandwriting = "code-handwriting".equals(renderMode) && !preview;
     }
     HandwrittenSolutionService(NotebookPhotoAi ai, ObjectMapper mapper, boolean enabled, boolean preview,
                                String usageDir, int dailyLimit, int globalDaily, int globalMonthly, Clock clock) {
@@ -113,6 +115,22 @@ public class HandwrittenSolutionService {
                 if (!alive(job)) return;
                 job.solution = draft.solution();
                 job.verified = false; // Legacy flag refers only to a server-verified image.
+            }
+            if (codeHandwriting) {
+                NotebookDrawing.validate(draft.solution());
+                if (NotebookDiagramPolicy.requiresDrawing(draft)
+                        && (draft.solution().drawings() == null || draft.solution().drawings().isEmpty())) {
+                    synchronized (this) {
+                        if (!alive(job)) return;
+                        job.state = State.REVIEW_REQUIRED;
+                        job.verification = new NotebookVerification.Report(NotebookVerification.Stage.IMAGE,
+                                NotebookVerification.Verdict.MISMATCH, List.of(new NotebookVerification.Issue(
+                                NotebookVerification.Category.DIAGRAM, "코드 그림 데이터", "검증된 도형·화살표·라벨", "",
+                                "설명에 필요한 그림의 좌표와 라벨이 없어 이미지 조합을 중단했습니다.")));
+                        job.message = "그림 데이터를 확인하지 못해 검증된 풀이 텍스트를 먼저 제공합니다.";
+                    }
+                    return;
+                }
             }
             if (serverImages) {
                 var missingPlan = NotebookDiagramPolicy.missingPlanReport(draft);

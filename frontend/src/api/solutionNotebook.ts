@@ -30,6 +30,13 @@ export interface NotebookSolution {
   steps: string[]
   answer: string
   diagram: string
+  drawings?: NotebookDrawing[] | null
+}
+export interface NotebookDrawing {
+  afterStep: number
+  height: number
+  shapes: { kind: 'ellipse' | 'line' | 'arrow'; x1: number; y1: number; x2: number; y2: number }[]
+  labels: { text: string; x: number; y: number }[]
 }
 export interface NotebookJob {
   id: string
