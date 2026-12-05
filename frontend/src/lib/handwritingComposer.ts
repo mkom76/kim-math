@@ -53,25 +53,22 @@ interface HighlightBand {
   text: string
 }
 
-function keyResults(solution: NotebookSolution) {
-  const results: { step: number; text: string }[] = []
-  let definition: { step: number; text: string } | undefined
-  let value: { step: number; text: string } | undefined
-  solution.steps.slice(0, -1).forEach((text, index) => {
-    const formula = /(?:따라서|즉|그러므로)\s+([^가-힣]+?)(?:이다)?[.!]?\s*$/u
-      .exec(text)?.[1]
-      ?.trim()
-    if (!definition && formula && formula.length <= 120 && /[=≤≥⇒]/u.test(formula))
-      definition = { step: index + 1, text: formula }
-    const scalar = /(?:^|[,;]\s*)([A-Za-z]\s*=\s*-?\d+(?:\.\d+)?)(?:이다)?[.!]?\s*$/u.exec(
-      text,
-    )?.[1]
-    if (scalar) value = { step: index + 1, text: scalar }
-  })
-  if (definition) results.push(definition)
-  if (value && (value.step !== definition?.step || value.text !== definition.text))
-    results.push(value)
-  return results
+function keyConcepts(solution: NotebookSolution) {
+  // Prefer an early conceptual statement. Calculated equalities and values are not
+  // treated as concepts; explicit emphasis can select a different passage.
+  for (const [index, step] of solution.steps.slice(0, -1).entries()) {
+    for (const sentence of step.split(/(?<=[.!?])\s+|\n/u)) {
+      const text = sentence.trim()
+      if (
+        text.length <= 120 &&
+        (text.match(/[가-힣]/gu)?.length ?? 0) >= 4 &&
+        /(?:이다|같다|성립한다|필요하다)[.!]?$/u.test(text) &&
+        !/[\d=<>≤≥]/u.test(text)
+      )
+        return [{ step: index + 1, text }]
+    }
+  }
+  return []
 }
 type Measure = (text: string, em: number) => number
 const symbols: Record<string, string> = {
@@ -413,7 +410,7 @@ export function planHandwriting(
     frames: { afterStep: number; x: number; y: number; width: number; height: number }[] = []
   let y = 48,
     lines = 0
-  const emphasis = (options.emphasis ?? keyResults(solution)).slice(0, 4)
+  const emphasis = (options.emphasis ?? keyConcepts(solution)).slice(0, 4)
   // Preserve every proof step in order. Drawing descriptions are replaced only by their exact geometry.
   sections.forEach(({ text: section, step }, index) => {
     const sectionStart = marks.length

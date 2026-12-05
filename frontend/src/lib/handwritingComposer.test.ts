@@ -33,7 +33,7 @@ const availableSet: NotebookSolution = {
   })),
 }
 describe('일반 글꼴 없는 선생님 필기 조합', () => {
-  it('핵심 함수식·매개변수·정답만 강조하고 필기와 수식 배치는 보존한다', () => {
+  it('풀이에 쓰는 핵심 개념 문장과 정답만 강조하고 계산식의 배치는 보존한다', () => {
     const input = rationalFixture as NotebookSolution
     const before = JSON.stringify(input)
     const plain = planHandwriting(input, undefined, { highlight: false })
@@ -43,8 +43,7 @@ describe('일반 글꼴 없는 선생님 필기 조합', () => {
     expect([highlighted.width, highlighted.height]).toEqual([plain.width, plain.height])
     expect(plain.highlights).toEqual([])
     expect(highlighted.highlights.map((band) => band.text)).toEqual([
-      'f(x)=7+\\frac{k}{x-3}',
-      'k=16',
+      '두 대칭축의 교점이 중심이다.',
       '② -1',
     ])
     expect(
@@ -59,6 +58,14 @@ describe('일반 글꼴 없는 선생님 필기 조합', () => {
       ),
     ).toBe(true)
     expect(JSON.stringify(input)).toBe(before)
+  })
+  it('개념 문장이 없는 풀이에서는 계산 결과를 임의로 핵심 개념으로 강조하지 않는다', () => {
+    const input = {
+      ...solution,
+      steps: ['따라서 f(x)=7+\\frac{k}{x-3}이다.', 'k=16이다.'],
+      answer: '-1',
+    }
+    expect(planHandwriting(input).highlights.map((band) => band.step)).toEqual([-1])
   })
   it('줄바꿈된 긴 수식의 형광펜도 각 줄 안에서 나누고 그림은 건드리지 않는다', () => {
     const expression = 'x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1'
