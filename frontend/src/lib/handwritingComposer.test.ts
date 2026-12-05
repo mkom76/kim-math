@@ -33,19 +33,27 @@ const availableSet: NotebookSolution = {
   })),
 }
 describe('일반 글꼴 없는 선생님 필기 조합', () => {
-  it('풀이에 쓰는 핵심 개념 문장과 정답만 강조하고 계산식의 배치는 보존한다', () => {
+  it('핵심 개념에만 형광펜과 굵은 필기를 쓰고 정답은 별도 테두리로 표시한다', () => {
     const input = rationalFixture as NotebookSolution
     const before = JSON.stringify(input)
     const plain = planHandwriting(input, undefined, { highlight: false })
     const highlighted = planHandwriting(input)
-    expect(highlighted.marks).toEqual(plain.marks)
+    expect(highlighted.marks.map(({ bold: _bold, ...mark }) => mark)).toEqual(plain.marks)
+    expect(
+      highlighted.marks
+        .filter((mark) => mark.bold)
+        .map((mark) => mark.text)
+        .join(''),
+    ).toBe('두대칭축의교점이중심이다.')
     expect(highlighted.shapes).toEqual(plain.shapes)
     expect([highlighted.width, highlighted.height]).toEqual([plain.width, plain.height])
     expect(plain.highlights).toEqual([])
     expect(highlighted.highlights.map((band) => band.text)).toEqual([
       '두 대칭축의 교점이 중심이다.',
-      '② -1',
     ])
+    expect(highlighted.answerBoxes).toHaveLength(1)
+    expect(highlighted.answerBoxes).toEqual(plain.answerBoxes)
+    expect(highlighted.marks.filter((mark) => mark.answer).every((mark) => !mark.bold)).toBe(true)
     expect(
       highlighted.highlights.every(
         (band) =>
@@ -65,7 +73,40 @@ describe('일반 글꼴 없는 선생님 필기 조합', () => {
       steps: ['따라서 f(x)=7+\\frac{k}{x-3}이다.', 'k=16이다.'],
       answer: '-1',
     }
-    expect(planHandwriting(input).highlights.map((band) => band.step)).toEqual([-1])
+    expect(planHandwriting(input).highlights).toEqual([])
+    expect(planHandwriting(input).answerBoxes).toHaveLength(1)
+  })
+  it('정답 박스는 분자·분모·분수선을 모두 감싸고 따라서 기호는 밖에 둔다', () => {
+    const plan = planHandwriting({ ...solution, answer: '\\frac{1}{2}' })
+    const box = plan.answerBoxes[0]!
+    const answer = plan.marks.filter((mark) => mark.answer && mark.text !== '∴')
+    expect(answer.map((mark) => mark.text)).toEqual(['1', '2', 'bar'])
+    expect(
+      answer.every(
+        (mark) =>
+          mark.x > box.x &&
+          mark.y > box.y &&
+          mark.x + mark.w < box.x + box.w &&
+          mark.y + mark.h < box.y + box.h,
+      ),
+    ).toBe(true)
+    expect(plan.marks.find((mark) => mark.text === '∴')!.x).toBeLessThan(box.x)
+    expect(box.x + box.w).toBeLessThan(plan.width)
+    expect(box.y + box.h).toBeLessThan(plan.height)
+  })
+  it('강조한 분수의 분자·분모·분수선에만 같은 굵기 강조를 적용한다', () => {
+    const text = 'f(x)=7+\\frac{k}{x-3}'
+    const input = { ...rationalFixture, steps: [text, 'k=16이다.'] } as NotebookSolution
+    const plan = planHandwriting(input, undefined, { emphasis: [{ step: 1, text }] })
+    expect(plan.marks.find((mark) => mark.text === 'bar')?.bold).toBe(true)
+    expect(
+      plan.marks
+        .filter((mark) => mark.bold && !mark.answer)
+        .map((mark) => mark.text)
+        .join(''),
+    ).toBe('f(x)=7+kx-3bar')
+    const disabled = planHandwriting(input, undefined, { highlight: false })
+    expect(disabled.marks.every((mark) => !mark.bold)).toBe(true)
   })
   it('줄바꿈된 긴 수식의 형광펜도 각 줄 안에서 나누고 그림은 건드리지 않는다', () => {
     const expression = 'x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1=x+1'
@@ -383,6 +424,7 @@ describe('일반 글꼴 없는 선생님 필기 조합', () => {
       moveTo: vi.fn(),
       lineTo: vi.fn(),
       stroke: vi.fn(),
+      strokeRect: vi.fn(),
       drawImage: vi.fn(),
       fillText: vi.fn(() => {
         throw Error('font disabled')

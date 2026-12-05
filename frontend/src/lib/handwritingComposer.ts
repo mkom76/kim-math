@@ -33,6 +33,7 @@ export interface Mark {
   em: number
   native: boolean
   answer?: boolean
+  bold?: boolean
 }
 interface Box {
   w: number
@@ -406,6 +407,7 @@ export function planHandwriting(
     maxWidth = width - pad * 2,
     marks: Mark[] = [],
     highlights: HighlightBand[] = [],
+    answerBoxes: { x: number; y: number; w: number; h: number }[] = [],
     shapes: NotebookDrawing['shapes'] = [],
     frames: { afterStep: number; x: number; y: number; width: number; height: number }[] = []
   let y = 48,
@@ -463,11 +465,26 @@ export function planHandwriting(
       }
       flush()
     }
+    if (step === -1) {
+      for (const line of sectionLines) {
+        const answer = marks.slice(line.start, line.end).filter((mark) => mark.text !== '∴')
+        if (!answer.length) continue
+        const left = Math.min(...answer.map((mark) => mark.x))
+        const right = Math.max(...answer.map((mark) => mark.x + mark.w))
+        const top = Math.min(...answer.map((mark) => mark.y))
+        const bottom = Math.max(...answer.map((mark) => mark.y + mark.h))
+        const gap = em * 0.16
+        answerBoxes.push({
+          x: left - gap,
+          y: top - gap,
+          w: right - left + gap * 2,
+          h: bottom - top + gap * 2,
+        })
+      }
+    }
     if (options.highlight !== false) {
       const ranges: { start: number; end: number; text: string }[] = []
-      if (step === -1)
-        ranges.push({ start: sectionStart, end: marks.length, text: solution.answer })
-      else if (step > 0) {
+      if (step > 0) {
         for (const selected of emphasis.filter((item) => item.step === step)) {
           if (
             typeof selected.text !== 'string' ||
@@ -498,6 +515,7 @@ export function planHandwriting(
             Math.min(range.end, line.end),
           )
           if (!selected.length || range.end <= line.start || range.start >= line.end) continue
+          for (const mark of selected) mark.bold = true
           const left = Math.min(...selected.map((m) => m.x))
           const right = Math.max(...selected.map((m) => m.x + m.w))
           const top = Math.min(...selected.map((m) => m.y))
@@ -537,7 +555,16 @@ export function planHandwriting(
   if (frames.length !== drawings.length) return fail()
   const height = Math.ceil(y + 32)
   if (!marks.length || lines > 100 || width * height * 2.25 > 6_000_000) return fail()
-  return { width, height, marks, shapes, frames, highlights, usedFallbackFont: false as const }
+  return {
+    width,
+    height,
+    marks,
+    shapes,
+    frames,
+    highlights,
+    answerBoxes,
+    usedFallbackFont: false as const,
+  }
 }
 
 function planDrawing(drawing: NotebookDrawing, steps: number, measure: Measure) {
@@ -684,15 +711,16 @@ export async function composeNotebookSolution(
     }
     for (const mark of plan.marks) {
       ctx.fillStyle = mark.answer ? '#c7353d' : '#10161e'
+      const inkWeight = mark.bold ? 1.35 : 1
       if (mark.text === 'bar') {
-        const h = mark.em * 0.0444
+        const h = mark.em * 0.0444 * inkWeight
         ctx.fillRect(mark.x, mark.y + (mark.h - h) / 2, mark.w, h)
         continue
       }
       const vector = !glyphs[mark.text] ? mathStrokes[mark.text] : undefined
       if (vector) {
         ctx.strokeStyle = ctx.fillStyle
-        ctx.lineWidth = Math.max(0.8, mark.em * 0.0444)
+        ctx.lineWidth = Math.max(0.8, mark.em * 0.0444) * inkWeight
         for (const stroke of vector.strokes) {
           ctx.beginPath()
           stroke.forEach(([x, y], i) => {
@@ -713,19 +741,31 @@ export async function composeNotebookSolution(
         y = mark.y - py,
         w = mark.w + px * 2,
         h = mark.h + py * 2
-      if (mark.answer) {
+      if (mark.answer || mark.bold) {
         const layer = document.createElement('canvas')
         layer.width = Math.ceil(w * 1.5) + 2
         layer.height = Math.ceil(h * 1.5) + 2
         const lc = layer.getContext('2d')
         if (!lc) return { ok: false }
         lc.drawImage(im, 0, 0, w * 1.5, h * 1.5)
+        // Thicken the teacher's own ink around its original position, never stretch
+        // the glyph or substitute a font. Existing transparent padding keeps it inside.
+        if (mark.bold) {
+          const radius = ((mark.em * 0.0444 * (inkWeight - 1)) / 2) * 1.5
+          for (let i = 0; i < 8; i++) {
+            const angle = (i * Math.PI) / 4
+            lc.drawImage(im, Math.cos(angle) * radius, Math.sin(angle) * radius, w * 1.5, h * 1.5)
+          }
+        }
         lc.globalCompositeOperation = 'source-in'
-        lc.fillStyle = '#c7353d'
+        lc.fillStyle = mark.answer ? '#c7353d' : '#10161e'
         lc.fillRect(0, 0, layer.width, layer.height)
         ctx.drawImage(layer, x, y, layer.width / 1.5, layer.height / 1.5)
       } else ctx.drawImage(im, x, y, w, h)
     }
+    ctx.strokeStyle = '#c7353d'
+    ctx.lineWidth = 1.8
+    for (const box of plan.answerBoxes) ctx.strokeRect(box.x, box.y, box.w, box.h)
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
     if (!blob || blob.type !== 'image/png') return { ok: false }
     return { ok: true, blob, usedFallbackFont: plan.usedFallbackFont }
