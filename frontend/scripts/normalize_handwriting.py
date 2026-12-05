@@ -3,6 +3,7 @@ No font rasterization or generated letter shapes. Keep source atlases separately
 """
 import argparse, base64, io, json, math
 from pathlib import Path
+from functools import lru_cache
 from PIL import Image, ImageDraw
 import numpy as np
 VERSION = 1
@@ -165,6 +166,42 @@ def separated_strokes(mask, stroke):
     alpha[channels & ~mask] = 0
     return Image.fromarray(alpha)
 
+@lru_cache(maxsize=1)
+def simple_additions():
+    """Local additions that neither join ink parts nor close paper channels."""
+    offsets = [(y, x) for y in range(3) for x in range(3) if (y, x) != (1, 1)]
+    allowed = []
+    for code in range(256):
+        patch = np.zeros((3, 3), dtype=bool)
+        for bit, (y, x) in enumerate(offsets):
+            patch[y, x] = bool(code & (1 << bit))
+        before = topology(patch)
+        patch[1, 1] = True
+        allowed.append(before[0] == 1 and topology(patch) == before)
+    return tuple(allowed)
+
+def grow_strokes(mask, stroke):
+    """Widen existing ink one safe pixel at a time, retaining every source pixel."""
+    desired = (np.asarray(restroke(mask, stroke)) > 110) | mask
+    result = np.pad(mask, 1)
+    depths = distance(~mask)
+    pending = sorted(zip(*np.where(desired & ~mask)), key=lambda p: (depths[p], int(p[0]), int(p[1])))
+    offsets = [(y, x) for y in (-1, 0, 1) for x in (-1, 0, 1) if (y, x) != (0, 0)]
+    allowed = simple_additions()
+    while pending:
+        remaining = []
+        for yy, xx in pending:
+            y, x = int(yy) + 1, int(xx) + 1
+            code = sum(int(result[y + dy, x + dx]) << bit for bit, (dy, dx) in enumerate(offsets))
+            if allowed[code]:
+                result[y, x] = True
+            else:
+                remaining.append((yy, xx))
+        if len(remaining) == len(pending):
+            break
+        pending = remaining
+    return Image.fromarray(result[1:-1, 1:-1].astype('uint8') * 255)
+
 def prepare(text, glyph):
     """Normalize em size and ink width, guarding detached strokes and holes."""
     if glyph.get('inkVersion') == VERSION:
@@ -207,6 +244,8 @@ def prepare(text, glyph):
         if topology(np.asarray(corrected) > 110) != before_topology:
             corrected = separated_strokes(mask, TARGET)
             used = TARGET
+            if topology(np.asarray(corrected) > 110) != before_topology and before_width < TARGET:
+                corrected = grow_strokes(mask, TARGET)
             if topology(np.asarray(corrected) > 110) != before_topology:
                 corrected = Image.fromarray(mask.astype('uint8') * 255)
                 used = 0

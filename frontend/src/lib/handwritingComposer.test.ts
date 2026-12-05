@@ -4,6 +4,7 @@ import type { NotebookSolution } from '@/api/solutionNotebook'
 import setFixture from './__fixtures__/sets-notebook.json'
 import inkAtlas from '@/assets/handwriting/glyphs.json'
 import logicFixture from './__fixtures__/reverse-implication-notebook.json'
+import rationalFixture from './__fixtures__/rational-symmetry-notebook.json'
 
 const solution: NotebookSolution = {
   title: '값',
@@ -32,6 +33,42 @@ const availableSet: NotebookSolution = {
   })),
 }
 describe('일반 글꼴 없는 선생님 필기 조합', () => {
+  it('새 단어 필기로 유리함수 해설의 문장·분수·정답을 빠짐없이 조합한다', () => {
+    const before = JSON.stringify(rationalFixture)
+    expect(missingHandwriting(rationalFixture as NotebookSolution)).toEqual([])
+    const plan = planHandwriting(rationalFixture as NotebookSolution)
+    const text = plan.marks
+      .filter((mark) => mark.text !== 'bar')
+      .map((mark) => mark.text)
+      .join('')
+    for (const paragraph of [rationalFixture.title, ...rationalFixture.steps])
+      expect(text).toContain(
+        paragraph.replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1$2').replace(/\s/g, ''),
+      )
+    for (const word of ['함수', '대칭축', '교점', '중심', '근'])
+      expect(
+        plan.marks.some((mark) => mark.text === word),
+        word,
+      ).toBe(true)
+    expect(plan.marks.filter((mark) => mark.text === 'bar')).toHaveLength(2)
+    expect(
+      plan.marks
+        .filter((mark) => mark.answer)
+        .map((mark) => mark.text)
+        .join(''),
+    ).toBe('∴②-1')
+    expect(
+      plan.marks.every(
+        (mark) =>
+          mark.x >= 0 &&
+          mark.y >= 0 &&
+          mark.x + mark.w <= plan.width &&
+          mark.y + mark.h <= plan.height,
+      ),
+    ).toBe(true)
+    expect(plan.usedFallbackFont).toBe(false)
+    expect(JSON.stringify(rationalFixture)).toBe(before)
+  })
   it('새로 쓴 글자가 오래된 단어 이미지에 가려지지 않는다', () => {
     const fresh = Array.from('므동와된모q시')
     const text =

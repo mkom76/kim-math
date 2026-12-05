@@ -1,7 +1,7 @@
 """Ink geometry regressions; fixtures are simple shapes, never font glyphs."""
 import unittest, io, base64
 from PIL import Image, ImageDraw
-from normalize_handwriting import prepare, topology, width, EM
+from normalize_handwriting import prepare, grow_strokes, topology, width, EM, TARGET
 import numpy as np
 
 def asset(image):
@@ -60,5 +60,16 @@ class InkPreparationTest(unittest.TestCase):
         self.assertEqual(topology(mask(prepared)), (2, 1))
         self.assertTrue(report['topologyPreserved'])
         self.assertGreater(width(mask(prepared)) / EM, 0.025)
+
+    def test_open_counter_and_nearby_stroke_keep_their_gaps_while_gaining_ink(self):
+        image = Image.new('L', (110, 125))
+        draw = ImageDraw.Draw(image)
+        draw.line([(80, 54), (80, 15), (15, 15), (15, 105), (80, 105), (80, 58)], fill=255, width=1)
+        draw.line((85, 15, 85, 105), fill=255, width=1)
+        original = np.asarray(image) > 0
+        corrected = np.asarray(grow_strokes(original, TARGET)) > 110
+        self.assertEqual(topology(corrected), topology(original))
+        self.assertTrue(corrected[original].all())
+        self.assertGreater(width(corrected) / EM, 0.035)
 if __name__ == '__main__':
     unittest.main()
