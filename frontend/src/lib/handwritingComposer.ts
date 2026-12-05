@@ -1,5 +1,5 @@
 import atlas from '@/assets/handwriting/glyphs.json'
-import supplementUrl from '@/assets/handwriting/km-handwriting-supplement.woff2?url'
+import { mathStrokes } from './handwritingMathStrokes'
 import type { NotebookDrawing, NotebookSolution } from '@/api/solutionNotebook'
 
 interface Glyph {
@@ -12,9 +12,12 @@ interface Glyph {
   padY: number
   kind?: string
 }
-const glyphs: Record<string, Glyph> = atlas
+const glyphs: Record<string, Glyph> = { ...atlas }
+glyphs['−'] = glyphs['-']!
+for (const [index, text] of Array.from('⁰¹²³⁴⁵⁶⁷⁸⁹').entries())
+  glyphs[text] = { ...glyphs[String(index)]!, height: 0.5, baseline: 1.03 }
 type Node =
-  | { type: 'glyph'; text: string; forceFont?: boolean }
+  | { type: 'glyph'; text: string }
   | { type: 'space' }
   | { type: 'row'; children: Node[] }
   | { type: 'frac'; num: Node; den: Node }
@@ -37,8 +40,6 @@ interface Box {
   marks: Mark[]
 }
 type Measure = (text: string, em: number) => number
-const font = (em: number) =>
-  `${em}px "KM Handwriting Supplement", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`
 const symbols: Record<string, string> = {
   le: '≤',
   leq: '≤',
@@ -100,15 +101,6 @@ export function parseHandwriting(text: string): Node {
   }
   function atom(depth: number): Node {
     if (depth > 12 || i >= text.length) return fail()
-    const word = /^[가-힣]+/u.exec(text.slice(i))?.[0]
-    if (word) {
-      i += word.length
-      // Keep one writing source within a Korean word, including particles/endings.
-      if (glyphs[word]) return { type: 'glyph', text: word }
-      if (Array.from(word).every((c) => !!glyphs[c]))
-        return { type: 'row', children: Array.from(word).map((text) => ({ type: 'glyph', text })) }
-      return { type: 'glyph', text: word, forceFont: true }
-    }
     const phrase = phrases.find((key) => text.startsWith(key, i))
     if (phrase) {
       i += phrase.length
@@ -140,16 +132,20 @@ export function parseHandwriting(text: string): Node {
         const end = text.indexOf('}', i)
         if (end < 0 || /[{}\\]/.test(text.slice(i, end))) return fail()
         const literal = text.slice(i, end)
-        const children: Node[] = Array.from(literal).map((text) =>
-          /\s/u.test(text) ? { type: 'space' } : { type: 'glyph', text },
-        )
+        const children: Node[] = []
+        let at = 0
+        while (at < literal.length) {
+          const phrase = phrases.find((key) => literal.startsWith(key, at))
+          if (phrase) {
+            children.push({ type: 'glyph', text: phrase })
+            at += phrase.length
+          } else {
+            const c = String.fromCodePoint(literal.codePointAt(at)!)
+            at += c.length
+            children.push(/\s/u.test(c) ? { type: 'space' } : { type: 'glyph', text: c })
+          }
+        }
         i = end + 1
-        if (
-          /[가-힣]/u.test(literal) &&
-          !glyphs[literal] &&
-          Array.from(literal).some((c) => /[가-힣]/u.test(c) && !glyphs[c])
-        )
-          return { type: 'glyph', text: literal, forceFont: true }
         return { type: 'row', children }
       }
       const symbol = symbols[command]
@@ -189,7 +185,7 @@ function shifted(box: Box, x: number, y: number): Mark[] {
 function layout(node: Node, em: number, measure: Measure): Box {
   if (node.type === 'space') return { w: em * 0.36, a: 0, d: 0, marks: [] }
   if (node.type === 'glyph') {
-    const glyph = node.forceFont ? undefined : glyphs[node.text]
+    const glyph = glyphs[node.text] || mathStrokes[node.text]
     if (glyph) {
       const inkScale = /^[A-Za-z0-9]$/u.test(node.text) ? 0.84 / glyph.height : 1
       const h = glyph.height * em * inkScale,
@@ -197,14 +193,7 @@ function layout(node: Node, em: number, measure: Measure): Box {
         a = /^[A-Za-z0-9]$/u.test(node.text) ? 0.79 * em : glyph.baseline * em
       return { w, a, d: h - a, marks: [{ text: node.text, x: 0, y: -a, w, h, em, native: false }] }
     }
-    const w = measure(node.text, em)
-    if (!Number.isFinite(w) || w < 0) return fail()
-    return {
-      w,
-      a: em * 0.79,
-      d: em * 0.2,
-      marks: [{ text: node.text, x: 0, y: -em * 0.79, w, h: em * 0.99, em, native: true }],
-    }
+    throw new MissingHandwritingError([node.text])
   }
   if (node.type === 'row') {
     let w = 0,
@@ -319,7 +308,44 @@ function mathAtoms(nodes: Node[]): Node[][] {
   return atoms
 }
 
-export function planHandwriting(solution: NotebookSolution, measure: Measure) {
+class MissingHandwritingError extends Error {
+  constructor(readonly missingGlyphs: string[]) {
+    super('missing-teacher-handwriting')
+  }
+}
+export function missingHandwriting(solution: NotebookSolution): string[] {
+  const missing = new Set<string>()
+  function visit(node: Node) {
+    if (node.type === 'glyph') {
+      if (!glyphs[node.text] && !mathStrokes[node.text]) missing.add(node.text)
+    } else if (node.type === 'row') node.children.forEach(visit)
+    else if (node.type === 'frac') {
+      visit(node.num)
+      visit(node.den)
+    } else if (node.type === 'sqrt') visit(node.body)
+    else if (node.type === 'scripts') {
+      visit(node.base)
+      if (node.sup) visit(node.sup)
+      if (node.sub) visit(node.sub)
+    }
+  }
+  const texts = [
+    solution.title,
+    ...solution.steps,
+    `∴ ${solution.answer}`,
+    ...(solution.drawings?.length
+      ? solution.drawings.flatMap((d) => d.labels.map((l) => l.text))
+      : [solution.diagram || '']),
+  ]
+  for (const text of texts) visit(parseHandwriting(text))
+  return Array.from(missing).sort()
+}
+export function planHandwriting(
+  solution: NotebookSolution,
+  measure: Measure = () => {
+    throw new Error('font-rendering-disabled')
+  },
+) {
   if (
     !solution ||
     !Array.isArray(solution.steps) ||
@@ -331,13 +357,15 @@ export function planHandwriting(solution: NotebookSolution, measure: Measure) {
     solution.steps.some((step) => typeof step !== 'string')
   )
     return fail()
+  const missing = missingHandwriting(solution)
+  if (missing.length) throw new MissingHandwritingError(missing)
   const drawings = solution.drawings ?? []
   if (!Array.isArray(drawings) || drawings.length > 3) return fail()
   const sections = [
     { text: solution.title, step: 0 },
     ...solution.steps.map((text, i) => ({ text, step: i + 1 })),
     { text: drawings.length ? '' : solution.diagram || '', step: 0 },
-    { text: `답: ${solution.answer}`, step: -1 },
+    { text: `∴ ${solution.answer}`, step: -1 },
   ].filter(({ text }) => text.trim())
   if (sections.map((s) => s.text).join('\n').length > 12000) return fail()
   const width = 960,
@@ -419,7 +447,7 @@ export function planHandwriting(solution: NotebookSolution, measure: Measure) {
   if (frames.length !== drawings.length) return fail()
   const height = Math.ceil(y + 32)
   if (!marks.length || lines > 100 || width * height * 2.25 > 6_000_000) return fail()
-  return { width, height, marks, shapes, frames, usedFallbackFont: marks.some((m) => m.native) }
+  return { width, height, marks, shapes, frames, usedFallbackFont: false as const }
 }
 
 function planDrawing(drawing: NotebookDrawing, steps: number, measure: Measure) {
@@ -485,21 +513,6 @@ function planDrawing(drawing: NotebookDrawing, steps: number, measure: Measure) 
   return { marks, shapes: drawing.shapes }
 }
 
-let loadedFont: Promise<void> | undefined
-async function ensureHandwritingFont() {
-  loadedFont ??= (async () => {
-    const face = new FontFace(
-      'KM Handwriting Supplement',
-      `url("${supplementUrl}") format("woff2")`,
-    )
-    const loaded = await face.load()
-    document.fonts.add(loaded)
-  })().catch((error) => {
-    loadedFont = undefined
-    throw error
-  })
-  return loadedFont
-}
 let loaded: Promise<Record<string, HTMLImageElement>> | undefined
 function images() {
   loaded ??= Promise.all(
@@ -521,27 +534,19 @@ function images() {
     })
   return loaded
 }
-export type HandwritingResult = { ok: true; blob: Blob; usedFallbackFont: boolean } | { ok: false }
-export function handwritingInkScale(text: string, em: number, inkHeight: number) {
-  return /[가-힣]/u.test(text) && inkHeight > 0 ? Math.min(1.4, (em * 0.84) / inkHeight) : 1
-}
+export type HandwritingResult =
+  | { ok: true; blob: Blob; usedFallbackFont: false }
+  | { ok: false; missingGlyphs?: string[] }
 export async function composeNotebookSolution(
   solution: NotebookSolution,
 ): Promise<HandwritingResult> {
   try {
+    const missing = missingHandwriting(solution)
+    if (missing.length) return { ok: false, missingGlyphs: missing }
     const canvas = document.createElement('canvas'),
       ctx = canvas.getContext('2d')
     if (!ctx) return { ok: false }
-    await ensureHandwritingFont()
-    const inkMetrics = (text: string, em: number) => {
-      ctx.font = font(em)
-      const measured = ctx.measureText(text)
-      const height = measured.actualBoundingBoxAscent + measured.actualBoundingBoxDescent
-      // Short mathematical strokes (such as arrows) must retain their original aspect and size.
-      const scale = handwritingInkScale(text, em, height)
-      return { scale, width: measured.width * scale }
-    }
-    const plan = planHandwriting(solution, (text, em) => inkMetrics(text, em).width)
+    const plan = planHandwriting(solution)
     const source = await images()
     canvas.width = Math.ceil(plan.width * 1.5)
     canvas.height = Math.ceil(plan.height * 1.5)
@@ -582,15 +587,19 @@ export async function composeNotebookSolution(
     }
     for (const mark of plan.marks) {
       ctx.fillStyle = mark.answer ? '#c7353d' : '#10161e'
-      if (mark.native) {
-        ctx.font = font(mark.em * inkMetrics(mark.text, mark.em).scale)
-        ctx.textBaseline = 'alphabetic'
-        const baseline = mark.y + ctx.measureText(mark.text).actualBoundingBoxAscent
-        ctx.fillText(mark.text, mark.x, baseline)
-        if (/[가-힣]/u.test(mark.text)) {
-          ctx.strokeStyle = ctx.fillStyle
-          ctx.lineWidth = mark.em * 0.004
-          ctx.strokeText(mark.text, mark.x, baseline)
+      const vector = !glyphs[mark.text] ? mathStrokes[mark.text] : undefined
+      if (vector) {
+        ctx.strokeStyle = ctx.fillStyle
+        ctx.lineWidth = Math.max(0.8, mark.em * 0.035)
+        for (const stroke of vector.strokes) {
+          ctx.beginPath()
+          stroke.forEach(([x, y], i) => {
+            const px = mark.x + (x! / 100) * mark.w,
+              py = mark.y + (y! / 100) * mark.h
+            if (i === 0) ctx.moveTo(px, py)
+            else ctx.lineTo(px, py)
+          })
+          ctx.stroke()
         }
         continue
       }
@@ -618,7 +627,9 @@ export async function composeNotebookSolution(
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
     if (!blob || blob.type !== 'image/png') return { ok: false }
     return { ok: true, blob, usedFallbackFont: plan.usedFallbackFont }
-  } catch {
+  } catch (error) {
+    if (error instanceof MissingHandwritingError)
+      return { ok: false, missingGlyphs: error.missingGlyphs }
     return { ok: false }
   }
 }

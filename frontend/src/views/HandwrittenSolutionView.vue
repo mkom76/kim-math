@@ -61,7 +61,7 @@ const composedImage = ref('')
 const directComposition = ref(false)
 const compositionState = ref<'idle' | 'preparing' | 'ready' | 'fallback'>('idle')
 const useComposedImage = ref(true)
-const compositionUsesFont = ref(false)
+const compositionMissingGlyphs = ref<string[]>([])
 let compositionEpoch = 0
 let cancelComposition = () => {}
 const showingComposed = computed(
@@ -164,10 +164,13 @@ async function prepareComposition(job: NotebookJob, requestEpoch: number) {
       return
     if (result.ok) {
       composedImage.value = URL.createObjectURL(result.blob)
-      compositionUsesFont.value = result.usedFallbackFont
+      compositionMissingGlyphs.value = []
       compositionState.value = 'ready'
       return true
-    } else compositionState.value = 'fallback'
+    } else {
+      compositionMissingGlyphs.value = 'missingGlyphs' in result ? result.missingGlyphs || [] : []
+      compositionState.value = 'fallback'
+    }
   } catch {
     if (!disposed && requestEpoch === epoch && version === compositionEpoch)
       compositionState.value = 'fallback'
@@ -185,7 +188,7 @@ function clearResult() {
   directComposition.value = false
   compositionState.value = 'idle'
   useComposedImage.value = true
-  compositionUsesFont.value = false
+  compositionMissingGlyphs.value = []
   if (resultImage.value) URL.revokeObjectURL(resultImage.value)
   resultImage.value = ''
   resultSolution.value = null
@@ -842,10 +845,7 @@ onBeforeUnmount(() => {
               </button>
             </div>
             <p v-if="showingComposed" class="composition-notice">
-              <template v-if="compositionUsesFont"
-                >실제 필기와 보완 손글씨 글꼴을 단어 단위로 조합했어요.</template
-              >
-              <template v-else>풀이 텍스트를 수희쌤 필체로 옮겼어요.</template>
+              일반 글꼴 없이 선생님 필기와 수학 기호로 조합했어요.
               <template v-if="resultImage">AI 이미지와 비교할 수 있어요.</template>
             </p>
             <p v-else-if="compositionState === 'preparing'" role="status">
@@ -853,7 +853,9 @@ onBeforeUnmount(() => {
             </p>
             <p v-else-if="compositionState === 'fallback'">
               {{
-                directComposition
+                compositionMissingGlyphs.length
+                  ? '선생님 필기 자료가 더 필요한 글자가 있어 풀이 텍스트를 먼저 보여드려요.'
+                  : directComposition
                   ? '이 수식은 이미지로 옮기기 어려워 검증된 풀이 텍스트로 보여드려요.'
                   : '이 풀이는 기존 AI 이미지로 보여드려요.'
               }}
