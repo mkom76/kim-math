@@ -119,10 +119,6 @@ jobs:
       NOTEBOOK_OPERATION: ${{ inputs.operation }}
       NOTEBOOK_EXPECTED_SERVER_SHA: ${{ inputs.expected_server_sha }}
       NOTEBOOK_SOURCE_SHA: ${{ github.sha }}
-      NOTEBOOK_REF1_A: ${{ secrets.NOTEBOOK_TRANSFER_REF1_A }}
-      NOTEBOOK_REF1_B: ${{ secrets.NOTEBOOK_TRANSFER_REF1_B }}
-      NOTEBOOK_REF2: ${{ secrets.NOTEBOOK_TRANSFER_REF2 }}
-      NOTEBOOK_REF3: ${{ secrets.NOTEBOOK_TRANSFER_REF3 }}
     steps:
       - uses: actions/checkout@v4
       - name: Validate expected revision and prepare operation script
@@ -141,14 +137,60 @@ jobs:
             cat "$script_file"
             echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
-      - name: Run selected notebook operation without database changes
+      - name: Stage first private style transfer part
+        if: inputs.operation == 'notebook-style-prepare'
         uses: appleboy/ssh-action@v1.0.0
+        env:
+          NOTEBOOK_OPERATION: notebook-style-stage
+          NOTEBOOK_STYLE_TRANSFER_PART: a
+          NOTEBOOK_REF1_A: ${{ secrets.NOTEBOOK_TRANSFER_REF1_A }}
+          NOTEBOOK_REF1_B: ${{ secrets.NOTEBOOK_TRANSFER_REF1_B }}
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           command_timeout: 3m
-          envs: NOTEBOOK_OPERATION,NOTEBOOK_EXPECTED_SERVER_SHA,NOTEBOOK_SOURCE_SHA,NOTEBOOK_REF1_A,NOTEBOOK_REF1_B,NOTEBOOK_REF2,NOTEBOOK_REF3
+          envs: NOTEBOOK_OPERATION,NOTEBOOK_EXPECTED_SERVER_SHA,NOTEBOOK_STYLE_TRANSFER_PART,NOTEBOOK_REF1_A,NOTEBOOK_REF1_B
+          script: ${{ steps.notebook-script.outputs.script }}
+      - name: Stage second private style transfer part
+        if: inputs.operation == 'notebook-style-prepare'
+        uses: appleboy/ssh-action@v1.0.0
+        env:
+          NOTEBOOK_OPERATION: notebook-style-stage
+          NOTEBOOK_STYLE_TRANSFER_PART: b
+          NOTEBOOK_REF2: ${{ secrets.NOTEBOOK_TRANSFER_REF2 }}
+          NOTEBOOK_REF3: ${{ secrets.NOTEBOOK_TRANSFER_REF3 }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          command_timeout: 3m
+          envs: NOTEBOOK_OPERATION,NOTEBOOK_EXPECTED_SERVER_SHA,NOTEBOOK_STYLE_TRANSFER_PART,NOTEBOOK_REF2,NOTEBOOK_REF3
+          script: ${{ steps.notebook-script.outputs.script }}
+      - name: Run selected notebook operation without database changes
+        uses: appleboy/ssh-action@v1.0.0
+        env:
+          NOTEBOOK_REF1_A: ${{ inputs.operation == 'notebook-prepare' && secrets.NOTEBOOK_TRANSFER_REF1_A || '' }}
+          NOTEBOOK_REF1_B: ${{ inputs.operation == 'notebook-prepare' && secrets.NOTEBOOK_TRANSFER_REF1_B || '' }}
+          NOTEBOOK_REF2: ${{ inputs.operation == 'notebook-prepare' && secrets.NOTEBOOK_TRANSFER_REF2 || '' }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          command_timeout: 3m
+          envs: NOTEBOOK_OPERATION,NOTEBOOK_EXPECTED_SERVER_SHA,NOTEBOOK_SOURCE_SHA,NOTEBOOK_REF1_A,NOTEBOOK_REF1_B,NOTEBOOK_REF2
+          script: ${{ steps.notebook-script.outputs.script }}
+      - name: Remove temporary private style transfer parts
+        if: always() && inputs.operation == 'notebook-style-prepare' && steps.notebook-script.outcome == 'success'
+        uses: appleboy/ssh-action@v1.0.0
+        env:
+          NOTEBOOK_OPERATION: notebook-style-cleanup
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          command_timeout: 3m
+          envs: NOTEBOOK_OPERATION,NOTEBOOK_EXPECTED_SERVER_SHA
           script: ${{ steps.notebook-script.outputs.script }}
 
   homework-pdf-operations:

@@ -5,6 +5,9 @@ on:
       - backend/Dockerfile
       - docker-compose.prod.yml
       - .github/workflows/print-notebook-storage-check.yml
+      - .github/workflows/deploy.yml
+      - scripts/notebook-production-ops.sh
+      - scripts/tests/**
 permissions:
   contents: read
 jobs:
@@ -14,7 +17,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check deployment scripts
-        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+        run: |
+          bash -n scripts/notebook-production-ops.sh
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
       - name: Validate Compose with placeholder configuration
         env:
           MYSQL_ROOT_PASSWORD: isolated-placeholder
