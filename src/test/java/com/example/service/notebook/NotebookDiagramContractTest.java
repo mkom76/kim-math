@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.server.ResponseStatusException;
@@ -28,8 +30,17 @@ class NotebookDiagramContractTest {
             new Solution("그래프로 부등식 풀기",List.of("x²-1=(x-1)(x+1)이므로 x절편은 -1, 1이다.",
                     "위로 열린 그래프가 x축 이하인 구간을 수직선에 표시하면 -1≤x≤1이다."),"-1≤x≤1",
                     "둘째 단계: y=x²-1, 정의역 모든 실수. x,y축과 단위 눈금, 교점 (-1,0),(1,0), 꼭짓점 (0,-1), 위로 열린 포물선을 그린다. 두 교점 사이 x축 이하 부분을 옅게 표시한다. 수직선의 -1,1은 닫힌 점으로 잇는다."));
+    private static final Draft SETS = new Draft("집합 X={1,2,3,4,5,6,7,8,9,10}의 부분집합 A,B에 대하여 n(A∩B)=2, n(B-A)=3이다. "
+            + "p∈A∩B이면 (p+2)/3∈B-A이고 q∈B-A이면 q+3∈A이다. B-A의 원소 합의 최댓값은?",
+            new Solution("집합의 원소 이동",List.of(
+                    "P=A∩B, C=B-A라 두면 서로 겹치지 않고 원소 수는 각각 2,3이다.",
+                    "p의 후보는 1,4,7,10이다. 1은 C에도 속하게 되어 불가능하다. 4와 10도 동시에 P에 속할 수 없다.",
+                    "따라서 7∈P이고 3∈C이다. 또 6∈A이다. q+3∈A이므로 q≤7이고 6,7은 C에 속할 수 없다.",
+                    "C는 {1,2,3,4,5}의 세 원소로 이루어져 합은 12 이하이다. A={6,7,8,10}, B={3,4,5,7,10}이면 조건을 모두 만족한다."),"12",
+                    "마지막 단계 옆에 집합 A,B의 벤다이어그램을 그린다. A만의 영역에 6,8, 교집합에 7,10, B만의 영역에 3,4,5를 적는다. "
+                    + "아래 원소 이동도에 7→3, 10→4를 (p+2)/3으로, 3→6, 4→7, 5→8을 q+3으로 표시한다."));
     static Stream<Draft> examples() {
-        return Stream.of(GRAPH,
+        return Stream.of(GRAPH,SETS,
                 new Draft("직각삼각형 ABC에서 ∠C=90°, AC=3, BC=4일 때 AB는?",
                         new Solution("빗변 구하기",List.of("그림에서 직각을 마주 보는 AB가 빗변이다.",
                                 "AB²=3²+4²=25이고 길이는 양수이므로 AB=5이다."),"5",
@@ -74,7 +85,89 @@ class NotebookDiagramContractTest {
                 assertThat(stub.requests.get(2).body()).contains("solution.diagram","관련 풀이 단계",verifiedData,"실제 손글씨")
                         .doesNotContain("좌표축·함수 그래프·장식");
                 assertThat(stub.text(3)).contains("계획된 그림","DIAGRAM","UNCERTAIN",verifiedData)
+                        .contains("diagram_present","diagram_evidence","실제 이미지","문장만 있는 것은 그림이 아니다")
                         .doesNotContain("그려져 있으면 실패로 판정하라");
+            } finally {service.close();}
+        }
+    }
+    @ParameterizedTest @NullAndEmptySource @ValueSource(strings={"필요 없음","그림 없음."})
+    void aMissingRequiredSetDiagramStopsBeforeAnyImageCallAndKeepsVerifiedText(String plan) throws Exception {
+        var draft=new Draft(SETS.question(),new Solution(SETS.solution().title(),SETS.solution().steps(),"12",plan));
+        try(var stub=new Stub(draft,null)) {
+            var service=service(stub.provider());
+            try {
+                var result=complete(service,service.start(OWNER,stub.image,0).id());
+                assertThat(result.state()).isEqualTo(State.REVIEW_REQUIRED);
+                assertThat(result.solution()).isEqualTo(draft.solution());
+                assertThat(result.verification().issues().getFirst().category()).isEqualTo(Category.DIAGRAM);
+                assertThat(result.message()).contains("그림 계획","검증된 풀이 텍스트");
+                assertThat(result.imageAvailable()).isFalse();
+                assertThat(result.verified()).isFalse();
+                assertThatThrownBy(()->service.image(OWNER,result.id())).isInstanceOf(ResponseStatusException.class);
+                assertThat(stub.requests).hasSize(2).allMatch(r->!r.path().equals("/v1/images/edits"));
+                assertThatThrownBy(()->stub.provider().render(draft)).isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("그림 계획");
+                assertThat(stub.requests).hasSize(2);
+            } finally {service.close();}
+        }
+    }
+    static Stream<Map<String,Object>> unconfirmedDrawings() {
+        return Stream.of(Map.of(),Map.of("diagram_present",false,"diagram_evidence",""),
+                Map.of("diagram_present",true),Map.of("diagram_present","true","diagram_evidence","오른쪽 원 그림"),
+                Map.of("diagram_present",true,"diagram_evidence","있음"));
+    }
+    @Test void lengthyNonSetProseAlsoNeedsAPlanAndMathFailureStillTakesPrecedence() throws Exception {
+        var draft=new Draft("함수의 증가와 감소를 설명하시오.",new Solution("함수의 변화",
+                List.of("함수의 변화와 각 구간에서 값이 커지는지 작아지는지를 조건에 따라 비교한다. ".repeat(12)),"주어진 구간에서 증가한다.",""));
+        var mathFailure=new Report(Stage.MATH,Verdict.UNCERTAIN,List.of(new Issue(Category.CONDITION,
+                "정의역","문제의 구간","","정의역을 확인할 수 없습니다.")));
+        for(Report rejection:Arrays.asList(null,mathFailure)) {
+            try(var stub=new Stub(draft,rejection)) {
+                var service=service(stub.provider());
+                try {
+                    var result=complete(service,service.start(OWNER,stub.image,0).id());
+                    assertThat(stub.requests).hasSize(2);
+                    assertThat(result.imageAvailable()).isFalse();
+                    if(rejection==null) {
+                        assertThat(result.state()).isEqualTo(State.REVIEW_REQUIRED);
+                        assertThat(result.solution()).isEqualTo(draft.solution());
+                        assertThat(result.verification().issues().getFirst().category()).isEqualTo(Category.DIAGRAM);
+                    } else {
+                        assertThat(result.state()).isEqualTo(State.FAILED);
+                        assertThat(result.solution()).isNull();
+                        assertThat(result.verification()).isEqualTo(mathFailure);
+                    }
+                } finally {service.close();}
+            }
+        }
+    }
+    @ParameterizedTest @MethodSource("unconfirmedDrawings")
+    void passedVerdictCannotPublishADiagramWithoutAnActualObservation(Map<String,Object> observation) throws Exception {
+        try(var stub=new Stub(SETS,null,observation)) {
+            var service=service(stub.provider());
+            try {
+                var result=complete(service,service.start(OWNER,stub.image,0).id());
+                assertThat(result.state()).isEqualTo(State.REVIEW_REQUIRED);
+                assertThat(result.solution()).isEqualTo(SETS.solution());
+                assertThat(result.verification().verdict()).isIn(Verdict.MISMATCH,Verdict.UNCERTAIN);
+                assertThat(result.verification().issues().getFirst().category()).isEqualTo(Category.DIAGRAM);
+                assertThat(result.imageAvailable()).isFalse();
+                assertThat(result.verified()).isFalse();
+                assertThatThrownBy(()->service.image(OWNER,result.id())).isInstanceOf(ResponseStatusException.class);
+                assertThat(stub.requests).hasSize(4); // No regeneration or verification retry.
+            } finally {service.close();}
+        }
+    }
+    @Test void aShortSetIntersectionCanStillPublishWithoutADiagram() throws Exception {
+        var draft=new Draft("집합 A={1,2}, B={2,3}의 교집합 A∩B는?",
+                new Solution("공통 원소",List.of("공통 원소는 2이므로 A∩B={2}이다."),"{2}",""));
+        try(var stub=new Stub(draft,null,Map.of())) {
+            var service=service(stub.provider());
+            try {
+                var result=complete(service,service.start(OWNER,stub.image,0).id());
+                assertThat(result.state()).isEqualTo(State.SUCCEEDED);
+                assertThat(result.imageAvailable()).isTrue();
+                assertThat(stub.requests).hasSize(4);
             } finally {service.close();}
         }
     }
@@ -123,6 +216,11 @@ class NotebookDiagramContractTest {
         final byte[] image=NotebookPhotoTrialServiceTest.photo();
         final HttpServer server;
         Stub(Draft draft,Report rejection) throws Exception {
+            this(draft,rejection,draft.solution().diagram()!=null&&!draft.solution().diagram().isBlank()
+                    ? Map.of("diagram_present",true,"diagram_evidence","풀이 아래 그림의 점 이름과 수치 라벨, 연결선이 보인다.")
+                    : Map.of("diagram_present",false,"diagram_evidence",""));
+        }
+        Stub(Draft draft,Report rejection,Map<String,Object> observation) throws Exception {
             server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
             server.createContext("/",exchange->{
                 String path=exchange.getRequestURI().getPath();
@@ -134,6 +232,11 @@ class NotebookDiagramContractTest {
                     var stage=requests.size()==2?Stage.MATH:Stage.IMAGE;
                     Object content=requests.size()==1?Map.of("readable",true,"question",draft.question(),"solution",draft.solution())
                             :rejection!=null&&rejection.stage()==stage?rejection:NotebookVerification.empty(stage,Verdict.PASSED);
+                    if(requests.size()!=1&&stage==Stage.IMAGE) {
+                        var fields=mapper.convertValue(content,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
+                        fields.putAll(observation);
+                        content=fields;
+                    }
                     response=mapper.writeValueAsString(Map.of("choices",List.of(Map.of("finish_reason","stop","message",Map.of("content",mapper.writeValueAsString(content))))));
                 }
                 byte[] bytes=response.getBytes(StandardCharsets.UTF_8);

@@ -115,6 +115,16 @@ public class HandwrittenSolutionService {
                 job.verified = false; // Legacy flag refers only to a server-verified image.
             }
             if (serverImages) {
+                var missingPlan = NotebookDiagramPolicy.missingPlanReport(draft);
+                if (missingPlan != null) {
+                    synchronized (this) {
+                        if (!alive(job)) return;
+                        job.state = State.REVIEW_REQUIRED;
+                        job.verification = missingPlan;
+                        job.message = "설명에 필요한 그림 계획이 없어 검증된 풀이 텍스트를 먼저 제공합니다. 아래 검증 내용을 확인해주세요.";
+                    }
+                    return;
+                }
                 renderVerifiedImage(job, draft);
                 return;
             }
@@ -146,7 +156,7 @@ public class HandwrittenSolutionService {
                 job.verification = report;
                 if (!report.passed()) {
                     job.state = State.REVIEW_REQUIRED;
-                    job.message = "손글씨 이미지의 수식을 확인하지 못해 검증된 풀이 텍스트를 먼저 제공합니다. 아래 검증 내용을 확인해주세요.";
+                    job.message = "손글씨 이미지의 수식이나 필요한 그림을 확인하지 못해 검증된 풀이 텍스트를 먼저 제공합니다. 아래 검증 내용을 확인해주세요.";
                     return;
                 }
                 job.image = candidate.clone();
