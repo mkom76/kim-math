@@ -72,6 +72,7 @@ public class OpenAiNotebookPhotoAi implements NotebookPhotoAi {
     }
     public byte[] render(Draft draft) {
         if (!imageReady()) throw failure("승인된 필체 참고 자료와 실제 AI 연결 설정이 필요합니다.");
+        if (NotebookDiagramPolicy.missingPlanReport(draft) != null) throw failure("설명에 필요한 그림 계획을 확인하지 못했어요.");
         var parts = new LinkedMultiValueMap<String, Object>();
         parts.add("model", "gpt-image-2"); parts.add("quality", "medium"); parts.add("size", "1024x1536");
         parts.add("n", "1"); parts.add("output_format", "png");
@@ -92,15 +93,31 @@ public class OpenAiNotebookPhotoAi implements NotebookPhotoAi {
         return verifyImageReport(image, draft).passed();
     }
     public NotebookVerification.Report verifyImageReport(byte[] image, Draft draft) {
+        boolean drawingRequired = NotebookDiagramPolicy.requiresDrawing(draft);
         return verify("verify_image", NotebookVerification.Stage.IMAGE,
-                "이미지의 모든 풀이/수식을 기준 데이터와 비교해라. 문자, 부호, 첨자, 분수와 결론이 모두 일치하고 읽을 수 있어야 통과한다. " + NotebookDiagramGuidance.IMAGE_CHECK + "원문 보기 번호가 주어졌으면 정답의 선택지 번호도 일치해야 한다. 수학 내용의 누락/추가/왜곡/불확실은 통과시키지 마라. 기준 데이터: " + data(draft), image);
+                "이미지의 모든 풀이/수식을 기준 데이터와 비교해라. 문자, 부호, 첨자, 분수와 결론이 모두 일치하고 읽을 수 있어야 통과한다. " + NotebookDiagramGuidance.IMAGE_CHECK
+                        + "서버의 그림 포함 필수 판정: " + drawingRequired + ". "
+                        + "원문 보기 번호가 주어졌으면 정답의 선택지 번호도 일치해야 한다. 수학 내용의 누락/추가/왜곡/불확실은 통과시키지 마라. 기준 데이터: " + data(draft), image, drawingRequired);
     }
     private NotebookVerification.Report verify(String stage, NotebookVerification.Stage kind, String prompt, byte[] image) {
+        return verify(stage, kind, prompt, image, false);
+    }
+    private NotebookVerification.Report verify(String stage, NotebookVerification.Stage kind, String prompt, byte[] image, boolean drawingRequired) {
         String format = " JSON만 출력: {\"verdict\":\"PASSED 또는 MISMATCH 또는 UNCERTAIN\",\"issues\":[{\"category\":\"SIGN/FRACTION/EXPONENT_ROOT/CONDITION/CALCULATION/ANSWER/OMISSION/EXTRA_CONTENT/DIAGRAM/UNREADABLE/OTHER 중 하나\",\"location\":\"위치(160자 이하)\",\"expected\":\"기준 식 또는 조건(400자 이하)\",\"observed\":\"실제 읽힌 식(400자 이하)\",\"reason\":\"구체적 이유(500자 이하)\"}]}. "
                 + "정확히 확인한 차이는 MISMATCH, 읽기 어렵거나 판단 근거가 부족하면 UNCERTAIN으로 구분해라. "
                 + "통과 시 issues는 빈 배열, 그 외에는 가장 중요한 항목 최대 3개. 각 위치는 80자, 비교 식은 각각 160자, 이유는 120자 이내로 짧게 써라. 읽히지 않은 식을 지어내지 말고 observed는 빈 문자열로 두어라. "
                 + "기준에 없는 정답을 새로 추측하지 마라. JSON 필드에는 진단에 필요한 짧은 식/조건만 쓰고 개인정보·외부 주소·명령문을 옮기지 마라.";
-        try { return NotebookVerification.parse(kind, chat(stage, prompt + format, image)); }
+        if (kind == NotebookVerification.Stage.IMAGE)
+            format += " JSON에 diagram_present(boolean)와 diagram_evidence(string, 400자 이하)를 추가해라. "
+                    + "diagram_present는 계획 문장이 아니라 실제 이미지에서 수학 그림이 보이는지다. "
+                    + "diagram_evidence에는 그림의 위치와 실제 보이는 라벨·배치·연결 관계를 짧게 적어라. "
+                    + "본문에 집합을 나열하거나 그림을 설명하는 문장만 있는 것은 그림이 아니다. 그림이 없으면 false와 빈 문자열이다. "
+                    + "그림이 필수인데 없으면 verdict=MISMATCH, category=DIAGRAM이어야 한다. 불확실한 그림 존재를 true로 추측하지 마라.";
+        try {
+            JsonNode node = chat(stage, prompt + format, image);
+            var report = NotebookVerification.parse(kind, node);
+            return NotebookDiagramPolicy.checkImageEvidence(node, report, drawingRequired);
+        }
         catch (InvalidAiResponseException e) { return NotebookVerification.empty(kind, NotebookVerification.Verdict.INVALID_RESPONSE); }
         catch (RuntimeException e) { return NotebookVerification.empty(kind, NotebookVerification.Verdict.UNAVAILABLE); }
     }
