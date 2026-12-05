@@ -48,8 +48,8 @@ public class OpenAiNotebookPhotoAi implements NotebookPhotoAi {
     public synchronized List<Failure> failures() {return List.copyOf(failures);}
 
     public Draft solve(byte[] photo) {
-        JsonNode node = chat("solve", "사진의 한 문제를 정확히 읽고 풀어라. " + STYLE + " " + NotebookHandwritingStyle.FLOW +
-                " JSON만 출력: {\"readable\":true,\"question\":\"원문\",\"solution\":{\"title\":\"제목\",\"steps\":[\"각 풀이 단계\"],\"answer\":\"정답\",\"diagram\":\"필요한 그림 설명\"}}. 읽을 수 없으면 readable=false.", photo);
+        JsonNode node = chat("solve", "사진의 한 문제를 정확히 읽고 풀어라. " + STYLE + " " + NotebookHandwritingStyle.FLOW + NotebookDiagramGuidance.SOLVE +
+                " JSON만 출력: {\"readable\":true,\"question\":\"원문\",\"solution\":{\"title\":\"제목\",\"steps\":[\"각 풀이 단계\"],\"answer\":\"정답\",\"diagram\":\"검증할 그림 계획, 불필요하면 빈 문자열\"}}. 읽을 수 없으면 readable=false.", photo);
         if (!node.path("readable").asBoolean(false)) throw failure("사진의 수식이나 조건을 읽지 못했어요. 한 문제를 선명하게 다시 촬영해주세요.");
         try {
             String question = node.path("question").asText("");
@@ -57,7 +57,8 @@ public class OpenAiNotebookPhotoAi implements NotebookPhotoAi {
             if (question.isBlank() || question.length() > 6000 || solution == null || solution.title() == null || solution.title().length() > 300
                     || solution.steps() == null || solution.steps().isEmpty() || solution.steps().size() > 30
                     || solution.steps().stream().anyMatch(v -> v == null || v.length() > 2000)
-                    || solution.answer() == null || solution.answer().isBlank() || solution.answer().length() > 2000)
+                    || solution.answer() == null || solution.answer().isBlank() || solution.answer().length() > 2000
+                    || solution.diagram() != null && solution.diagram().length() > 2000)
                 throw failure("풀이 형식을 확인하지 못했어요.");
             return new Draft(question, solution);
         } catch (java.io.IOException e) {throw failure("풀이 형식을 확인하지 못했어요.");}
@@ -67,14 +68,14 @@ public class OpenAiNotebookPhotoAi implements NotebookPhotoAi {
     }
     public NotebookVerification.Report verifyMathReport(byte[] photo, Draft draft) {
         return verify("verify_math", NotebookVerification.Stage.MATH,
-                "원본 사진과 후보 풀이를 독립적으로 검토해라. 원문 전사, 조건, 계산, 부호, 정의역과 정답이 모두 맞아야 통과한다. 불확실하면 통과시키지 마라. 후보 데이터: " + data(draft), photo);
+                "원본 사진과 후보 풀이를 독립적으로 검토해라. 원문 전사, 조건, 계산, 부호, 정의역과 정답이 모두 맞아야 통과한다. 불확실하면 통과시키지 마라. " + NotebookDiagramGuidance.MATH_CHECK + "후보 데이터: " + data(draft), photo);
     }
     public byte[] render(Draft draft) {
         if (!imageReady()) throw failure("승인된 필체 참고 자료와 실제 AI 연결 설정이 필요합니다.");
         var parts = new LinkedMultiValueMap<String, Object>();
         parts.add("model", "gpt-image-2"); parts.add("quality", "medium"); parts.add("size", "1024x1536");
         parts.add("n", "1"); parts.add("output_format", "png");
-        parts.add("prompt", NotebookHandwritingStyle.PROMPT + data(draft));
+        parts.add("prompt", NotebookDiagramGuidance.RENDER + NotebookHandwritingStyle.PROMPT + data(draft));
         for (int i = 0; i < references.size(); i++) {
             final String file = "reference-" + (i + 1) + ".jpg";
             var bytes = new ByteArrayResource(references.get(i)) {public String getFilename() {return file;}};
@@ -92,7 +93,7 @@ public class OpenAiNotebookPhotoAi implements NotebookPhotoAi {
     }
     public NotebookVerification.Report verifyImageReport(byte[] image, Draft draft) {
         return verify("verify_image", NotebookVerification.Stage.IMAGE,
-                "이미지의 모든 풀이/수식을 기준 데이터와 비교해라. 문자, 부호, 첨자, 분수와 결론이 모두 일치하고 읽을 수 있어야 통과한다. 이 출력은 수식과 글 중심의 해설이다. 좌표축이나 함수 그래프가 그려져 있으면 실패로 판정하라. 원문 보기 번호가 주어졌으면 정답의 선택지 번호도 일치해야 한다. 수학 내용의 누락/추가/왜곡/불확실은 통과시키지 마라. 기준 데이터: " + data(draft), image);
+                "이미지의 모든 풀이/수식을 기준 데이터와 비교해라. 문자, 부호, 첨자, 분수와 결론이 모두 일치하고 읽을 수 있어야 통과한다. " + NotebookDiagramGuidance.IMAGE_CHECK + "원문 보기 번호가 주어졌으면 정답의 선택지 번호도 일치해야 한다. 수학 내용의 누락/추가/왜곡/불확실은 통과시키지 마라. 기준 데이터: " + data(draft), image);
     }
     private NotebookVerification.Report verify(String stage, NotebookVerification.Stage kind, String prompt, byte[] image) {
         String format = " JSON만 출력: {\"verdict\":\"PASSED 또는 MISMATCH 또는 UNCERTAIN\",\"issues\":[{\"category\":\"SIGN/FRACTION/EXPONENT_ROOT/CONDITION/CALCULATION/ANSWER/OMISSION/EXTRA_CONTENT/DIAGRAM/UNREADABLE/OTHER 중 하나\",\"location\":\"위치(160자 이하)\",\"expected\":\"기준 식 또는 조건(400자 이하)\",\"observed\":\"실제 읽힌 식(400자 이하)\",\"reason\":\"구체적 이유(500자 이하)\"}]}. "
