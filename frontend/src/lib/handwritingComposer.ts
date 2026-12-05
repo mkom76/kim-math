@@ -1,6 +1,6 @@
 import atlas from '@/assets/handwriting/glyphs.json'
-import supplementUrl from '@/assets/handwriting/km-handwriting-supplement.woff2?url'
-import type { NotebookSolution } from '@/api/solutionNotebook'
+import { mathStrokes } from './handwritingMathStrokes'
+import type { NotebookDrawing, NotebookSolution } from '@/api/solutionNotebook'
 
 interface Glyph {
   src: string
@@ -11,8 +11,12 @@ interface Glyph {
   padX: number
   padY: number
   kind?: string
+  inkVersion: number
 }
-const glyphs: Record<string, Glyph> = atlas
+const glyphs: Record<string, Glyph> = { ...atlas }
+glyphs['−'] = glyphs['-']!
+for (const [index, text] of Array.from('⁰¹²³⁴⁵⁶⁷⁸⁹').entries())
+  glyphs[text] = { ...glyphs[String(index)]!, height: 0.5, baseline: 1.03 }
 type Node =
   | { type: 'glyph'; text: string }
   | { type: 'space' }
@@ -29,6 +33,7 @@ export interface Mark {
   em: number
   native: boolean
   answer?: boolean
+  bold?: boolean
 }
 interface Box {
   w: number
@@ -36,9 +41,37 @@ interface Box {
   d: number
   marks: Mark[]
 }
+export interface HandwritingOptions {
+  highlight?: boolean
+  emphasis?: readonly { step: number; text: string }[]
+}
+interface HighlightBand {
+  x: number
+  y: number
+  w: number
+  h: number
+  step: number
+  text: string
+}
+
+function keyConcepts(solution: NotebookSolution) {
+  // Prefer an early conceptual statement. Calculated equalities and values are not
+  // treated as concepts; explicit emphasis can select a different passage.
+  for (const [index, step] of solution.steps.slice(0, -1).entries()) {
+    for (const sentence of step.split(/(?<=[.!?])\s+|\n/u)) {
+      const text = sentence.trim()
+      if (
+        text.length <= 120 &&
+        (text.match(/[가-힣]/gu)?.length ?? 0) >= 4 &&
+        /(?:이다|같다|성립한다|필요하다)[.!]?$/u.test(text) &&
+        !/[\d=<>≤≥]/u.test(text)
+      )
+        return [{ step: index + 1, text }]
+    }
+  }
+  return []
+}
 type Measure = (text: string, em: number) => number
-const font = (em: number) =>
-  `${em}px "KM Handwriting Supplement", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`
 const symbols: Record<string, string> = {
   le: '≤',
   leq: '≤',
@@ -60,6 +93,12 @@ const symbols: Record<string, string> = {
   gamma: 'γ',
   theta: 'θ',
   pi: 'π',
+  cap: '∩',
+  cup: '∪',
+  subset: '⊂',
+  subseteq: '⊆',
+  emptyset: '∅',
+  setminus: '−',
 }
 const phrases = Object.keys(glyphs)
   .filter((key) => glyphs[key]?.kind === 'phrase')
@@ -124,9 +163,20 @@ export function parseHandwriting(text: string): Node {
         if (text[i++] !== '{') return fail()
         const end = text.indexOf('}', i)
         if (end < 0 || /[{}\\]/.test(text.slice(i, end))) return fail()
-        const children: Node[] = Array.from(text.slice(i, end)).map((text) =>
-          /\s/u.test(text) ? { type: 'space' } : { type: 'glyph', text },
-        )
+        const literal = text.slice(i, end)
+        const children: Node[] = []
+        let at = 0
+        while (at < literal.length) {
+          const phrase = phrases.find((key) => literal.startsWith(key, at))
+          if (phrase) {
+            children.push({ type: 'glyph', text: phrase })
+            at += phrase.length
+          } else {
+            const c = String.fromCodePoint(literal.codePointAt(at)!)
+            at += c.length
+            children.push(/\s/u.test(c) ? { type: 'space' } : { type: 'glyph', text: c })
+          }
+        }
         i = end + 1
         return { type: 'row', children }
       }
@@ -167,21 +217,15 @@ function shifted(box: Box, x: number, y: number): Mark[] {
 function layout(node: Node, em: number, measure: Measure): Box {
   if (node.type === 'space') return { w: em * 0.36, a: 0, d: 0, marks: [] }
   if (node.type === 'glyph') {
-    const glyph = glyphs[node.text]
+    const glyph = glyphs[node.text] || mathStrokes[node.text]
     if (glyph) {
-      const h = glyph.height * em,
+      const inkScale = /^[A-Za-z0-9]$/u.test(node.text) ? 0.84 / glyph.height : 1
+      const h = glyph.height * em * inkScale,
         w = (h * glyph.w) / glyph.h,
-        a = glyph.baseline * em
+        a = /^[A-Za-z0-9]$/u.test(node.text) ? 0.79 * em : glyph.baseline * em
       return { w, a, d: h - a, marks: [{ text: node.text, x: 0, y: -a, w, h, em, native: false }] }
     }
-    const w = measure(node.text, em)
-    if (!Number.isFinite(w) || w < 0) return fail()
-    return {
-      w,
-      a: em * 0.79,
-      d: em * 0.2,
-      marks: [{ text: node.text, x: 0, y: -em * 0.79, w, h: em * 0.99, em, native: true }],
-    }
+    throw new MissingHandwritingError([node.text])
   }
   if (node.type === 'row') {
     let w = 0,
@@ -296,7 +340,45 @@ function mathAtoms(nodes: Node[]): Node[][] {
   return atoms
 }
 
-export function planHandwriting(solution: NotebookSolution, measure: Measure) {
+class MissingHandwritingError extends Error {
+  constructor(readonly missingGlyphs: string[]) {
+    super('missing-teacher-handwriting')
+  }
+}
+export function missingHandwriting(solution: NotebookSolution): string[] {
+  const missing = new Set<string>()
+  function visit(node: Node) {
+    if (node.type === 'glyph') {
+      if (!glyphs[node.text] && !mathStrokes[node.text]) missing.add(node.text)
+    } else if (node.type === 'row') node.children.forEach(visit)
+    else if (node.type === 'frac') {
+      visit(node.num)
+      visit(node.den)
+    } else if (node.type === 'sqrt') visit(node.body)
+    else if (node.type === 'scripts') {
+      visit(node.base)
+      if (node.sup) visit(node.sup)
+      if (node.sub) visit(node.sub)
+    }
+  }
+  const texts = [
+    solution.title,
+    ...solution.steps,
+    `∴ ${solution.answer}`,
+    ...(solution.drawings?.length
+      ? solution.drawings.flatMap((d) => d.labels.map((l) => l.text))
+      : [solution.diagram || '']),
+  ]
+  for (const text of texts) visit(parseHandwriting(text))
+  return Array.from(missing).sort()
+}
+export function planHandwriting(
+  solution: NotebookSolution,
+  measure: Measure = () => {
+    throw new Error('font-rendering-disabled')
+  },
+  options: HandwritingOptions = {},
+) {
   if (
     !solution ||
     !Array.isArray(solution.steps) ||
@@ -308,21 +390,33 @@ export function planHandwriting(solution: NotebookSolution, measure: Measure) {
     solution.steps.some((step) => typeof step !== 'string')
   )
     return fail()
+  const missing = missingHandwriting(solution)
+  if (missing.length) throw new MissingHandwritingError(missing)
+  const drawings = solution.drawings ?? []
+  if (!Array.isArray(drawings) || drawings.length > 3) return fail()
   const sections = [
-    solution.title,
-    ...solution.steps,
-    solution.diagram || '',
-    `답: ${solution.answer}`,
-  ].filter((text) => text.trim())
-  if (sections.join('\n').length > 12000) return fail()
+    { text: solution.title, step: 0 },
+    ...solution.steps.map((text, i) => ({ text, step: i + 1 })),
+    { text: drawings.length ? '' : solution.diagram || '', step: 0 },
+    { text: `∴ ${solution.answer}`, step: -1 },
+  ].filter(({ text }) => text.trim())
+  if (sections.map((s) => s.text).join('\n').length > 12000) return fail()
   const width = 960,
-    em = 44,
+    em = drawings.length ? 36 : 44,
     pad = 48,
     maxWidth = width - pad * 2,
-    marks: Mark[] = []
+    marks: Mark[] = [],
+    highlights: HighlightBand[] = [],
+    answerBoxes: { x: number; y: number; w: number; h: number }[] = [],
+    shapes: NotebookDrawing['shapes'] = [],
+    frames: { afterStep: number; x: number; y: number; width: number; height: number }[] = []
   let y = 48,
     lines = 0
-  sections.forEach((section, index) => {
+  const emphasis = (options.emphasis ?? keyConcepts(solution)).slice(0, 4)
+  // Preserve every proof step in order. Drawing descriptions are replaced only by their exact geometry.
+  sections.forEach(({ text: section, step }, index) => {
+    const sectionStart = marks.length
+    const sectionLines: { start: number; end: number }[] = []
     for (const line of section.replace(/\r/g, '').split('\n')) {
       const parsed = parseHandwriting(line)
       if (parsed.type !== 'row') return fail()
@@ -341,9 +435,11 @@ export function planHandwriting(solution: NotebookSolution, measure: Measure) {
         if (!row.length) return
         const b = layout({ type: 'row', children: row }, em, measure)
         y += b.a
+        const start = marks.length
         marks.push(
           ...shifted(b, pad, y).map((m) => ({ ...m, answer: index === sections.length - 1 })),
         )
+        sectionLines.push({ start, end: marks.length })
         y += b.d + em * 0.55
         row = []
         lines++
@@ -369,30 +465,176 @@ export function planHandwriting(solution: NotebookSolution, measure: Measure) {
       }
       flush()
     }
+    if (step === -1) {
+      for (const line of sectionLines) {
+        const answer = marks.slice(line.start, line.end).filter((mark) => mark.text !== '∴')
+        if (!answer.length) continue
+        const left = Math.min(...answer.map((mark) => mark.x))
+        const right = Math.max(...answer.map((mark) => mark.x + mark.w))
+        const top = Math.min(...answer.map((mark) => mark.y))
+        const bottom = Math.max(...answer.map((mark) => mark.y + mark.h))
+        const gap = em * 0.16
+        answerBoxes.push({
+          x: left - gap,
+          y: top - gap,
+          w: right - left + gap * 2,
+          h: bottom - top + gap * 2,
+        })
+      }
+    }
+    if (options.highlight !== false) {
+      const ranges: { start: number; end: number; text: string }[] = []
+      if (step > 0) {
+        for (const selected of emphasis.filter((item) => item.step === step)) {
+          if (
+            typeof selected.text !== 'string' ||
+            !selected.text.trim() ||
+            selected.text.length > 120
+          )
+            continue
+          // Match whole laid-out glyphs; never guess a cut through a word or fraction.
+          let target: string[]
+          try {
+            target = layout(parseHandwriting(selected.text), em, measure).marks.map((m) => m.text)
+          } catch {
+            continue
+          }
+          if (!target.length) continue
+          for (let at = sectionStart; at + target.length <= marks.length; at++) {
+            if (target.every((text, i) => marks[at + i]!.text === text)) {
+              ranges.push({ start: at, end: at + target.length, text: selected.text })
+              break
+            }
+          }
+        }
+      }
+      for (const range of ranges) {
+        for (const line of sectionLines) {
+          const selected = marks.slice(
+            Math.max(range.start, line.start),
+            Math.min(range.end, line.end),
+          )
+          if (!selected.length || range.end <= line.start || range.start >= line.end) continue
+          for (const mark of selected) mark.bold = true
+          const left = Math.min(...selected.map((m) => m.x))
+          const right = Math.max(...selected.map((m) => m.x + m.w))
+          const top = Math.min(...selected.map((m) => m.y))
+          const bottom = Math.max(...selected.map((m) => m.y + m.h))
+          const x = Math.max(8, left - em * 0.13)
+          const bandY = top + Math.min((bottom - top) * 0.18, em * 0.14)
+          highlights.push({
+            x,
+            y: bandY,
+            w: Math.min(width - 8, right + em * 0.13) - x,
+            h: bottom - bandY + em * 0.08,
+            step,
+            text: range.text,
+          })
+        }
+      }
+    }
     y += em * 0.25
+    if (step > 0) {
+      for (const drawing of drawings.filter((d) => d.afterStep === step)) {
+        const panel = planDrawing(drawing, solution.steps.length, measure)
+        frames.push({ afterStep: step, x: pad, y, width: maxWidth, height: drawing.height })
+        marks.push(...panel.marks.map((mark) => ({ ...mark, x: mark.x + pad, y: mark.y + y })))
+        shapes.push(
+          ...panel.shapes.map((shape) => ({
+            ...shape,
+            x1: shape.x1 + pad,
+            x2: shape.x2 + pad,
+            y1: shape.y1 + y,
+            y2: shape.y2 + y,
+          })),
+        )
+        y += drawing.height + em * 0.5
+      }
+    }
   })
+  if (frames.length !== drawings.length) return fail()
   const height = Math.ceil(y + 32)
   if (!marks.length || lines > 100 || width * height * 2.25 > 6_000_000) return fail()
-  return { width, height, marks, usedFallbackFont: marks.some((m) => m.native) }
+  return {
+    width,
+    height,
+    marks,
+    shapes,
+    frames,
+    highlights,
+    answerBoxes,
+    usedFallbackFont: false as const,
+  }
 }
 
-let loadedFont: Promise<void> | undefined
-async function ensureHandwritingFont() {
-  loadedFont ??= (async () => {
-    const face = new FontFace(
-      'KM Handwriting Supplement',
-      `url("${supplementUrl}") format("woff2")`,
+function planDrawing(drawing: NotebookDrawing, steps: number, measure: Measure) {
+  const inside = (x: number, y: number) =>
+    Number.isFinite(x) &&
+    Number.isFinite(y) &&
+    x >= 24 &&
+    x <= 840 &&
+    y >= 24 &&
+    y <= drawing.height - 24
+  if (
+    !Number.isInteger(drawing.afterStep) ||
+    drawing.afterStep < 1 ||
+    drawing.afterStep > steps ||
+    !Number.isInteger(drawing.height) ||
+    drawing.height < 120 ||
+    drawing.height > 600 ||
+    !Array.isArray(drawing.shapes) ||
+    !drawing.shapes.length ||
+    drawing.shapes.length > 40 ||
+    !Array.isArray(drawing.labels) ||
+    !drawing.labels.length ||
+    drawing.labels.length > 40
+  )
+    return fail()
+  for (const shape of drawing.shapes) {
+    if (
+      !['ellipse', 'line', 'arrow'].includes(shape.kind) ||
+      !inside(shape.x1, shape.y1) ||
+      !inside(shape.x2, shape.y2) ||
+      (shape.x1 === shape.x2 && shape.y1 === shape.y2) ||
+      (shape.kind === 'ellipse' && (shape.x2 - shape.x1 < 32 || shape.y2 - shape.y1 < 32))
     )
-    const loaded = await face.load()
-    document.fonts.add(loaded)
-  })().catch((error) => {
-    loadedFont = undefined
-    throw error
-  })
-  return loadedFont
+      return fail()
+  }
+  const marks: Mark[] = [],
+    rectangles: { x: number; y: number; w: number; h: number }[] = []
+  for (const label of drawing.labels) {
+    if (
+      typeof label.text !== 'string' ||
+      !label.text.trim() ||
+      label.text.length > 120 ||
+      /[\u0000-\u001f]/u.test(label.text) ||
+      !inside(label.x, label.y)
+    )
+      return fail()
+    const box = layout(parseHandwriting(label.text), 30, measure)
+    if (label.x + box.w > 852 || label.y + box.a + box.d > drawing.height - 8) return fail()
+    const rect = { x: label.x, y: label.y, w: box.w, h: box.a + box.d }
+    if (
+      rectangles.some(
+        (other) =>
+          rect.x < other.x + other.w + 4 &&
+          rect.x + rect.w + 4 > other.x &&
+          rect.y < other.y + other.h + 4 &&
+          rect.y + rect.h + 4 > other.y,
+      )
+    )
+      return fail()
+    rectangles.push(rect)
+    marks.push(...shifted(box, label.x, label.y + box.a))
+  }
+  return { marks, shapes: drawing.shapes }
 }
+
 let loaded: Promise<Record<string, HTMLImageElement>> | undefined
 function images() {
+  // New crops must use the same ink preparation as the rest of the atlas.
+  if (Object.values(glyphs).some((glyph) => glyph.inkVersion !== 1))
+    return Promise.reject(new Error('unprepared-handwriting'))
   loaded ??= Promise.all(
     Object.entries(glyphs).map(async ([key, glyph]) => {
       const image = new Image()
@@ -412,31 +654,83 @@ function images() {
     })
   return loaded
 }
-export type HandwritingResult = { ok: true; blob: Blob; usedFallbackFont: boolean } | { ok: false }
+export type HandwritingResult =
+  | { ok: true; blob: Blob; usedFallbackFont: false }
+  | { ok: false; missingGlyphs?: string[] }
 export async function composeNotebookSolution(
   solution: NotebookSolution,
+  options: HandwritingOptions = {},
 ): Promise<HandwritingResult> {
   try {
+    const missing = missingHandwriting(solution)
+    if (missing.length) return { ok: false, missingGlyphs: missing }
     const canvas = document.createElement('canvas'),
       ctx = canvas.getContext('2d')
     if (!ctx) return { ok: false }
-    await ensureHandwritingFont()
-    const plan = planHandwriting(solution, (text, em) => {
-      ctx.font = font(em)
-      return ctx.measureText(text).width
-    })
+    const plan = planHandwriting(solution, undefined, options)
     const source = await images()
     canvas.width = Math.ceil(plan.width * 1.5)
     canvas.height = Math.ceil(plan.height * 1.5)
     ctx.scale(1.5, 1.5)
     ctx.fillStyle = '#fff'
     ctx.fillRect(0, 0, plan.width, plan.height)
+    // Paint translucent marker ink behind all handwriting and fixed math geometry.
+    ctx.fillStyle = 'rgba(255, 229, 70, 0.52)'
+    for (const band of plan.highlights) ctx.fillRect(band.x, band.y, band.w, band.h)
+    ctx.strokeStyle = '#10161e'
+    ctx.lineWidth = 1.8
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    for (const shape of plan.shapes) {
+      ctx.beginPath()
+      if (shape.kind === 'ellipse') {
+        ctx.ellipse(
+          (shape.x1 + shape.x2) / 2,
+          (shape.y1 + shape.y2) / 2,
+          (shape.x2 - shape.x1) / 2,
+          (shape.y2 - shape.y1) / 2,
+          0,
+          0,
+          Math.PI * 2,
+        )
+      } else {
+        ctx.moveTo(shape.x1, shape.y1)
+        ctx.lineTo(shape.x2, shape.y2)
+        if (shape.kind === 'arrow') {
+          const angle = Math.atan2(shape.y2 - shape.y1, shape.x2 - shape.x1)
+          for (const offset of [-0.45, 0.45]) {
+            ctx.moveTo(shape.x2, shape.y2)
+            ctx.lineTo(
+              shape.x2 - 12 * Math.cos(angle + offset),
+              shape.y2 - 12 * Math.sin(angle + offset),
+            )
+          }
+        }
+      }
+      ctx.stroke()
+    }
     for (const mark of plan.marks) {
       ctx.fillStyle = mark.answer ? '#c7353d' : '#10161e'
-      if (mark.native) {
-        ctx.font = font(mark.em)
-        ctx.textBaseline = 'top'
-        ctx.fillText(mark.text, mark.x, mark.y)
+      const inkWeight = mark.bold ? 1.35 : 1
+      if (mark.text === 'bar') {
+        const h = mark.em * 0.0444 * inkWeight
+        ctx.fillRect(mark.x, mark.y + (mark.h - h) / 2, mark.w, h)
+        continue
+      }
+      const vector = !glyphs[mark.text] ? mathStrokes[mark.text] : undefined
+      if (vector) {
+        ctx.strokeStyle = ctx.fillStyle
+        ctx.lineWidth = Math.max(0.8, mark.em * 0.0444) * inkWeight
+        for (const stroke of vector.strokes) {
+          ctx.beginPath()
+          stroke.forEach(([x, y], i) => {
+            const px = mark.x + (x! / 100) * mark.w,
+              py = mark.y + (y! / 100) * mark.h
+            if (i === 0) ctx.moveTo(px, py)
+            else ctx.lineTo(px, py)
+          })
+          ctx.stroke()
+        }
         continue
       }
       const glyph = glyphs[mark.text]!,
@@ -447,23 +741,37 @@ export async function composeNotebookSolution(
         y = mark.y - py,
         w = mark.w + px * 2,
         h = mark.h + py * 2
-      if (mark.answer) {
+      if (mark.answer || mark.bold) {
         const layer = document.createElement('canvas')
         layer.width = Math.ceil(w * 1.5) + 2
         layer.height = Math.ceil(h * 1.5) + 2
         const lc = layer.getContext('2d')
         if (!lc) return { ok: false }
         lc.drawImage(im, 0, 0, w * 1.5, h * 1.5)
+        // Thicken the teacher's own ink around its original position, never stretch
+        // the glyph or substitute a font. Existing transparent padding keeps it inside.
+        if (mark.bold) {
+          const radius = ((mark.em * 0.0444 * (inkWeight - 1)) / 2) * 1.5
+          for (let i = 0; i < 8; i++) {
+            const angle = (i * Math.PI) / 4
+            lc.drawImage(im, Math.cos(angle) * radius, Math.sin(angle) * radius, w * 1.5, h * 1.5)
+          }
+        }
         lc.globalCompositeOperation = 'source-in'
-        lc.fillStyle = '#c7353d'
+        lc.fillStyle = mark.answer ? '#c7353d' : '#10161e'
         lc.fillRect(0, 0, layer.width, layer.height)
         ctx.drawImage(layer, x, y, layer.width / 1.5, layer.height / 1.5)
       } else ctx.drawImage(im, x, y, w, h)
     }
+    ctx.strokeStyle = '#c7353d'
+    ctx.lineWidth = 1.8
+    for (const box of plan.answerBoxes) ctx.strokeRect(box.x, box.y, box.w, box.h)
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
     if (!blob || blob.type !== 'image/png') return { ok: false }
     return { ok: true, blob, usedFallbackFont: plan.usedFallbackFont }
-  } catch {
+  } catch (error) {
+    if (error instanceof MissingHandwritingError)
+      return { ok: false, missingGlyphs: error.missingGlyphs }
     return { ok: false }
   }
 }

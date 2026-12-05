@@ -49,7 +49,8 @@ public class OpenAiNotebookPhotoAi implements NotebookPhotoAi {
 
     public Draft solve(byte[] photo) {
         JsonNode node = chat("solve", "사진의 한 문제를 정확히 읽고 풀어라. " + STYLE + " " + NotebookHandwritingStyle.FLOW + NotebookDiagramGuidance.SOLVE +
-                " JSON만 출력: {\"readable\":true,\"question\":\"원문\",\"solution\":{\"title\":\"제목\",\"steps\":[\"각 풀이 단계\"],\"answer\":\"정답\",\"diagram\":\"검증할 그림 계획, 불필요하면 빈 문자열\"}}. 읽을 수 없으면 readable=false.", photo);
+                NotebookDiagramGuidance.CODE_DRAWING +
+                " JSON만 출력: {\"readable\":true,\"question\":\"원문\",\"solution\":{\"title\":\"제목\",\"steps\":[\"각 풀이 단계\"],\"answer\":\"정답\",\"diagram\":\"검증할 그림 계획, 불필요하면 빈 문자열\",\"drawings\":[]}}. 읽을 수 없으면 readable=false.", photo);
         if (!node.path("readable").asBoolean(false)) throw failure("사진의 수식이나 조건을 읽지 못했어요. 한 문제를 선명하게 다시 촬영해주세요.");
         try {
             String question = node.path("question").asText("");
@@ -60,6 +61,7 @@ public class OpenAiNotebookPhotoAi implements NotebookPhotoAi {
                     || solution.answer() == null || solution.answer().isBlank() || solution.answer().length() > 2000
                     || solution.diagram() != null && solution.diagram().length() > 2000)
                 throw failure("풀이 형식을 확인하지 못했어요.");
+            NotebookDrawing.validate(solution);
             return new Draft(question, solution);
         } catch (java.io.IOException e) {throw failure("풀이 형식을 확인하지 못했어요.");}
     }
@@ -68,7 +70,9 @@ public class OpenAiNotebookPhotoAi implements NotebookPhotoAi {
     }
     public NotebookVerification.Report verifyMathReport(byte[] photo, Draft draft) {
         return verify("verify_math", NotebookVerification.Stage.MATH,
-                "원본 사진과 후보 풀이를 독립적으로 검토해라. 원문 전사, 조건, 계산, 부호, 정의역과 정답이 모두 맞아야 통과한다. 불확실하면 통과시키지 마라. " + NotebookDiagramGuidance.MATH_CHECK + "후보 데이터: " + data(draft), photo);
+                "원본 사진과 후보 풀이를 독립적으로 검토해라. 원문 전사, 조건, 계산, 부호, 정의역과 정답이 모두 맞아야 통과한다. 불확실하면 통과시키지 마라. " + NotebookDiagramGuidance.MATH_CHECK
+                        + "drawings의 도형 좌표, 라벨, 화살표의 출발과 도착도 실제로 그려질 데이터다. 겹치는 영역의 원소, 이동 방향과 수치가 원문과 풀이에 맞는지 확인하고 잘못됐으면 DIAGRAM으로 지적하라. "
+                        + "후보 데이터: " + data(draft), photo);
     }
     public byte[] render(Draft draft) {
         if (!imageReady()) throw failure("승인된 필체 참고 자료와 실제 AI 연결 설정이 필요합니다.");

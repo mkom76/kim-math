@@ -4,6 +4,19 @@ package com.example.service.notebook;
 final class NotebookDiagramGuidance {
     private NotebookDiagramGuidance() {}
 
+    static final String CODE_DRAWING = """
+            그림을 포함할 때는 solution.diagram의 설명과 일치하는 solution.drawings도 반드시 작성하라.
+            drawings는 최대 3개이며 각 항목은 {"afterStep":1,"height":360,
+            "shapes":[{"kind":"ellipse","x1":80,"y1":60,"x2":480,"y2":300}],
+            "labels":[{"text":"A","x":100,"y":80}]} 형식이다.
+            afterStep은 그림을 넣을 풀이 단계 번호(1부터), height는 120~600이다. 도형은 ellipse(경계 상자),
+            line, arrow(출발 x1,y1에서 도착 x2,y2)만 사용한다. 모든 x좌표는 24~840,
+            y좌표는 24~height-24이다. 라벨은 글자 크기 30으로 그리므로 폭과 여백을 충분히 남겨라.
+            각 그림의 shapes와 labels는 각각 1~40개, 라벨 한 개는 120자 이하이다.
+            좌표와 라벨을 코드가 그대로 그리며 숫자·수식·관계를 다시 추측하지 않는다. 라벨과 선이 겹치지 않게 하라.
+            그림이 불필요하면 drawings=[]이다. 그림을 썼다는 이유로 steps의 계산·증명·상한·달성 사례를 생략하지 마라.
+            """;
+
     static final String SOLVE = """
             문제에서 그림을 요구하거나 그림이 핵심 관계를 이해하는 데 도움이 될 때 그림을 활용하라.
             아래 그림 필수 조건을 지켜라. 집합의 교집합·차집합·소속 관계를 %d단계 이상 설명하면

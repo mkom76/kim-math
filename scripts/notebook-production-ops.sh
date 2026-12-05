@@ -106,10 +106,15 @@ def wait_healthy():
         if inspect('{{.State.Health.Status}}') == 'healthy': return
         time.sleep(3)
     raise RuntimeError('Backend did not become healthy')
+def render_mode_pins(mode):
+    if mode == 'code-handwriting': return [] # Teacher ink is bundled with the frontend.
+    if mode == 'server-image': return STYLE_PINS
+    if mode == 'client-handwriting': return PINS
+    raise RuntimeError('Unknown notebook rendering mode')
+
 def verify_ready(expected):
     if inspect('{{index .Config.Labels "org.opencontainers.image.revision"}}') != expected:
         raise RuntimeError('Unexpected backend image revision')
-    verify_files()
     values = json.loads(run(['docker','inspect','--format','{{json .Config.Env}}','kim-math-backend']))
     env = dict(value.split('=',1) for value in values if '=' in value)
     required = {'SOLUTION_NOTEBOOK_ENABLED':'true','SOLUTION_NOTEBOOK_DAILY_LIMIT':'3',
@@ -119,9 +124,7 @@ def verify_ready(expected):
     if any(env.get(k) != v for k,v in required.items()) or not env.get('OPENAI_API_KEY'):
         raise RuntimeError('Notebook runtime configuration is not ready')
     mode = env.get('SOLUTION_NOTEBOOK_RENDER_MODE','client-handwriting')
-    if mode not in ('client-handwriting','server-image'):
-        raise RuntimeError('Unknown notebook rendering mode')
-    active_pins = STYLE_PINS if mode == 'server-image' else PINS
+    active_pins = render_mode_pins(mode)
     verify_files(active_pins)
     for name,digest in active_pins:
         actual = run(['docker','exec','kim-math-backend','sha256sum','/run/notebook-references/'+name]).split()[0]
@@ -134,6 +137,28 @@ def verify_ready(expected):
     print('private_references_verified='+str(len(active_pins)))
     print('notebook_render_mode='+mode)
     print('openai_key_configured=true')
+
+def switch_render_mode(expected, target):
+    if inspect('{{index .Config.Labels "org.opencontainers.image.revision"}}') != expected:
+        raise RuntimeError('Expected code has not been deployed')
+    values = json.loads(run(['docker','inspect','--format','{{json .Config.Env}}','kim-math-backend']))
+    env = dict(value.split('=',1) for value in values if '=' in value)
+    previous = env.get('SOLUTION_NOTEBOOK_RENDER_MODE','client-handwriting')
+    render_mode_pins(previous)
+    verify_files(render_mode_pins(target))
+    settings({'SOLUTION_NOTEBOOK_RENDER_MODE':target})
+    try:
+        run(COMPOSE+['up','-d','--no-deps','backend'])
+        wait_healthy()
+        verify_ready(expected)
+        print('notebook_render_mode_operation=passed')
+    except Exception:
+        settings({'SOLUTION_NOTEBOOK_RENDER_MODE':previous})
+        run(COMPOSE+['up','-d','--no-deps','backend'])
+        wait_healthy()
+        verify_ready(expected)
+        print('notebook_render_mode_operation=failed_previous_mode_restored')
+        raise
 operation = os.environ.get('NOTEBOOK_OPERATION','')
 expected = os.environ.get('NOTEBOOK_EXPECTED_SERVER_SHA','')
 if not re.fullmatch('[a-f0-9]{40}', expected): raise RuntimeError('Invalid expected server revision')
@@ -217,26 +242,10 @@ elif operation == 'notebook-prepare':
     print('private_references_verified=2')
     print('usage_volume_permissions=passed')
     print('openai_key_reused=true')
-elif operation in ('notebook-style-activate','notebook-style-disable'):
-    if inspect('{{index .Config.Labels "org.opencontainers.image.revision"}}') != expected:
-        raise RuntimeError('Expected code has not been deployed')
-    values = json.loads(run(['docker','inspect','--format','{{json .Config.Env}}','kim-math-backend']))
-    env = dict(value.split('=',1) for value in values if '=' in value)
-    previous = env.get('SOLUTION_NOTEBOOK_RENDER_MODE','client-handwriting')
-    if previous not in ('client-handwriting','server-image'): raise RuntimeError('Unknown previous rendering mode')
-    target = 'server-image' if operation == 'notebook-style-activate' else 'client-handwriting'
-    verify_files(STYLE_PINS if target == 'server-image' else PINS)
-    settings({'SOLUTION_NOTEBOOK_RENDER_MODE':target})
-    try:
-        run(COMPOSE+['up','-d','--no-deps','backend'])
-        wait_healthy()
-        verify_ready(expected)
-        print('notebook_style_operation=passed')
-    except Exception:
-        settings({'SOLUTION_NOTEBOOK_RENDER_MODE':previous})
-        run(COMPOSE+['up','-d','--no-deps','backend'])
-        print('notebook_style_operation=failed_previous_mode_restored')
-        raise
+elif operation in ('notebook-style-activate','notebook-style-disable','notebook-code-activate'):
+    target = {'notebook-style-activate':'server-image','notebook-style-disable':'client-handwriting',
+              'notebook-code-activate':'code-handwriting'}[operation]
+    switch_render_mode(expected, target)
 elif operation == 'notebook-activate':
     if inspect('{{index .Config.Labels "org.opencontainers.image.revision"}}') != expected:
         raise RuntimeError('Expected code has not been deployed')

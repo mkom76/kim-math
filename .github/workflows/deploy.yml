@@ -15,6 +15,7 @@ on:
           - notebook-prepare
           - notebook-activate
           - notebook-verify
+          - notebook-code-activate
           - notebook-style-prepare
           - notebook-style-activate
           - notebook-style-verify

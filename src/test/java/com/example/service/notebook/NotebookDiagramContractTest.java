@@ -55,10 +55,42 @@ class NotebookDiagramContractTest {
                         verdict==Verdict.MISMATCH?"꼭짓점의 y좌표 부호가 다릅니다.":"꼭짓점의 좌표를 확인할 수 없습니다.")))));
     }
     private HandwrittenSolutionService service(NotebookPhotoAi ai) {
+        return service(ai,"server-image");
+    }
+    private HandwrittenSolutionService service(NotebookPhotoAi ai,String mode) {
         return new HandwrittenSolutionService(ai,new ObjectMapper(),new MockEnvironment()
                 .withProperty("app.solution-notebook.live.enabled","true")
                 .withProperty("app.solution-notebook.live.usage-dir",root.toString())
-                .withProperty("app.solution-notebook.live.render-mode","server-image"));
+                .withProperty("app.solution-notebook.live.render-mode",mode));
+    }
+    @Test void codeHandwritingKeepsTheSetProofAndDrawingsWithOnlyTwoRequests() throws Exception {
+        var mapper=new ObjectMapper();
+        var solution=mapper.readValue(java.nio.file.Files.readString(Path.of(
+                "frontend/src/lib/__fixtures__/sets-notebook.json")),Solution.class);
+        for(boolean hasDrawing:List.of(true,false)) {
+            var candidate=hasDrawing?solution:new Solution(solution.title(),solution.steps(),solution.answer(),solution.diagram());
+            var draft=new Draft(SETS.question(),candidate);
+            try(var stub=new Stub(draft,null)) {
+                var service=service(stub.provider(),"code-handwriting");
+                try {
+                    assertThat(service.configuration(OWNER).renderMode()).isEqualTo(RenderMode.CLIENT_HANDWRITING);
+                    var result=complete(service,service.start(OWNER,stub.image,0).id());
+                    assertThat(stub.requests).hasSize(2).allMatch(r->r.path().equals("/v1/chat/completions"));
+                    assertThat(result.solution()).isEqualTo(candidate);
+                    assertThat(result.imageAvailable()).isFalse(); // Bytes are composed locally, never from an AI image.
+                    if(hasDrawing) {
+                        assertThat(result.state()).isEqualTo(State.SUCCEEDED);
+                        assertThat(result.renderMode()).isEqualTo(RenderMode.CLIENT_HANDWRITING);
+                        assertThat(result.verification().stage()).isEqualTo(Stage.MATH);
+                        assertThat(result.verification().passed()).isTrue();
+                        assertThat(stub.text(1)).contains("drawings","도형 좌표","화살표","7, 10","3, 4, 5");
+                    } else {
+                        assertThat(result.state()).isEqualTo(State.REVIEW_REQUIRED);
+                        assertThat(result.verification().issues().getFirst().category()).isEqualTo(Category.DIAGRAM);
+                    }
+                } finally {service.close();}
+            }
+        }
     }
     private JobView complete(HandwrittenSolutionService service,String id) throws Exception {
         for(int i=0;i<500;i++) {
