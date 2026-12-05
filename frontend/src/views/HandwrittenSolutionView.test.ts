@@ -656,7 +656,7 @@ describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
     const view = await compositionResult()
     expect(composer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ answer: '5' }))
     expect(view.get('.sample-image-button img').attributes('src')).toBe('blob:composed')
-    expect(view.get('.composition-notice').text()).toContain('일부 글자는 비슷한 손글씨')
+    expect(view.get('.composition-notice').text()).toContain('보완 손글씨 글꼴을 단어 단위로 조합')
     expect(view.get('a[download]').attributes('download')).toBe('김수학_수희쌤필체.png')
     await view.get('.handwriting-choices button:last-child').trigger('click')
     expect(view.get('.sample-image-button img').attributes('src')).toBe('blob:original')

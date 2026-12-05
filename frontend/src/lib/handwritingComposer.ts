@@ -14,7 +14,7 @@ interface Glyph {
 }
 const glyphs: Record<string, Glyph> = atlas
 type Node =
-  | { type: 'glyph'; text: string }
+  | { type: 'glyph'; text: string; forceFont?: boolean }
   | { type: 'space' }
   | { type: 'row'; children: Node[] }
   | { type: 'frac'; num: Node; den: Node }
@@ -100,6 +100,15 @@ export function parseHandwriting(text: string): Node {
   }
   function atom(depth: number): Node {
     if (depth > 12 || i >= text.length) return fail()
+    const word = /^[가-힣]+/u.exec(text.slice(i))?.[0]
+    if (word) {
+      i += word.length
+      // Keep one writing source within a Korean word, including particles/endings.
+      if (glyphs[word]) return { type: 'glyph', text: word }
+      if (Array.from(word).every((c) => !!glyphs[c]))
+        return { type: 'row', children: Array.from(word).map((text) => ({ type: 'glyph', text })) }
+      return { type: 'glyph', text: word, forceFont: true }
+    }
     const phrase = phrases.find((key) => text.startsWith(key, i))
     if (phrase) {
       i += phrase.length
@@ -130,10 +139,17 @@ export function parseHandwriting(text: string): Node {
         if (text[i++] !== '{') return fail()
         const end = text.indexOf('}', i)
         if (end < 0 || /[{}\\]/.test(text.slice(i, end))) return fail()
-        const children: Node[] = Array.from(text.slice(i, end)).map((text) =>
+        const literal = text.slice(i, end)
+        const children: Node[] = Array.from(literal).map((text) =>
           /\s/u.test(text) ? { type: 'space' } : { type: 'glyph', text },
         )
         i = end + 1
+        if (
+          /[가-힣]/u.test(literal) &&
+          !glyphs[literal] &&
+          Array.from(literal).some((c) => /[가-힣]/u.test(c) && !glyphs[c])
+        )
+          return { type: 'glyph', text: literal, forceFont: true }
         return { type: 'row', children }
       }
       const symbol = symbols[command]
@@ -173,11 +189,12 @@ function shifted(box: Box, x: number, y: number): Mark[] {
 function layout(node: Node, em: number, measure: Measure): Box {
   if (node.type === 'space') return { w: em * 0.36, a: 0, d: 0, marks: [] }
   if (node.type === 'glyph') {
-    const glyph = glyphs[node.text]
+    const glyph = node.forceFont ? undefined : glyphs[node.text]
     if (glyph) {
-      const h = glyph.height * em,
+      const inkScale = /^[A-Za-z0-9]$/u.test(node.text) ? 0.84 / glyph.height : 1
+      const h = glyph.height * em * inkScale,
         w = (h * glyph.w) / glyph.h,
-        a = glyph.baseline * em
+        a = /^[A-Za-z0-9]$/u.test(node.text) ? 0.79 * em : glyph.baseline * em
       return { w, a, d: h - a, marks: [{ text: node.text, x: 0, y: -a, w, h, em, native: false }] }
     }
     const w = measure(node.text, em)
@@ -505,6 +522,9 @@ function images() {
   return loaded
 }
 export type HandwritingResult = { ok: true; blob: Blob; usedFallbackFont: boolean } | { ok: false }
+export function handwritingInkScale(text: string, em: number, inkHeight: number) {
+  return /[가-힣]/u.test(text) && inkHeight > 0 ? Math.min(1.4, (em * 0.84) / inkHeight) : 1
+}
 export async function composeNotebookSolution(
   solution: NotebookSolution,
 ): Promise<HandwritingResult> {
@@ -513,10 +533,15 @@ export async function composeNotebookSolution(
       ctx = canvas.getContext('2d')
     if (!ctx) return { ok: false }
     await ensureHandwritingFont()
-    const plan = planHandwriting(solution, (text, em) => {
+    const inkMetrics = (text: string, em: number) => {
       ctx.font = font(em)
-      return ctx.measureText(text).width
-    })
+      const measured = ctx.measureText(text)
+      const height = measured.actualBoundingBoxAscent + measured.actualBoundingBoxDescent
+      // Short mathematical strokes (such as arrows) must retain their original aspect and size.
+      const scale = handwritingInkScale(text, em, height)
+      return { scale, width: measured.width * scale }
+    }
+    const plan = planHandwriting(solution, (text, em) => inkMetrics(text, em).width)
     const source = await images()
     canvas.width = Math.ceil(plan.width * 1.5)
     canvas.height = Math.ceil(plan.height * 1.5)
@@ -558,9 +583,15 @@ export async function composeNotebookSolution(
     for (const mark of plan.marks) {
       ctx.fillStyle = mark.answer ? '#c7353d' : '#10161e'
       if (mark.native) {
-        ctx.font = font(mark.em)
-        ctx.textBaseline = 'top'
-        ctx.fillText(mark.text, mark.x, mark.y)
+        ctx.font = font(mark.em * inkMetrics(mark.text, mark.em).scale)
+        ctx.textBaseline = 'alphabetic'
+        const baseline = mark.y + ctx.measureText(mark.text).actualBoundingBoxAscent
+        ctx.fillText(mark.text, mark.x, baseline)
+        if (/[가-힣]/u.test(mark.text)) {
+          ctx.strokeStyle = ctx.fillStyle
+          ctx.lineWidth = mark.em * 0.004
+          ctx.strokeText(mark.text, mark.x, baseline)
+        }
         continue
       }
       const glyph = glyphs[mark.text]!,

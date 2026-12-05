@@ -842,9 +842,10 @@ onBeforeUnmount(() => {
               </button>
             </div>
             <p v-if="showingComposed" class="composition-notice">
-              풀이 텍스트를 수희쌤 필체로 옮겼어요.<template v-if="compositionUsesFont">
-                일부 글자는 비슷한 손글씨로 보완했어요.</template
+              <template v-if="compositionUsesFont"
+                >실제 필기와 보완 손글씨 글꼴을 단어 단위로 조합했어요.</template
               >
+              <template v-else>풀이 텍스트를 수희쌤 필체로 옮겼어요.</template>
               <template v-if="resultImage">AI 이미지와 비교할 수 있어요.</template>
             </p>
             <p v-else-if="compositionState === 'preparing'" role="status">

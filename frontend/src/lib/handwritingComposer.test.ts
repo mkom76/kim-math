@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { parseHandwriting, planHandwriting, composeNotebookSolution } from './handwritingComposer'
+import {
+  parseHandwriting,
+  planHandwriting,
+  composeNotebookSolution,
+  handwritingInkScale,
+} from './handwritingComposer'
 import type { NotebookSolution } from '@/api/solutionNotebook'
 import setFixture from './__fixtures__/sets-notebook.json'
 
@@ -11,6 +16,12 @@ const solution: NotebookSolution = {
   diagram: '',
 }
 describe('Q&A 실제 필체 조합과 손글씨 보완 글꼴', () => {
+  it('화살표·숫자는 잉크 높이가 낮아도 확대하지 않고 한글 확대에도 상한을 둔다', () => {
+    expect(handwritingInkScale('→', 36, 6)).toBe(1)
+    expect(handwritingInkScale('3', 36, 20)).toBe(1)
+    expect(handwritingInkScale('원소의', 36, 20)).toBe(1.4)
+    expect(handwritingInkScale(' ', 36, 0)).toBe(1)
+  })
   it('집합 문제의 모든 증명·정답과 두 그림의 정확한 라벨을 손실 없이 고정한다', () => {
     const s = setFixture as NotebookSolution
     const plan = planHandwriting(s, measure)
@@ -81,7 +92,7 @@ describe('Q&A 실제 필체 조합과 손글씨 보완 글꼴', () => {
     )
     expect(plan.usedFallbackFont).toBe(true)
     expect(plan.marks.some((m) => m.text === '이므로' && !m.native)).toBe(true)
-    expect(plan.marks.some((m) => m.text === '대' && m.native)).toBe(true)
+    expect(plan.marks.some((m) => m.text === '대입해서' && m.native)).toBe(true)
     expect(
       plan.marks
         .filter((m) => m.answer)
@@ -92,6 +103,26 @@ describe('Q&A 실제 필체 조합과 손글씨 보완 글꼴', () => {
   it('값은 새로 확보한 실제 필기 조각을 우선 사용한다', () => {
     const plan = planHandwriting({ ...solution, title: '값' }, measure)
     expect(plan.marks.find((m) => m.text === '값')?.native).toBe(false)
+  })
+  it('원소의 같은 한 단어 안에서 실제 필기와 보완 글꼴을 섞지 않는다', () => {
+    const plan = planHandwriting(
+      { ...solution, title: '원소의', steps: ['따라서 원소의 합은 12이다.'] },
+      measure,
+    )
+    expect(plan.marks.filter((m) => m.text === '원소의')).toHaveLength(2)
+    expect(plan.marks.filter((m) => m.text === '원소의').every((m) => m.native)).toBe(true)
+    expect(plan.marks.some((m) => m.text === '의' && !m.native)).toBe(false)
+    expect(plan.marks.some((m) => m.text === '따라서' && !m.native)).toBe(true)
+    expect(
+      plan.marks
+        .filter((m) => /^[0-9]$/u.test(m.text))
+        .every((m) => Math.abs(m.h - m.em * 0.84) < 0.001),
+    ).toBe(true)
+  })
+  it('LaTeX 설명 안의 한글도 글자 중간에서 필체를 바꾸지 않는다', () => {
+    const plan = planHandwriting({ ...solution, steps: ['\\text{원소의} 합은 12이다.'] }, measure)
+    expect(plan.marks.some((mark) => mark.text === '원소의' && mark.native)).toBe(true)
+    expect(plan.marks.some((mark) => mark.text === '의' && !mark.native)).toBe(false)
   })
   it('운영에서 실패한 긴 다항식 풀이를 생략 없이 자동 줄바꿈한다', () => {
     const s = {
@@ -118,13 +149,13 @@ describe('Q&A 실제 필체 조합과 손글씨 보완 글꼴', () => {
   it('긴 등식은 연산자를 다음 줄 앞으로 옮기며 항을 보존한다', () => {
     const term = 'a_{123}^{2}'
     const plan = planHandwriting(
-      { ...solution, title: '확인', steps: [Array(9).fill(term).join('+')] },
+      { ...solution, title: '확인', steps: [Array(14).fill(term).join('+')] },
       measure,
     )
     const plus = plan.marks.filter((m) => m.text === '+')
-    expect(plus).toHaveLength(8)
+    expect(plus).toHaveLength(13)
     expect(plus.some((m) => m.x === 48)).toBe(true)
-    expect(plan.marks.filter((m) => m.text === 'a')).toHaveLength(9)
+    expect(plan.marks.filter((m) => m.text === 'a')).toHaveLength(14)
     expect(plan.marks.every((m) => m.x + m.w <= 912)).toBe(true)
   })
   it('반복된 분수·근호·지수 구조는 줄을 바꿔도 잘리거나 사라지지 않는다', () => {
