@@ -31,6 +31,50 @@ def decode_style_bundle(payload, pins):
             if hashlib.sha256(pixels).hexdigest() != digest: raise RuntimeError('Private style checksum mismatch')
             decoded[name] = pixels
     return decoded
+
+def style_transfer_directory(root, expected, create=False):
+    if not re.fullmatch('[a-f0-9]{40}', expected): raise RuntimeError('Invalid transfer revision')
+    directory = root / '.notebook-style-transfer'
+    if directory.is_symlink() or directory.resolve().parent != root.resolve():
+        raise RuntimeError('Unexpected transfer directory')
+    if create: directory.mkdir(mode=0o700, exist_ok=True)
+    if not directory.is_dir(): raise RuntimeError('Missing transfer directory')
+    if os.name != 'nt' and stat.S_IMODE(directory.stat().st_mode) & 0o077:
+        raise RuntimeError('Transfer directory is not private')
+    allowed = {'revision', 'part-a', 'part-b'}
+    if any(p.name not in allowed or p.is_symlink() or not p.is_file() for p in directory.iterdir()):
+        raise RuntimeError('Unexpected transfer entry')
+    revision = directory / 'revision'
+    if revision.exists():
+        if revision.stat().st_size != 40 or revision.read_text() != expected: raise RuntimeError('Transfer revision mismatch')
+    elif create: atomic(revision, expected.encode(), 0o600)
+    else: raise RuntimeError('Missing transfer revision')
+    return directory
+
+def stage_style_transfer(root, expected, part, payload):
+    # Each SSH command carries at most 90 KB, below Linux's per-argument limit.
+    if part not in ('a','b') or not payload or len(payload) > 90000 or not re.fullmatch('[A-Za-z0-9+/=]+', payload):
+        raise RuntimeError('Invalid transfer part')
+    directory = style_transfer_directory(root, expected, create=True)
+    path = directory / ('part-' + part)
+    if path.exists() and path.read_text() != payload: raise RuntimeError('Transfer part already differs')
+    atomic(path, payload.encode('ascii'), 0o600)
+
+def read_style_transfer(root, expected):
+    directory = style_transfer_directory(root, expected)
+    paths = [directory / ('part-' + part) for part in ('a','b')]
+    if any(not p.is_file() or p.stat().st_size > 90000 for p in paths):
+        raise RuntimeError('Missing or oversized transfer part')
+    return ''.join(p.read_text(encoding='ascii') for p in paths)
+
+def clear_style_transfer(root, expected):
+    path = root / '.notebook-style-transfer'
+    if not path.exists() and not path.is_symlink(): return
+    directory = style_transfer_directory(root, expected)
+    for name in ('part-a', 'part-b', 'revision'):
+        (directory / name).unlink(missing_ok=True)
+    directory.rmdir()
+
 COMPOSE = ['docker-compose', '-f', str(ROOT / 'docker-compose.prod.yml')]
 def run(args):
     return subprocess.run(args, cwd=ROOT, check=True, text=True, capture_output=True).stdout.strip()
@@ -95,10 +139,18 @@ expected = os.environ.get('NOTEBOOK_EXPECTED_SERVER_SHA','')
 if not re.fullmatch('[a-f0-9]{40}', expected): raise RuntimeError('Invalid expected server revision')
 if run(['git','rev-parse','HEAD']) != expected: raise RuntimeError('Production revision changed')
 if run(['git','status','--porcelain','--untracked-files=no']): raise RuntimeError('Production has tracked edits')
-if operation == 'notebook-style-prepare':
-    # Four encrypted temporary secret chunks carry one bounded archive, never a key or student photo.
-    payload = ''.join(os.environ.get(key,'') for key in ('NOTEBOOK_REF1_A','NOTEBOOK_REF1_B','NOTEBOOK_REF2','NOTEBOOK_REF3'))
-    decoded = decode_style_bundle(payload, STYLE_PINS)
+if operation == 'notebook-style-stage':
+    part = os.environ.get('NOTEBOOK_STYLE_TRANSFER_PART','')
+    keys = ('NOTEBOOK_REF1_A','NOTEBOOK_REF1_B') if part == 'a' else ('NOTEBOOK_REF2','NOTEBOOK_REF3')
+    stage_style_transfer(ROOT, expected, part, ''.join(os.environ.get(key,'') for key in keys))
+    print('notebook_style_transfer_part='+part)
+elif operation == 'notebook-style-cleanup':
+    clear_style_transfer(ROOT, expected)
+    print('notebook_style_transfer_cleanup=passed')
+elif operation == 'notebook-style-prepare':
+    # Reassemble private chunks on the server, without a large SSH command argument.
+    try: decoded = decode_style_bundle(read_style_transfer(ROOT, expected), STYLE_PINS)
+    finally: clear_style_transfer(ROOT, expected)
     if REFS.is_symlink() or REFS.resolve().parent != ROOT.resolve():
         raise RuntimeError('Unexpected private reference directory')
     if not REFS.is_dir(): raise RuntimeError('Existing notebook setup is required')
