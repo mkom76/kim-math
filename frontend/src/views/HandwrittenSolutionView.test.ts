@@ -729,7 +729,7 @@ describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
     view.unmount()
   })
   it('필기 글자가 부족하면 일반 글꼴이나 기존 AI 이미지로 몰래 대체하지 않는다', async () => {
-    composer.mockResolvedValue({ ok: false, missingGlyphs: ['댓', '동'] })
+    composer.mockResolvedValue({ ok: false, missingGlyphs: ['꿍', '쨩'] })
     const view = await compositionResult('SUCCEEDED', false, true)
     expect(view.get('.solution-text').text()).toContain('a+b=5이다.')
     expect(view.text()).toContain('선생님 필기 자료가 더 필요한 글자')

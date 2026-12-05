@@ -33,23 +33,43 @@ describe('일반 글꼴 없는 선생님 필기 조합', () => {
   it('부족한 글자를 일반 글꼴로 채우지 않고 정확한 목록을 반환한다', async () => {
     const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     try {
-      const result = await composeNotebookSolution({ ...solution, steps: ['좁댓좁'] })
-      expect(result).toEqual({ ok: false, missingGlyphs: ['댓', '좁'] })
+      const result = await composeNotebookSolution({ ...solution, steps: ['꿍쨩꿍'] })
+      expect(result).toEqual({ ok: false, missingGlyphs: ['꿍', '쨩'] })
       expect(context).not.toHaveBeenCalled()
     } finally {
       context.mockRestore()
     }
   })
-  it('실제 집합 해설에서 여전히 부족한 18자만 요구하고 기존 원문을 바꾸지 않는다', () => {
+  it('추가 필기 18자로 집합 해설 원문 전체와 두 그림을 일반 글꼴 없이 배치한다', () => {
     const before = JSON.stringify(setFixture)
-    const expected = Array.from('으좁히속불능를께되순겹않들갈뿐니댓달').sort()
-    expect(missingHandwriting(setFixture as NotebookSolution)).toEqual(expected)
-    expect(missingHandwriting(setFixture as NotebookSolution)).not.toEqual(
-      expect.arrayContaining(['원', '소', 'A', 'B', 'C', 'D', 'p', 'q', '와', '어', '함']),
-    )
-    expect(() => planHandwriting(setFixture as NotebookSolution)).toThrow(
-      'missing-teacher-handwriting',
-    )
+    expect(missingHandwriting(setFixture as NotebookSolution)).toEqual([])
+    const plan = planHandwriting(setFixture as NotebookSolution)
+    const text = plan.marks.map((mark) => mark.text).join('')
+    for (const section of [setFixture.title, ...setFixture.steps])
+      expect(text).toContain(section.replace(/\s/g, ''))
+    for (const drawing of setFixture.drawings)
+      for (const label of drawing.labels) expect(text).toContain(label.text.replace(/\s/g, ''))
+    expect(text).toContain('10→4')
+    expect(text).not.toContain('4→4')
+    expect(plan.frames.map((frame) => frame.afterStep)).toEqual([3, 6])
+    expect(plan.shapes.filter((shape) => shape.kind === 'ellipse')).toHaveLength(2)
+    expect(
+      plan.marks
+        .filter((mark) => mark.answer)
+        .map((mark) => mark.text)
+        .join(''),
+    ).toBe('∴12')
+    expect(
+      plan.marks.every(
+        (mark) =>
+          !mark.native &&
+          mark.x >= 0 &&
+          mark.y >= 0 &&
+          mark.x + mark.w <= plan.width &&
+          mark.y + mark.h <= plan.height,
+      ),
+    ).toBe(true)
+    expect(plan.usedFallbackFont).toBe(false)
     expect(JSON.stringify(setFixture)).toBe(before)
   })
   it('기존 자료에서 찾은 집합·원소·대문자·한글은 모두 필기 조각을 사용한다', () => {
@@ -255,7 +275,7 @@ describe('일반 글꼴 없는 선생님 필기 조합', () => {
       },
     )
     try {
-      const result = await composeNotebookSolution(availableSet)
+      const result = await composeNotebookSolution(setFixture as NotebookSolution)
       expect(result).toMatchObject({ ok: true, usedFallbackFont: false })
       expect(font).not.toHaveBeenCalled()
       expect(context.fillText).not.toHaveBeenCalled()
