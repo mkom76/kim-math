@@ -172,6 +172,70 @@ class HomeworkPdfControllerTest {
         assertThat(view.path("state").asText()).isEqualTo("FAILED");assertThat(view.path("questions").isEmpty()).isTrue();
         assertThat(calls.get()).isBetween(2,3);assertThat(homeworks.count()).isEqualTo(before);
     }
+    @Test void archive_preserves_progress_and_excludes_new_assignments() throws Exception {
+        var view = ready(upload(owner, UUID.randomUUID().toString()).path("id").asText());
+        var saved = register(view, registration(view));
+        long id = saved.path("homeworkId").asLong();
+        var slots = problems.findByHomeworkIdOrderByPositionAsc(id);
+        Long recordId = tx.execute(status -> {
+            var clazz = em.find(AcademyClass.class, owner.clazz());
+            var student = Student.builder().name("가상 학생").grade("고1").school("가상 학교")
+                    .academy(clazz.getAcademy()).academyClass(clazz).build();
+            em.persist(student);
+            var record = StudentHomework.builder().student(student).homework(em.find(Homework.class, id)).build();
+            em.persist(record);
+            em.flush();
+            return record.getId();
+        });
+        for (var other : List.of(fixture(null, TeacherAcademyRole.TEACHER),
+                fixture(owner.academy(), TeacherAcademyRole.TEACHER), fixture(owner.academy(), TeacherAcademyRole.ASSISTANT))) {
+            mvc.perform(put("/api/homeworks/{id}/archive", id).param("archived", "true").session(other.session()))
+                    .andExpect(status().isForbidden());
+            mvc.perform(delete("/api/homeworks/{id}", id).session(other.session())).andExpect(status().isForbidden());
+        }
+        mvc.perform(delete("/api/homeworks/{id}", id).session(owner.session())).andExpect(status().isBadRequest());
+        for (boolean hidden : List.of(true, true, false)) {
+            mvc.perform(put("/api/homeworks/{id}/archive", id).param("archived", String.valueOf(hidden)).session(owner.session()))
+                    .andExpect(status().isNoContent());
+            for (boolean archived : List.of(true, false)) {
+                var page = mapper.readTree(mvc.perform(get("/api/homeworks").session(owner.session())
+                        .param("size", "1").param("archived", String.valueOf(archived)))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+                assertThat(page.path("totalElements").asLong()).isEqualTo(hidden == archived ? 1 : 0);
+                if (hidden == archived) assertThat(page.path("content").get(0).get("pdfDeletable").asBoolean()).isFalse();
+            }
+            var available = mapper.readTree(mvc.perform(get("/api/homeworks/unattached").session(owner.session())
+                    .param("academyId", owner.academy().toString()).param("classId", owner.clazz().toString()))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+            assertThat(available.size()).isEqualTo(hidden ? 0 : 1);
+            service.purgeDrafts();
+            assertThat(progress.existsById(recordId)).isTrue();
+            assertThat(problems.findByHomeworkIdOrderByPositionAsc(id)).extracting(HomeworkProblem::getId)
+                    .containsExactlyElementsOf(slots.stream().map(HomeworkProblem::getId).toList());
+            assertThat(Files.exists(directory.resolve(view.path("id").asText() + ".pdf"))).isTrue();
+        }
+    }
+
+    @Test void unused_pdf_is_removed_only_after_commit_and_cannot_be_registered_again() throws Exception {
+        String key = upload(owner, UUID.randomUUID().toString()).path("id").asText();
+        var view = ready(key);
+        var request = registration(view);
+        long id = register(view, request).path("homeworkId").asLong();
+        var page = mapper.readTree(mvc.perform(get("/api/homeworks").session(owner.session()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        assertThat(page.path("content").get(0).get("pdfManageable").asBoolean()).isTrue();
+        assertThat(page.path("content").get(0).get("pdfDeletable").asBoolean()).isTrue();
+        mvc.perform(delete("/api/homeworks/{id}", id).session(owner.session())).andExpect(status().isNoContent());
+        assertThat(homeworks.existsById(id)).isFalse();
+        assertThat(problems.findByHomeworkIdOrderByPositionAsc(id)).isEmpty();
+        assertThat(imports.findById(key).orElseThrow().getState()).isEqualTo("CANCELLED");
+        assertThat(Files.exists(directory.resolve(key + ".pdf"))).isTrue();
+        mvc.perform(post("/api/homeworks/pdf-imports/{id}/register", key).session(owner.session())
+                .contentType("application/json").content(request.toString())).andExpect(status().is4xxClientError());
+        service.purgeDrafts();
+        assertThat(Files.exists(directory.resolve(key + ".pdf"))).isFalse();
+    }
+
     @Test void registers_once_and_keeps_fixed_question_ids_and_original_progress()throws Exception{
         Long oldProgress=tx.execute(status->{
             var clazz=em.find(AcademyClass.class,owner.clazz());

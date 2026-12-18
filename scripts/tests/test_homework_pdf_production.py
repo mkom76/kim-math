@@ -171,6 +171,41 @@ class ProductionGuardTests(unittest.TestCase):
             backup.assert_not_called()
             sql.assert_not_called()
 
+    def test_archive_schema_accepts_only_the_reviewed_nullable_column(self):
+        constraints = 'CHECK\t3\nFOREIGN KEY\t6\nPRIMARY KEY\t2\nUNIQUE\t4'
+        for size, column in [(22, ''), (23, 'datetime(6)\tYES\t1\t23')]:
+            rows = f'homework_pdf_imports\t{size}\nhomework_pdf_questions\t13'
+            with patch.object(ops, 'sql', side_effect=[rows, column, constraints]):
+                ops.verify_feature_schema()
+        for invalid in ['', 'datetime(6)\tNO\t1\t23', 'datetime(6)\tYES\t0\t23', 'date\tYES\t1\t23']:
+            with patch.object(ops, 'sql', side_effect=[rows, invalid, constraints]):
+                with self.assertRaises(RuntimeError):
+                    ops.verify_feature_schema()
+
+    def test_archive_rejects_changed_sql_and_stops_before_write_if_backup_or_snapshot_fails(self):
+        data = (Path(__file__).parents[2] / ops.ARCHIVE_MIGRATION).read_bytes()
+        self.assertEqual(data.strip(), ops.ARCHIVE_SQL)
+        with patch.object(ops, 'source_file', return_value=data + b' OTHER'), patch.object(ops, 'sql') as write:
+            with self.assertRaisesRegex(RuntimeError, 'Unapproved'):
+                ops.migrate_archive('a' * 40, 'b' * 40)
+            write.assert_not_called()
+        for failure in [RuntimeError('backup failed'), None]:
+            with patch.object(ops, 'source_file', return_value=data), patch.object(ops, 'sql') as write, \
+                    patch.object(ops, 'archive_preconditions', side_effect=['before', 'changed']), \
+                    patch.object(ops, 'limits_restore_resources'), patch.object(ops, 'backup_pair', side_effect=failure):
+                with self.assertRaisesRegex(RuntimeError, 'backup failed|changed during backup'):
+                    ops.migrate_archive('a' * 40, 'b' * 40)
+                write.assert_not_called()
+
+    def test_archive_write_failure_is_not_retried(self):
+        with patch.object(ops, 'source_file', return_value=ops.ARCHIVE_SQL), \
+                patch.object(ops, 'archive_preconditions', return_value='stable'), \
+                patch.object(ops, 'limits_restore_resources'), patch.object(ops, 'backup_pair'), \
+                patch.object(ops, 'sql', side_effect=RuntimeError('write failed')) as write:
+            with self.assertRaisesRegex(RuntimeError, 'write failed'):
+                ops.migrate_archive('a' * 40, 'b' * 40)
+            write.assert_called_once_with('SET SESSION lock_wait_timeout=15;\n' + ops.ARCHIVE_SQL.decode())
+
     def test_partial_schema_is_rejected(self):
         with patch.object(ops, 'sql', return_value='homework_pdf_imports\t22'):
             with self.assertRaisesRegex(RuntimeError, 'columns do not match'):
