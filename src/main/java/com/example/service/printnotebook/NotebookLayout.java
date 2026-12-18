@@ -17,7 +17,11 @@ import java.util.regex.Pattern;
 /** Only geometry is cached. Unknown layouts continue through the manual editor. */
 @Component
 public class NotebookLayout {
-    public record Area(Region bounds, Region printedNumber, boolean confident) {}
+    public record Area(Region bounds, Region printedNumber, boolean confident, List<Region> continuations) {
+        public Area(Region bounds, Region printedNumber, boolean confident) {
+            this(bounds, printedNumber, confident, List.of());
+        }
+    }
     public record Layout(Map<String,Area> question, Map<String,Area> solution) {}
     private static final Layout EMPTY = new Layout(Map.of(), Map.of());
     private final Map<String,Layout> cache = new LinkedHashMap<>(32,.75f,true);
@@ -121,11 +125,35 @@ public class NotebookLayout {
                 }
                 boolean aligned = Math.abs(a.x-(a.column()==0 ? .078 : .523)) < .009;
                 var area = crop(image,a,limit,two,ordered && ends && two && aligned);
+                // A new column can contain the previous answer above the next anchor.
+                if (area!=null && !same && ordered && two && aligned && next!=null
+                        && next.page*2+next.column()==page*2+a.column()+1 && next.baseline>.205) {
+                    var nextBox = doc.getPage(next.page-1).getCropBox();
+                    if (nextBox.getHeight()<100 || nextBox.getWidth()<100 || nextBox.getWidth()>nextBox.getHeight())
+                        return Map.of();
+                    var other = next.page==page ? image : renderer.renderImage(next.page-1,1200f/nextBox.getHeight());
+                    try {
+                        var tail = continuation(other,next);
+                        if (tail!=null) area = new Area(area.bounds(),area.printedNumber(),false,List.of(tail));
+                    } finally { if (other!=image) other.flush(); }
+                }
                 if (area!=null) out.put(Integer.toString(a.number),area);
             }
             if (image!=null) image.flush();
             return Map.copyOf(out);
         }
+    }
+
+    private static Region continuation(BufferedImage image, Anchor next) {
+        int w=image.getWidth(), h=image.getHeight();
+        double x=next.x-.005, right=next.column()==0 ? .497 : .929;
+        if (x<0 || right-x<.28) return null;
+        int left=(int)(x*w), end=(int)(right*w);
+        int top=(int)(.174*h), bottom=(int)((next.baseline-next.size*1.18)*h);
+        while (top<bottom && blank(image,top,left,end)) top++;
+        while (bottom>top && blank(image,bottom,left,end)) bottom--;
+        if (bottom-top<.012*h) return null;
+        return new Region(next.page,x,(top-4d)/h,right-x,(bottom-top+8d)/h);
     }
 
     private static Area crop(BufferedImage image, Anchor a, double limit, boolean two, boolean confident) {

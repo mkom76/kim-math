@@ -5,8 +5,8 @@ import type { PdfRegion } from '@/api/examPdf'
 import NotebookPdfClip from './NotebookPdfClip.vue'
 import { cacheKey, validArea, type Clip, type Form, type Item, type Area, type Side } from './notebookAreas'
 
-type Sheet = { form: Form; revision: string | null; layout: Record<Side, Record<string,Area>> }
-type Cell = { side: Side; item: Item; area?: Area; ready: boolean; thumb?: string; failed?: boolean }
+type Sheet = { suggestions?: Record<Side, Record<string,Area>>; form: Form; revision: string | null; layout: Record<Side, Record<string,Area>> }
+type Cell = { side: Side; item: Item; area?: Area; ready: boolean; thumb?: string[]; failed?: boolean }
 type Row = { item: Item; question: Cell; solution: Cell }
 const props = defineProps<{testId: number}>()
 const emit = defineEmits<{saved:[]}>()
@@ -55,8 +55,7 @@ async function fetchPage(p:number) {
   const {data}=await client.get<Blob>(base+'/'+sheet.value!.form.id+'/'+p,{responseType:'blob'})
   return URL.createObjectURL(data)
 }
-function thumbnail(img: HTMLImageElement, area: Area) {
-  const b=area.bounds, m=area.printedNumber
+function thumbnail(img: HTMLImageElement, b: PdfRegion, m?: PdfRegion) {
   const w=img.naturalWidth, h=img.naturalHeight
   const scale=Math.min(1,760/(w*b.width),1400/(h*b.height))
   const canvas=document.createElement('canvas')
@@ -65,16 +64,36 @@ function thumbnail(img: HTMLImageElement, area: Area) {
   const ctx=canvas.getContext('2d')!
   ctx.drawImage(img,b.x*w,b.y*h,b.width*w,b.height*h,0,0,canvas.width,canvas.height)
   ctx.fillStyle='#fff'
-  ctx.fillRect((m.x-b.x)*w*scale,(m.y-b.y)*h*scale,m.width*w*scale,m.height*h*scale)
+  if(m) ctx.fillRect((m.x-b.x)*w*scale,(m.y-b.y)*h*scale,m.width*w*scale,m.height*h*scale)
   return canvas.toDataURL('image/jpeg',.9)
 }
-async function paint(url:string, cells:Cell[]) {
-  const img=new Image()
-  img.src=url
-  await img.decode()
-  for (const c of cells) {
-    c.thumb=thumbnail(img,c.area!)
-    c.failed=false
+async function paint(cells: Cell[], seqValid:()=>boolean) {
+  const groups = new Map<number, {cell:Cell; region:PdfRegion; index:number}[]>()
+  for (const cell of cells) {
+    if (!cell.area) continue
+    const regions=[cell.area.bounds,...(cell.area.continuations ?? [])]
+    cell.thumb=regions.map(()=> '')
+    cell.failed=false
+    regions.forEach((region,index)=>{
+      if(!groups.has(region.page)) groups.set(region.page,[])
+      groups.get(region.page)!.push({cell,region,index})
+    })
+  }
+  for (const [p,items] of groups) {
+    if (!seqValid()) return
+    let url=''
+    try {
+      url=await fetchPage(p)
+      if (!seqValid()) return
+      const img=new Image()
+      img.src=url
+      await img.decode()
+      for(const {cell,region,index} of items) {
+        if(cell.thumb) cell.thumb[index]=thumbnail(img,region,index===0 ? cell.area?.printedNumber : undefined)
+      }
+    } catch {
+      for(const {cell} of items) { cell.failed=true; cell.thumb=undefined }
+    } finally { if(url) URL.revokeObjectURL(url) }
   }
 }
 async function load() {
@@ -91,28 +110,18 @@ async function load() {
     sheet.value=data
     rows.value=data.form.items.map(item=>({item,question:cell(data,item,'question'),solution:cell(data,item,'solution')}))
     // Decode each full page only once, retaining only small previews.
-    const groups=new Map<number,Cell[]>()
-    for(const row of rows.value) for(const side of sides) {
-      const c=row[side], p=c.area?.bounds.page
-      if (!p) continue
-      if (!groups.has(p)) groups.set(p,[])
-      groups.get(p)!.push(c)
-    }
-    for(const [p,cells] of groups) {
-      if(seq!==run) return
-      let url=''
-      try {
-        url=await fetchPage(p)
-        if(seq!==run) return
-        await paint(url,cells)
-      } catch { cells.forEach(c=>{c.failed=true}) }
-      finally { if(url) URL.revokeObjectURL(url) }
-    }
+    await paint(rows.value.flatMap(row=>[row.question,row.solution]),()=>seq===run)
   } catch { error.value='시험지 영역을 불러오지 못했습니다. 시험과 접근 권한을 확인해 주세요.' }
   finally { if(seq===run) loading.value=false }
 }
 function fallback(c:Cell):PdfRegion|undefined {
   return c.area?.bounds ?? (c.side==='question'?c.item.regions[0]:undefined)
+}
+function suggestion(c:Cell) {
+  if (!c.area || c.area.continuations?.length) return
+  const found=sheet.value?.suggestions?.[c.side]?.[c.item.source]
+  if (found?.bounds.page===c.area.bounds.page && found.continuations?.length &&
+      validArea(found,sheet.value!.form,c.side)) return found.continuations
 }
 function open(c:Cell) {
   active.value=c
@@ -132,10 +141,12 @@ watch([active,page],async()=>{
 async function accept(clip:Clip) {
   const c=active.value
   if(!c || !image.value) return
-  const updated={...c,area:{bounds:clip.bounds,printedNumber:clip.printedNumber,confident:true},ready:true}
+  editorError.value=''
+  const updated={...c,area:{bounds:clip.bounds,printedNumber:clip.printedNumber,continuations:clip.continuations,confident:true},ready:true}
   const seq=editRun
   try {
-    await paint(image.value,[updated])
+    await paint([updated],()=>seq===editRun)
+    if(updated.failed) throw new Error()
     if(seq!==editRun) return
     Object.assign(c,updated)
     edited.value=true
@@ -154,15 +165,15 @@ async function save() {
   const pairs=rows.value.map(row=>{
     const source=row.item.source
     function clip(side:Side) {
-      const {bounds,printedNumber}=row[side].area!
-      return {source,bounds,printedNumber,reviewed:true}
+      const {bounds,printedNumber,continuations}=row[side].area!
+      return {source,bounds,printedNumber,continuations,reviewed:true}
     }
     return {source,question:clip('question'),solution:clip('solution')}
   })
   saving.value=true
   error.value=''
   try {
-    await client.put(base+'/areas',{importId:data.form.id,version:data.form.version,revision:data.revision,pairs})
+    await client.put(base+'/areas',{importId:data.form.id,version:data.form.version,revision:data.revision,multiRegion:true,pairs})
     emit('saved')
   } catch(e) {
     const res=(e as {response?:{status?:number;data?:{message?:string}}}).response
@@ -200,9 +211,15 @@ void load()
           </div>
           <button v-for="side in sides" :key="side" class="tile" :disabled="saving || loading" @click="open(row[side])">
             <b>{{ labels[side] }} {{ row[side].area ? row[side].area!.bounds.page+'쪽':'' }}
+              <span v-if="suggestion(row[side])" class="warn">이어지는 영역 추천</span>
               <span v-if="!row[side].ready" class="warn">확인 필요</span>
             </b>
-            <img v-if="row[side].thumb" :src="row[side].thumb" :alt="row.item.source+'번 '+labels[side]" />
+            <template v-if="row[side].thumb">
+              <small v-if="row[side].thumb!.length>1">{{ row[side].thumb!.length }}개 영역 연결</small>
+              <template v-for="(url,i) in row[side].thumb" :key="i">
+                <img v-if="url" :src="url" :alt="row.item.source+'번 '+labels[side]+' 영역 '+(i+1)" />
+              </template>
+            </template>
             <span v-else>{{ row[side].failed?'다시 열기':row[side].area?'불러오는 중…':'영역 지정' }}</span>
           </button>
         </article>
@@ -211,9 +228,9 @@ void load()
     <el-dialog :model-value="!!active" append-to-body width="min(900px,96vw)" top="3vh" title="영역 확인 및 수정" @close="active=undefined">
       <template v-if="active">
         <label>원본 페이지 <select v-model="page"><option v-for="p in pages" :key="p" :value="p">{{ p }}쪽</option></select></label>
-        <p>한 영역에 문제 또는 해설 전체가 들어가야 합니다. 다른 단이나 페이지로 이어지면 잘리지 않도록 확인해 주세요.</p>
+        <p>다음 단이나 페이지로 이어지면 ‘영역 추가’를 누른 뒤 이어지는 부분을 선택하세요. 첫 영역에만 번호를 지정합니다.</p>
         <p v-if="editorError" role="alert">{{ editorError }}</p>
-        <NotebookPdfClip v-if="image" :key="image" :image="image" :source="active.item.source" :side="active.side"
+        <NotebookPdfClip :recommended="suggestion(active)" :key="active.item.source+active.side" :continuations="active.area?.continuations" @navigate="page=$event" :image="image" :source="active.item.source" :side="active.side"
           :page="page" :suggested="fallback(active)" :suggested-number="active.area?.printedNumber" @confirm="accept" />
       </template>
     </el-dialog>

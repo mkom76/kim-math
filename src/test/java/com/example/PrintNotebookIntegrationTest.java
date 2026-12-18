@@ -155,6 +155,30 @@ class PrintNotebookIntegrationTest {
         return new NotebookPdf.Pair(n,q,s);
     }
 
+    @Test void extendsLegacySheetWithoutDroppingOtherRegions() throws Exception {
+        teacher();
+        var id=addPdf(tid,"A");
+        var version=service.areas(tid).form().version();
+        var original=List.of(sheetPair("3",.05),sheetPair("7",.35),sheetPair("15",.65));
+        var saved=service.saveAreas(tid,new AreaUpdate(id,version,null,original));
+        var pair=original.getFirst();
+        var q=pair.question();
+        var a=pair.solution();
+        var extended=new NotebookPdf.Pair("3",
+                new NotebookPdf.Clip("3",q.bounds(),q.printedNumber(),true,List.of(new Region(1,.55,.1,.4,.2))),
+                new NotebookPdf.Clip("3",a.bounds(),a.printedNumber(),true,List.of(new Region(2,.55,.1,.4,.2))));
+        var updated=service.saveAreas(tid,new AreaUpdate(id,version,saved.revision(),
+                List.of(extended,original.get(1),original.get(2)),true));
+        var loaded=service.areas(tid);
+        assertEquals(updated,loaded);
+        assertEquals(saved.layout().solution().get("7"),loaded.layout().solution().get("7"));
+        assertEquals(extended.question().continuations(),loaded.layout().question().get("3").continuations());
+        assertEquals(extended.solution().continuations(),loaded.layout().solution().get("3").continuations());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->service.saveAreas(tid,new AreaUpdate(id,version,loaded.revision(),original)));
+        assertEquals(loaded,service.areas(tid));
+    }
+
     @Test void savesWholeSheetAcrossSessionsAndFencesStaleChanges() throws Exception {
         var pc=worker();teacher();
         String id=addPdf(tid,"A");

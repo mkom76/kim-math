@@ -15,8 +15,12 @@ public final class PrintTypes {
     public record Reviewed(String importId, Long questionId, NotebookPdf.Pair pair) {}
     public record PdfItem(Long questionId, String source, List<com.example.service.homeworkpdf.ExamPdfTypes.Region> regions) {}
     public record PdfForm(String id, String version, String title, int pages, int questionPages, List<PdfItem> items) {}
-    public record AreaUpdate(String importId, String version, String revision, List<NotebookPdf.Pair> pairs) {}
-    public record AreaSheet(PdfForm form, String revision, NotebookLayout.Layout layout) {}
+    public record AreaUpdate(String importId, String version, String revision, List<NotebookPdf.Pair> pairs, boolean multiRegion) {
+        public AreaUpdate(String importId, String version, String revision, List<NotebookPdf.Pair> pairs) {
+            this(importId,version,revision,pairs,false);
+        }
+    }
+    public record AreaSheet(PdfForm form, String revision, NotebookLayout.Layout layout, NotebookLayout.Layout suggestions) {}
     public record PdfPreview(String revision, List<PdfForm> forms, Map<Long,List<Long>> errors, Map<String,NotebookLayout.Layout> layouts, Map<String,String> confirmed) {}
     public record Question(int number,String state,Double score,Double max_score, Long questionId) {
         public Question(int n,String state,Double score,Double max) { this(n,state,score,max,null); }
