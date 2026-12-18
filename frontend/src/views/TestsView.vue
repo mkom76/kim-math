@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
@@ -64,15 +64,57 @@ watch(() => currentTest.value.academyId, () => {
   if (!editMode.value) currentTest.value.classId = undefined
 })
 
+const compact = ref(false)
+const narrowScreen = window.matchMedia('(max-width: 760px)')
+const updateLayout = () => { compact.value = narrowScreen.matches }
+onMounted(() => {
+  updateLayout()
+  narrowScreen.addEventListener('change', updateLayout)
+})
+onUnmounted(() => narrowScreen.removeEventListener('change', updateLayout))
+
+const showArchived = ref(false)
+let requestId = 0
 const fetchTests = async () => {
+  const current = ++requestId
   loading.value = true
   try {
-    const response = await testAPI.getTests({ size: 10000 })
+    const response = await testAPI.getTests({ size: 10000, archived: showArchived.value })
+    if (current !== requestId) return
     tests.value = response.data.content || response.data
-  } catch {
-    ElMessage.error('시험 목록을 불러오는데 실패했습니다.')
+  } catch (error) {
+    if (current === requestId) ElMessage.error('시험 목록을 불러오지 못했습니다.')
   } finally {
-    loading.value = false
+    if (current === requestId) loading.value = false
+  }
+}
+
+watch(showArchived, () => {
+  currentPage.value = 1
+  tests.value = []
+  fetchTests()
+})
+watch(totalItems, total => {
+  currentPage.value = Math.min(currentPage.value, Math.max(1, Math.ceil(total / pageSize.value)))
+})
+
+const setArchived = async (row: Test) => {
+  if (!row.id) return
+  const hide = !row.archived
+  try {
+    if (hide) {
+      await ElMessageBox.confirm(
+        `‘${row.title}’ 시험을 기본 목록과 새 수업 배정 목록에서 숨깁니다. 기존 수업, 성적과 오답노트 기록은 유지됩니다. 학생에게 공개된 성적도 그대로 보입니다.`,
+        '시험 숨기기', { confirmButtonText: '숨기기', cancelButtonText: '취소' }
+      )
+    }
+    await testAPI.setArchived(row.id, hide)
+    ElMessage.success(hide ? '시험을 숨겼습니다.' : '기본 목록에 다시 표시했습니다.')
+    await fetchTests()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error((error as any).response?.data?.message || '표시 상태를 변경하지 못했습니다.')
+    }
   }
 }
 
@@ -198,7 +240,9 @@ const handleDelete = async (test: Test) => {
 
   try {
     await ElMessageBox.confirm(
-      `${test.title} 시험을 삭제하시겠습니까?`,
+      test.pdfImportId
+        ? `‘${test.title}’ 시험과 문항, 원본 PDF 및 해설이 영구 삭제됩니다. 삭제하면 복구할 수 없습니다.`
+        : `${test.title} 시험을 삭제하시겠습니까?`,
       '삭제 확인',
       {
         confirmButtonText: '삭제',
@@ -211,8 +255,9 @@ const handleDelete = async (test: Test) => {
     ElMessage.success('시험이 삭제되었습니다.')
     fetchTests()
   } catch (error) {
-    if (error !== 'cancel') {
-      ElMessage.error('삭제에 실패했습니다.')
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error((error as any).response?.data?.message || '삭제에 실패했습니다.')
+      if (test.pdfImportId) await fetchTests()
     }
   }
 }
@@ -236,7 +281,7 @@ onMounted(() => {
   <div class="teacher-view">
     <!-- Header -->
     <el-card shadow="never" style="margin-bottom: 24px">
-      <div style="display: flex; justify-content: space-between; align-items: center">
+      <div style="display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; align-items: center">
         <div>
           <h1 style="margin: 0; font-size: 28px; font-weight: 600; color: #303133; display: flex; align-items: center; gap: 12px">
             <el-icon size="32" color="#67c23a">
@@ -246,7 +291,7 @@ onMounted(() => {
           </h1>
           <p style="margin: 8px 0 0; color: #909399">시험을 생성하고 관리합니다</p>
         </div>
-        <div style="display: flex; flex-wrap: wrap; gap: 8px">
+        <div v-if="!showArchived" style="display: flex; flex-wrap: wrap; gap: 8px">
           <el-button v-if="!authStore.isAssistant" type="success" @click="openPdf()" size="large">PDF로 시험 등록</el-button>
           <el-button type="primary" @click="openAddDialog" :icon="Plus" size="large">
             시험 추가
@@ -257,8 +302,12 @@ onMounted(() => {
 
     <!-- Search and Filters -->
     <el-card shadow="never" style="margin-bottom: 24px">
+      <el-radio-group v-model="showArchived" aria-label="시험 표시 범위" style="margin-bottom: 14px">
+        <el-radio-button :value="false">기본 목록</el-radio-button>
+        <el-radio-button :value="true">숨긴 시험</el-radio-button>
+      </el-radio-group>
       <el-row :gutter="16" align="middle">
-        <el-col :span="8">
+        <el-col :span="8" :xs="15">
           <el-input
             v-model="searchQuery"
             placeholder="시험명, 학원, 반으로 검색"
@@ -267,7 +316,7 @@ onMounted(() => {
             size="large"
           />
         </el-col>
-        <el-col :span="4">
+        <el-col :span="4" :xs="9">
           <el-button @click="fetchTests" :icon="Refresh" size="large">
             새로고침
           </el-button>
@@ -279,11 +328,12 @@ onMounted(() => {
     <el-card shadow="never">
       <el-table
         :data="tableData"
+        :empty-text="searchQuery ? '검색 결과가 없습니다.' : showArchived ? '숨긴 시험이 없습니다.' : '등록된 시험이 없습니다.'"
         v-loading="loading"
         style="width: 100%"
         stripe
       >
-        <el-table-column prop="title" label="시험명" min-width="220">
+        <el-table-column v-if="!compact" prop="title" label="시험명" min-width="220">
           <template #default="{ row }">
             <div
               style="display: flex; align-items: center; gap: 8px; cursor: pointer"
@@ -298,13 +348,13 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column prop="questionCount" label="문제 수" width="100" align="center">
+        <el-table-column v-if="!compact" prop="questionCount" label="문제 수" width="100" align="center">
           <template #default="{ row }">
             <el-tag size="small" type="info">{{ row.questionCount || 0 }}문제</el-tag>
           </template>
         </el-table-column>
 
-        <el-table-column prop="academyName" label="학원" width="150">
+        <el-table-column v-if="!compact" prop="academyName" label="학원" width="150">
           <template #default="{ row }">
             <div style="display: flex; align-items: center; gap: 8px">
               <el-icon color="#67c23a">
@@ -315,13 +365,13 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column prop="className" label="반" width="150">
+        <el-table-column v-if="!compact" prop="className" label="반" width="150">
           <template #default="{ row }">
             <el-tag type="success">{{ row.className }}</el-tag>
           </template>
         </el-table-column>
 
-        <el-table-column label="등록일" width="150">
+        <el-table-column v-if="!compact" label="등록일" width="150">
           <template #default="{ row }">
             <div style="display: flex; align-items: center; gap: 8px">
               <el-icon color="#909399">
@@ -334,38 +384,47 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="관리" width="180" fixed="right">
+        <el-table-column :label="compact ? '시험명 · 관리' : '관리'" :width="compact ? undefined : 228" :fixed="compact ? false : 'right'">
           <template #default="{ row }">
-            <el-tooltip content="정답 관리" placement="top">
+            <div v-if="compact" class="exam-summary">
+              <button class="exam-title" @click="navigateToDetail(row.id)">{{ row.title }}</button>
+              <span>{{ row.academyName }} · {{ row.className }} · {{ row.questionCount || 0 }}문제</span>
+              <span v-if="row.createdAt">{{ new Date(row.createdAt).toLocaleDateString('ko-KR') }} 등록</span>
+              <el-button v-if="row.pdfImportId && !authStore.isAssistant" link type="primary" @click="openPdf(row.pdfImportId)">PDF·인식 결과</el-button>
+            </div>
+            <el-tooltip v-if="!row.archived" content="정답 관리" placement="top">
               <el-button
                 size="small"
                 type="warning"
                 circle
+                aria-label="정답 관리"
                 @click="navigateToAnswers(row.id)"
               >
                 <el-icon><EditPen /></el-icon>
               </el-button>
             </el-tooltip>
-            <el-tooltip content="수정" placement="top">
+            <el-tooltip v-if="!row.archived" content="수정" placement="top">
               <el-button
                 size="small"
                 type="primary"
                 circle
+                aria-label="수정"
                 @click="openEditDialog(row)"
               >
                 <el-icon><Edit /></el-icon>
               </el-button>
             </el-tooltip>
-            <el-tooltip content="삭제" placement="top">
-              <el-button
-                size="small"
-                type="danger"
-                :disabled="Boolean(row.pdfImportId)"
-                circle
-                @click="handleDelete(row)"
-              >
-                <el-icon><Delete /></el-icon>
-              </el-button>
+            <el-button v-if="row.pdfImportId && row.pdfManageable" size="small" @click="setArchived(row)">
+              {{ row.archived ? '다시 표시' : '숨기기' }}
+            </el-button>
+            <el-tooltip v-if="!row.archived && (!row.pdfImportId || row.pdfManageable)"
+              :content="row.pdfDeletionBlockedReason || '삭제'" placement="top">
+              <span style="margin-left: 10px">
+                <el-button size="small" type="danger" circle aria-label="삭제"
+                  :disabled="Boolean(row.pdfImportId && !row.pdfDeletable)" @click="handleDelete(row)">
+                  <el-icon><Delete /></el-icon>
+                </el-button>
+              </span>
             </el-tooltip>
           </template>
         </el-table-column>
@@ -380,7 +439,9 @@ onMounted(() => {
           v-model:page-size="pageSize"
           :page-sizes="[10, 20, 50, 100]"
           :total="totalItems"
-          layout="sizes, prev, pager, next, jumper"
+          :layout="compact ? 'prev, pager, next' : 'sizes, prev, pager, next, jumper'"
+          :pager-count="compact ? 5 : 7"
+          :size="compact ? 'small' : 'default'"
           background
         />
       </div>
@@ -519,6 +580,26 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.exam-summary {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin: 4px 0 12px;
+  font-size: 13px;
+}
+
+.exam-title {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font-size: 16px;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
 .el-card {
   border-radius: 8px;
 }

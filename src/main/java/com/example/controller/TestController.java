@@ -26,10 +26,12 @@ import java.util.List;
 public class TestController {
     private final TestService testService;
     
+    @PreAuthorize("!#archived or hasRole('TEACHER')")
     @GetMapping
     public ResponseEntity<Page<TestDto>> getTests(
+            @RequestParam(defaultValue = "false") boolean archived,
             @PageableDefault(sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return ResponseEntity.ok(testService.getTests(pageable));
+        return ResponseEntity.ok(testService.getTests(pageable, archived));
     }
     
     @GetMapping("/{id}")
@@ -61,6 +63,13 @@ public class TestController {
         return ResponseEntity.ok(testService.updateTest(id, dto));
     }
     
+    @PreAuthorize("hasRole('TEACHER')")
+    @PutMapping("/{id}/archive")
+    public ResponseEntity<Void> setArchived(@PathVariable Long id, @RequestParam boolean archived) {
+        testService.setArchived(id, archived);
+        return ResponseEntity.noContent().build();
+    }
+
     @PreAuthorize("hasRole('TEACHER')")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteTest(@PathVariable Long id) {

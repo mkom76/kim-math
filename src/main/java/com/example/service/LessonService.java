@@ -147,13 +147,18 @@ public class LessonService {
     /**
      * Attach a test to a lesson
      */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public LessonDto attachTest(Long lessonId, Long testId) {
         Lesson lesson = lessonRepository.findById(lessonId)
                 .orElseThrow(() -> new RuntimeException("Lesson not found"));
         authorizationService.assertCanAccessLesson(lesson);
-        Test test = testRepository.findById(testId)
+        Test test = testRepository.findByIdForQuestionWrite(testId)
                 .orElseThrow(() -> new RuntimeException("Test not found"));
         authorizationService.assertCanAccessTest(test);
+
+        if (test.getLesson() == null && testRepository.isArchived(testId)) {
+            throw new IllegalArgumentException("숨긴 시험은 다시 표시한 뒤 연결해 주세요.");
+        }
 
         // Validate: test must not already be attached to another lesson
         if (test.getLesson() != null && !test.getLesson().getId().equals(lessonId)) {

@@ -27,6 +27,7 @@ on:
           - homework-pdf-backup
           - homework-pdf-exam-migrate
           - homework-pdf-exam-verify
+          - homework-pdf-exam-archive-migrate
           - homework-pdf-archive-migrate
           - homework-pdf-expand-limits
           - homework-pdf-limits-verify

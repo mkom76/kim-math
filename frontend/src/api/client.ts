@@ -233,7 +233,11 @@ export interface ConsentInfo {
 }
 
 interface Test {
-  pdfImportId?: string;
+  pdfImportId?: string | null;
+  archived?: boolean;
+  pdfManageable?: boolean;
+  pdfDeletable?: boolean;
+  pdfDeletionBlockedReason?: string | null;
   id?: number;
   title: string;
   academyId?: number;
@@ -568,12 +572,14 @@ export const studentUiFeedbackAPI = {
 
 // Tests API
 export const testAPI = {
-  getTests: (params?: ListQueryParams) => client.get('/tests', { params }),
+  getTests: (params?: ListQueryParams & { archived?: boolean }) => client.get('/tests', { params }),
   getTest: (id: number) => client.get(`/tests/${id}`),
   createTest: (data: Test) => client.post('/tests', data),
   copyTest: (sourceTestId: number, data: { targetClassId: number; title: string }) =>
     client.post<Test>(`/tests/${sourceTestId}/copy`, data),
   updateTest: (id: number, data: Test) => client.put(`/tests/${id}`, data),
+  setArchived: (id: number, archived: boolean) =>
+    client.put(`/tests/${id}/archive`, null, { params: { archived } }),
   deleteTest: (id: number) => client.delete(`/tests/${id}`),
   getTestStats: (id: number) => client.get(`/tests/${id}/stats`),
   getSubmissionRoster: (id: number) =>
