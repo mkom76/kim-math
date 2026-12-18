@@ -3,6 +3,8 @@ import { computed, ref, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import client from '@/api/client'
 import PdfNotebookReview from './PdfNotebookReview.vue'
+import ExamAreaReview from './ExamAreaReview.vue'
+const reviewOpen = ref(false)
 const pdfOpen = ref(false)
 const props = defineProps<{
   pdfAvailable?: boolean
@@ -164,6 +166,12 @@ onBeforeUnmount(close)
 </script>
 <template>
   <el-button type="primary" plain @click="open">오답노트 제작</el-button>
+  <el-button v-if="pdfAvailable" @click="reviewOpen = true">PDF 영역 검수</el-button>
+  <el-dialog v-model="reviewOpen" title="PDF 전체 문항 검수" width="min(1100px, 96vw)" top="4vh"
+    destroy-on-close :close-on-click-modal="false">
+    <ExamAreaReview v-if="reviewOpen" :key="testId" :test-id="testId"
+      @saved="reviewOpen = false; ElMessage.success('전체 문항 영역을 서버에 저장했습니다.')" />
+  </el-dialog>
   <el-dialog v-model="visible" title="오답노트 제작" width="min(760px, 95vw)" @closed="close">
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <p>
