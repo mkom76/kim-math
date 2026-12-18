@@ -82,6 +82,11 @@ public final class NotebookPdf {
         }
     }
 
+    static Images renderPair(PDDocument doc, int questionPages, Pair pair, int number) throws IOException {
+        plan(List.of(pair),questionPages,doc.getNumberOfPages());
+        return new Images(pair.source(),number,extract(doc,pair.question(),number),extract(doc,pair.solution(),number));
+    }
+
     private static byte[] extract(PDDocument doc, Clip clip, int number) throws IOException {
         var bitmap = page(doc, clip.bounds().page());
         try {

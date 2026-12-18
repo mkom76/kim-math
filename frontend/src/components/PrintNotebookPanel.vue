@@ -2,7 +2,10 @@
 import { computed, ref, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import client from '@/api/client'
+import PdfNotebookReview from './PdfNotebookReview.vue'
+const pdfOpen = ref(false)
 const props = defineProps<{
+  pdfAvailable?: boolean
   testId: number
   roster: { studentId: number; studentName: string; submitted: boolean }[]
 }>()
@@ -39,6 +42,7 @@ const label: Record<string, string> = {
   EXPIRED: '보관기간 만료',
 }
 const reasons: Record<string, string> = {
+  PDF_CHANGED: '채점 결과나 시험지, 제작 권한을 다시 확인해 주세요.',
   MATERIAL_MISSING: '자료 준비가 필요합니다.',
   BUILD_FAILED: '제작에 실패했습니다.',
   VALIDATION_FAILED: '파일 검사에 실패했습니다.',
@@ -83,6 +87,7 @@ async function open() {
   timer = setTimeout(poll, 5000)
 }
 function close() {
+  pdfOpen.value = false
   if (timer) clearTimeout(timer)
   token.value = ''
   tokenVisible.value = false
@@ -165,8 +170,14 @@ onBeforeUnmount(close)
       오답과 부분점수 문항을 포함합니다. 미제출·미채점 문항은 제외합니다. 학생별 시험지를 확인해
       주세요.
     </p>
+    <el-button v-if="pdfAvailable" @click="pdfOpen = !pdfOpen">
+      {{ pdfOpen ? 'PDF 제작 닫기' : 'PDF에서 오답 자동 연결' }}
+    </el-button>
+    <PdfNotebookReview v-if="pdfOpen && pdfAvailable" :key="testId" :test-id="testId" :roster="roster"
+      @created="pdfOpen = false; ElMessage.success('PDF 오답노트 제작을 요청했습니다.'); refresh()" />
+    <template v-if="!pdfOpen">
     <el-alert
-      v-if="!materials.length"
+      v-if="!materials.length && !pdfAvailable"
       title="자료 준비 필요: 제작 PC를 연결하고 이 시험의 개념·예제 자료를 등록하세요."
       type="warning"
       :closable="false"
@@ -189,6 +200,7 @@ onBeforeUnmount(close)
     <el-button type="primary" :loading="busy" :disabled="!materials.length || !selectedCount" @click="create"
       >선택한 학생 오답노트 제작</el-button
     >
+    </template>
     <p>제작 PC가 꺼져 있으면 대기합니다. 완성 파일은 30일간 보관합니다.</p>
     <div v-for="j in jobs" :key="j.id" class="job-row">
       <span

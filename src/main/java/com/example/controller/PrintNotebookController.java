@@ -11,6 +11,14 @@ import java.io.IOException;
 @PreAuthorize("hasRole('TEACHER')") @RequiredArgsConstructor
 public class PrintNotebookController {
     private final PrintNotebookService service;
+    @GetMapping("/pdf") public ResponseEntity<PdfPreview> preview(@PathVariable Long testId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.preview(testId));
+    }
+    @GetMapping("/pdf/{source}/{page}") public ResponseEntity<byte[]> page(@PathVariable Long testId,
+            @PathVariable String source,@PathVariable int page) throws IOException {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.IMAGE_PNG)
+                .body(service.page(testId,source,page));
+    }
     @GetMapping("/materials") public List<Material> materials(@PathVariable Long testId){return service.materials(testId);}
     @GetMapping("/workers") public List<WorkerView> workers(@PathVariable Long testId){return service.workerList(testId);}
     @PostMapping("/workers") public ResponseEntity<Registration> register(@PathVariable Long testId,@RequestBody WorkerRegistration r){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.register(testId,r.name()));}
