@@ -52,7 +52,37 @@ public class HomeworkPdfFiles {
         if(Files.isSymbolicLink(target)||Files.size(target)>MAX_BYTES)throw new IOException("Invalid PDF file");
         return Loader.loadPDF(target.toFile());
     }
-    public void delete(String key) throws IOException {Files.deleteIfExists(file(key));}
+    private Path areaFile(String key) {
+        return file(key).resolveSibling(key+".areas.json");
+    }
+
+    public byte[] readAreas(String key) throws IOException {
+        Path path = areaFile(key);
+        if (Files.notExists(path,LinkOption.NOFOLLOW_LINKS)) return null;
+        if (!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS) || Files.size(path)>256*1024)
+            throw new IOException("Invalid PDF layout");
+        return Files.readAllBytes(path);
+    }
+
+    // Caller holds the exam lock. Readers see either the old or the new complete document.
+    public void writeAreas(String key, byte[] data) throws IOException {
+        Path target = areaFile(key);
+        if (data.length>256*1024 || Files.isSymbolicLink(root)
+                || !Files.isRegularFile(file(key),LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Invalid PDF layout target");
+        Path temp = Files.createTempFile(root,"areas-",".tmp");
+        try {
+            Files.write(temp,data);
+            Files.move(temp,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    public void delete(String key) throws IOException {
+        Files.deleteIfExists(areaFile(key));
+        Files.deleteIfExists(file(key));
+    }
     public static String hash(byte[] bytes) {
         try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}
         catch(java.security.NoSuchAlgorithmException e){throw new IllegalStateException(e);}

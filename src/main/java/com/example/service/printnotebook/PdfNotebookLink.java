@@ -122,18 +122,112 @@ class PdfNotebookLink {
         return new ResponseStatusException(HttpStatus.CONFLICT,"원본 번호와 HWPX 문항을 대조할 수 없습니다. PDF에서 오답을 연결해 주세요.");
     }
 
+    private record StoredAreas(String fingerprint,String revision,List<NotebookPdf.Pair> pairs) {}
+
+    // Independent of grades, roster, archive toggles and alternate exam question IDs.
+    private String fingerprint(ExamPdfImport src, PdfForm form) {
+        return digest(List.of(src.getId(),src.getFileSha256(),form.pages(),form.questionPages(),
+                form.items().stream().map(PdfItem::source).sorted().toList()));
+    }
+
+    private PdfForm ownForm(Test test, ExamPdfImport src) {
+        registered(test,src.getId());
+        var qs = questions.findByTestIdOrderByNumber(test.getId());
+        Map<Long,ExamPdfQuestion> base = new HashMap<>();
+        for (var row : rows.findByImportIdOrderByPositionAsc(src.getId()))
+            if (base.put(row.getTestQuestionId(),row)!=null) throw stale();
+        if (qs.isEmpty() || base.size()!=qs.size() || qs.stream().anyMatch(q->!matches(q,base.get(q.getId()))))
+            throw stale();
+        return Optional.ofNullable(form(src,qs,base)).orElseThrow(PdfNotebookLink::stale);
+    }
+
+    private static void validateSheet(PdfForm form,List<NotebookPdf.Pair> pairs) {
+        if (pairs==null || pairs.size()!=form.items().size() || pairs.stream().anyMatch(Objects::isNull)
+                || !new HashSet<>(pairs.stream().map(NotebookPdf.Pair::source).toList())
+                    .equals(new HashSet<>(form.items().stream().map(PdfItem::source).toList())))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"모든 문항의 원본 번호와 영역을 확인해 주세요.");
+        try {
+            NotebookPdf.plan(pairs,form.questionPages(),form.pages());
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,e.getMessage());
+        }
+    }
+
+    private StoredAreas stored(ExamPdfImport src,PdfForm form) {
+        try {
+            byte[] raw=files.readAreas(src.getStorageKey());
+            if (raw==null) return null;
+            var data=mapper.readValue(raw,StoredAreas.class);
+            if (!fingerprint(src,form).equals(data.fingerprint())) return null;
+            validateSheet(form,data.pairs());
+            return data;
+        } catch (IOException e) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"확정 영역을 읽지 못했습니다.");
+        }
+    }
+
+    private static NotebookLayout.Area area(NotebookPdf.Clip clip) {
+        return new NotebookLayout.Area(clip.bounds(),clip.printedNumber(),true);
+    }
+
+    private static NotebookLayout.Layout geometry(StoredAreas saved) {
+        Map<String,NotebookLayout.Area> q=new HashMap<>(), s=new HashMap<>();
+        for(var pair:saved.pairs()) {
+            q.put(pair.source(),area(pair.question()));
+            s.put(pair.source(),area(pair.solution()));
+        }
+        return new NotebookLayout.Layout(q,s);
+    }
+
+    AreaSheet areas(Test test) {
+        authorize(test);
+        var src=imports.findByTestIdIn(List.of(test.getId())).stream().findFirst().orElseThrow(PdfNotebookLink::stale);
+        var form=ownForm(test,src);
+        var saved=stored(src,form);
+        if (saved!=null) return new AreaSheet(form,saved.revision(),geometry(saved));
+        try {
+            return new AreaSheet(form,null,layouts.analyze(original(src),form.questionPages()));
+        } catch (IOException e) { throw stale(); }
+    }
+
+    AreaSheet saveAreas(Test test,AreaUpdate update) {
+        authorize(test);
+        var src=imports.findLockedByTestId(test.getId()).orElseThrow(PdfNotebookLink::stale);
+        if (update==null || !src.getId().equals(update.importId())) throw stale();
+        var form=ownForm(test,src);
+        var old=stored(src,form);
+        if (!form.version().equals(update.version()) || !Objects.equals(old==null?null:old.revision(),update.revision()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"다른 곳에서 시험지나 영역을 변경했습니다. 다시 불러와 확인해 주세요.");
+        validateSheet(form,update.pairs());
+        var saved=new StoredAreas(fingerprint(src,form),UUID.randomUUID().toString(),update.pairs());
+        try {
+            original(src);
+            files.writeAreas(src.getStorageKey(),mapper.writeValueAsBytes(saved));
+        } catch (IOException e) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"확정 영역을 저장하지 못했습니다.");
+        }
+        return new AreaSheet(form,saved.revision(),geometry(saved));
+    }
+
     PdfPreview preview(Test test) {
         var data = preview(test,null);
         var results = new HashMap<String,NotebookLayout.Layout>();
+        var confirmed = new HashMap<String,String>();
         for (var form : data.forms()) {
             var src = registered(test,form.id());
+            var saved=stored(src,form);
+            if (saved!=null) {
+                results.put(form.id(),geometry(saved));
+                confirmed.put(form.id(),saved.revision());
+                continue;
+            }
             try {
                 results.put(form.id(),layouts.analyze(original(src),form.questionPages()));
             } catch (IOException unavailable) {
                 // The editor can still report a missing page for this form individually.
             }
         }
-        return new PdfPreview(data.revision(),data.forms(),data.errors(),results);
+        return new PdfPreview(data.revision(),data.forms(),data.errors(),results,confirmed);
     }
 
     private PdfPreview preview(Test test, Set<String> selected) {
@@ -183,10 +277,14 @@ class PdfNotebookLink {
             if (revisions.put(sid,digest(Arrays.asList(sub.getId(),sub.getUpdatedAt(),scores)))!=null) throw stale();
             if (!wrong.isEmpty()) errors.put(sid,wrong);
         }
-        return new PdfPreview(digest(List.of(tid,forms.getFirst(),revisions)),forms,errors,Map.of());
+        return new PdfPreview(digest(List.of(tid,forms.getFirst(),revisions)),forms,errors,Map.of(),Map.of());
     }
 
     Snapshot prepare(Test test, CreateRequest request) {
+        return prepare(test,request,true);
+    }
+
+    private Snapshot prepare(Test test, CreateRequest request, boolean creating) {
         var wanted = new HashSet<String>();
         for (var choice : request.students()) {
             if (choice==null || choice.packageId()==null) throw stale();
@@ -195,6 +293,11 @@ class PdfNotebookLink {
         var preview = preview(test,wanted);
         var review = request.pdf();
         if (!preview.revision().equals(review.revision()) || review.clips()==null || review.clips().size()>1200) throw stale();
+        // An already queued job keeps its own immutable copy, even after a later edit.
+        Map<String,StoredAreas> sheets = new HashMap<>();
+        if (creating) for (var f:preview.forms()) {
+            if (wanted.contains(f.id())) sheets.put(f.id(),stored(registered(test,f.id()),f));
+        }
         var selected = new ArrayList<PrintTypes.Student>();
         var names = new HashMap<Long,String>();
         for (var sub : submissions.findByTestId(test.getId())) names.put(sub.getStudent().getId(),sub.getStudent().getName());
@@ -212,7 +315,10 @@ class PdfNotebookLink {
                 var item = form.items().stream().filter(i->id.equals(i.questionId())).findFirst().orElseThrow();
                 var clip = review.clips().stream().filter(c->c!=null && form.id().equals(c.importId())
                         && id.equals(c.questionId())).findFirst().orElseThrow(PdfNotebookLink::stale);
-                if (clip.pair()==null || !item.source().equals(clip.pair().source()) || item.regions().size()!=1) throw stale();
+                if (clip.pair()==null || !item.source().equals(clip.pair().source())) throw stale();
+                var saved=sheets.get(form.id());
+                if (saved!=null && !saved.pairs().contains(clip.pair())) throw stale();
+                if (creating && saved==null && item.regions().size()!=1) throw stale();
                 if (used.add(clip)) perForm.computeIfAbsent(form.id(),k->new ArrayList<>()).add(clip.pair());
                 output.add(new Question(output.size()+1,"graded",null,null,id));
             }
@@ -231,7 +337,7 @@ class PdfNotebookLink {
     void verify(Test test, Snapshot snapshot) {
         var selected = snapshot.students().stream().map(s->new StudentChoice(Long.valueOf(s.student_id()),
                 s.package_id(),s.package_version())).toList();
-        if (!snapshot.equals(prepare(test,new CreateRequest(null,selected,snapshot.pdf())))) throw stale();
+        if (!snapshot.equals(prepare(test,new CreateRequest(null,selected,snapshot.pdf()),false))) throw stale();
     }
 
     private byte[] original(ExamPdfImport src) throws IOException {

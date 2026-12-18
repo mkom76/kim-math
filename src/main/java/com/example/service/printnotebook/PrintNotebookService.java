@@ -129,6 +129,16 @@ public class PrintNotebookService {
         w.catalog=json(catalog);
     }
     @Transactional(readOnly=true)
+    public AreaSheet areas(Long testId) { return pdfLink.areas(teacherTest(testId)); }
+
+    @Transactional
+    public AreaSheet saveAreas(Long testId, AreaUpdate update) {
+        var test = teacherTest(testId);
+        tests.findByIdForQuestionWrite(testId).orElseThrow();
+        return pdfLink.saveAreas(test,update);
+    }
+
+    @Transactional(readOnly=true)
     public PdfPreview preview(Long testId) { return pdfLink.preview(teacherTest(testId)); }
 
     @Transactional(readOnly=true)

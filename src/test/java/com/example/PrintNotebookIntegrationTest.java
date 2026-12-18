@@ -149,6 +149,94 @@ class PrintNotebookIntegrationTest {
         assertThrows(com.example.exception.ForbiddenException.class,()->service.preview(tid));
         pdfFiles.delete(id);pdfFiles.delete(alt);
     }
+    private NotebookPdf.Pair sheetPair(String n, double y) {
+        var q=new NotebookPdf.Clip(n,new Region(1,.02,y,.45,.2),new Region(1,.03,y+.01,.03,.02),true);
+        var s=new NotebookPdf.Clip(n,new Region(2,.02,y,.45,.2),new Region(2,.03,y+.01,.03,.02),true);
+        return new NotebookPdf.Pair(n,q,s);
+    }
+
+    @Test void savesWholeSheetAcrossSessionsAndFencesStaleChanges() throws Exception {
+        var pc=worker();teacher();
+        String id=addPdf(tid,"A");
+        var initial=service.areas(tid);
+        assertNull(initial.revision());
+        var form=initial.form();
+        var pairs=List.of(sheetPair("3",.05),sheetPair("7",.35),sheetPair("15",.65));
+        var save=new AreaUpdate(id,form.version(),null,pairs);
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->service.saveAreas(tid,
+                new AreaUpdate(id,form.version(),null,pairs.subList(0,2))));
+        var saved=service.saveAreas(tid,save);
+        assertNotNull(saved.revision());
+        TenantContext.clear();teacher();
+        assertEquals(saved,service.areas(tid));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->service.saveAreas(tid,save));
+        var preview=service.preview(tid);
+        assertEquals(saved.revision(),preview.confirmed().get(id));
+        assertEquals(3,preview.layouts().get(id).solution().size());
+        var qid=preview.errors().get(sid).getFirst();
+        var student=List.of(new StudentChoice(sid,id,form.version()));
+        var review=new PdfReview(preview.revision(),List.of(new Reviewed(id,qid,pairs.getFirst())));
+        var job=service.create(tid,new CreateRequest(UUID.randomUUID().toString(),student,review));
+        service.saveAreas(tid,new AreaUpdate(id,form.version(),saved.revision(),
+                List.of(sheetPair("3",.08),pairs.get(1),pairs.get(2))));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->service.create(tid,
+                new CreateRequest(UUID.randomUUID().toString(),student,review)));
+        TenantContext.clear();
+        assertEquals(job.id(),service.claim(pc.token(),true).id());
+        pdfFiles.delete(id);
+        assertNull(pdfFiles.readAreas(id));
+    }
+
+    @Test void reviewWithoutSubmissionsUsesExistingTeacherPermissions() throws Exception {
+        var t=tests.findById(tid).orElseThrow();
+        var empty=tests.save(com.example.entity.Test.builder().title("B").academy(t.getAcademy()).academyClass(t.getAcademyClass()).build());
+        for(int i=1;i<=3;i++) questions.save(TestQuestion.builder().test(empty).number(i).points(4d).questionType(QuestionType.ESSAY).build());
+        var id=addPdf(empty.getId(),"B");
+        var sheet=service.areas(empty.getId());
+        assertEquals(3,sheet.form().items().size());
+        var update=new AreaUpdate(id,sheet.form().version(),null,
+                List.of(sheetPair("3",.05),sheetPair("7",.35),sheetPair("15",.65)));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->service.saveAreas(tid,update));
+        TenantContext.set(9001L,aid,TeacherAcademyRole.ASSISTANT);
+        assertThrows(com.example.exception.ForbiddenException.class,()->service.saveAreas(empty.getId(),update));
+        TenantContext.set(9001L,aid+1,TeacherAcademyRole.TEACHER);
+        assertThrows(com.example.exception.ForbiddenException.class,()->service.areas(empty.getId()));
+        teacher();
+        assertNotNull(service.saveAreas(empty.getId(),update).revision());
+        pdfFiles.delete(id);
+    }
+
+    @Test void fullReviewHttpRequiresCsrfAndIsVisibleFromAnotherSession() throws Exception {
+        String id=addPdf(tid,"S");
+        TenantContext.clear();
+        var url="/api/tests/"+tid+"/print-notebooks/pdf/areas";
+        var first=new org.springframework.mock.web.MockHttpSession();
+        var second=new org.springframework.mock.web.MockHttpSession();
+        for(var session:List.of(first,second)) {
+            session.setAttribute("userId",9001L);
+            session.setAttribute("userRole","TEACHER");
+            session.setAttribute("activeAcademyId",aid);
+            session.setAttribute("activeRole","TEACHER");
+        }
+        var status=org.springframework.test.web.servlet.result.MockMvcResultMatchers.status();
+        var read=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url)
+                .session(first)).andExpect(status.isOk()).andReturn();
+        var sheet=mapper.readValue(read.getResponse().getContentAsByteArray(),AreaSheet.class);
+        var update=new AreaUpdate(id,sheet.form().version(),null,List.of(
+                sheetPair("3",.05),sheetPair("7",.35),sheetPair("15",.65)));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(url)
+                .session(first).contentType("application/json").content(mapper.writeValueAsBytes(update)))
+                .andExpect(status.isForbidden());
+        var saved=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(url)
+                .session(first).with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                .contentType("application/json").content(mapper.writeValueAsBytes(update))).andExpect(status.isOk()).andReturn();
+        var other=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url)
+                .session(second)).andExpect(status.isOk()).andReturn();
+        assertEquals(mapper.readTree(saved.getResponse().getContentAsByteArray()),mapper.readTree(other.getResponse().getContentAsByteArray()));
+        assertNotNull(mapper.readValue(other.getResponse().getContentAsByteArray(),AreaSheet.class).revision());
+        pdfFiles.delete(id);
+    }
+
     @AfterEach void clear(){TenantContext.clear();}
     Registration worker(){teacher();var r=service.register(tid,"가상 PC");TenantContext.clear();service.advertise(r.token(),List.of(new Material("sample",version,tid,"가상 자료",Set.of(1,2,3))));return r;}
     JobView create(){teacher();return service.create(tid,new CreateRequest(UUID.randomUUID().toString(),List.of(new StudentChoice(sid,"sample",version))));}

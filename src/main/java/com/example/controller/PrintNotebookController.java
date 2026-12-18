@@ -11,6 +11,13 @@ import java.io.IOException;
 @PreAuthorize("hasRole('TEACHER')") @RequiredArgsConstructor
 public class PrintNotebookController {
     private final PrintNotebookService service;
+    @GetMapping("/pdf/areas") public ResponseEntity<AreaSheet> areas(@PathVariable Long testId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.areas(testId));
+    }
+    @PutMapping("/pdf/areas") public ResponseEntity<AreaSheet> saveAreas(@PathVariable Long testId,
+            @RequestBody AreaUpdate update) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.saveAreas(testId,update));
+    }
     @GetMapping("/pdf") public ResponseEntity<PdfPreview> preview(@PathVariable Long testId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.preview(testId));
     }
