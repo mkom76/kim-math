@@ -98,6 +98,93 @@ class ExamPdfControllerTest {
     JsonNode register(JsonNode view,JsonNode request)throws Exception{return mapper.readTree(mvc.perform(post("/api/tests/pdf-imports/{id}/register",view.path("id").asText())
             .session(owner.session()).contentType("application/json").content(mapper.writeValueAsBytes(request))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());}
 
+    @Test void archive_filters_management_and_new_assignments_but_preserves_originals() throws Exception {
+        var view = ready(upload(owner, UUID.randomUUID().toString()).path("id").asText());
+        var saved = register(view, registration(view));
+        long id = saved.path("testId").asLong();
+        var original = problems.findByTestIdOrderByNumber(id).stream().map(TestQuestion::getId).toList();
+        for (var other : List.of(fixture(null, TeacherAcademyRole.TEACHER),
+                fixture(owner.academy(), TeacherAcademyRole.TEACHER), fixture(owner.academy(), TeacherAcademyRole.ASSISTANT))) {
+            mvc.perform(put("/api/tests/{id}/archive", id).param("archived", "true").session(other.session()))
+                    .andExpect(status().isForbidden());
+            mvc.perform(delete("/api/tests/{id}", id).session(other.session())).andExpect(status().isForbidden());
+        }
+        for (boolean hidden : List.of(true, true, false)) {
+            mvc.perform(put("/api/tests/{id}/archive", id).param("archived", String.valueOf(hidden)).session(owner.session()))
+                    .andExpect(status().isNoContent());
+            for (boolean archived : List.of(true, false)) {
+                var page = mapper.readTree(mvc.perform(get("/api/tests").session(owner.session())
+                        .param("size", "1").param("archived", String.valueOf(archived)))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+                assertThat(page.path("totalElements").asLong()).isEqualTo(hidden == archived ? 1 : 0);
+                if (hidden == archived) {
+                    var item = page.path("content").get(0);
+                    assertThat(item.get("pdfManageable").asBoolean()).isTrue();
+                    assertThat(item.get("pdfDeletable").asBoolean()).isEqualTo(!hidden);
+                }
+            }
+            if (hidden) mvc.perform(delete("/api/tests/{id}", id).session(owner.session())).andExpect(status().isBadRequest());
+            var available = mapper.readTree(mvc.perform(get("/api/tests/unattached").session(owner.session())
+                    .param("academyId", owner.academy().toString()).param("classId", owner.clazz().toString()))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+            assertThat(available.size()).isEqualTo(hidden ? 0 : 1);
+            mvc.perform(get("/api/tests/{id}", id).session(owner.session())).andExpect(status().isOk());
+            service.purgeDrafts();
+            assertThat(problems.findByTestIdOrderByNumber(id)).extracting(TestQuestion::getId).containsExactlyElementsOf(original);
+            assertThat(Files.exists(directory.resolve(view.path("id").asText() + ".pdf"))).isTrue();
+        }
+    }
+
+    @Test void notebook_history_alone_blocks_deletion_and_survives_archiving() throws Exception {
+        var view = ready(upload(owner, UUID.randomUUID().toString()).path("id").asText());
+        long id = register(view, registration(view)).path("testId").asLong();
+        var job = new PrintNotebookJob();
+        job.id = UUID.randomUUID().toString();
+        job.requestKey = job.id;
+        job.academyId = owner.academy();
+        job.classId = owner.clazz();
+        job.testId = id;
+        job.requestedBy = owner.teacher();
+        job.status = "COMPLETED";
+        job.payload = "{}";
+        job.payloadHash = "a".repeat(64);
+        job.createdAt = java.time.Instant.now();
+        job.expiresAt = job.createdAt.plusSeconds(3600);
+        tx.executeWithoutResult(status -> em.persist(job));
+        mvc.perform(delete("/api/tests/{id}", id).session(owner.session())).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/tests/{id}/archive", id).param("archived", "true").session(owner.session()))
+                .andExpect(status().isNoContent());
+        tx.executeWithoutResult(status -> assertThat(em.find(PrintNotebookJob.class, job.id).testId).isEqualTo(id));
+    }
+
+    @Test void unused_exam_deletion_cancels_registration_before_cleanup() throws Exception {
+        String key = upload(owner, UUID.randomUUID().toString()).path("id").asText();
+        var view = ready(key);
+        var request = registration(view);
+        long id = register(view, request).path("testId").asLong();
+        mvc.perform(delete("/api/tests/{id}", id).session(owner.session())).andExpect(status().isNoContent());
+        assertThat(exams.existsById(id)).isFalse();
+        assertThat(problems.findByTestIdOrderByNumber(id)).isEmpty();
+        assertThat(questions.findByImportIdOrderByPositionAsc(key)).isEmpty();
+        assertThat(imports.findById(key).orElseThrow().getState()).isEqualTo("CANCELLED");
+        assertThat(Files.exists(directory.resolve(key + ".pdf"))).isTrue();
+        mvc.perform(post("/api/tests/pdf-imports/{id}/register", key).session(owner.session())
+                .contentType("application/json").content(request.toString())).andExpect(status().is4xxClientError());
+        // A nonempty directory simulates an original that cannot be removed on this pass.
+        Path original = directory.resolve(key + ".pdf");
+        Path held = Files.move(original, directory.resolve(key + ".held"));
+        Files.createDirectory(original);
+        Path marker = Files.createFile(original.resolve("busy"));
+        service.purgeDrafts();
+        assertThat(imports.findById(key).orElseThrow().getState()).isEqualTo("CANCELLED");
+        Files.delete(marker);
+        Files.delete(original);
+        Files.move(held, original);
+        service.purgeDrafts();
+        assertThat(imports.findById(key).orElseThrow().getState()).isEqualTo("PURGED");
+        assertThat(Files.exists(directory.resolve(key + ".pdf"))).isFalse();
+    }
+
     @Test void registers_once_and_keeps_fixed_question_ids_and_original_progress()throws Exception{
         Long oldSubmission=tx.execute(status->{
             var clazz=em.find(AcademyClass.class,owner.clazz());

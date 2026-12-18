@@ -98,11 +98,44 @@ class ProductionGuardTests(unittest.TestCase):
                 ops.verify_exam_feature_schema()
         columns = 'exam_pdf_imports\t23\nexam_pdf_questions\t17'
         constraints = 'CHECK\t4\nFOREIGN KEY\t6\nPRIMARY KEY\t2\nUNIQUE\t4'
-        with patch.object(ops, 'sql', side_effect=[columns, constraints]):
+        with patch.object(ops, 'sql', side_effect=[columns, '', constraints]):
             ops.verify_exam_feature_schema()
-        with patch.object(ops, 'sql', side_effect=[columns, 'PRIMARY KEY\t2']):
+        with patch.object(ops, 'sql', side_effect=[columns, '', 'PRIMARY KEY\t2']):
             with self.assertRaisesRegex(RuntimeError, 'constraints do not match'):
                 ops.verify_exam_feature_schema()
+
+    def test_exam_archive_validates_column_and_disallows_partial_schema(self):
+        columns = 'exam_pdf_imports\t24\nexam_pdf_questions\t17'
+        constraints = 'CHECK\t4\nFOREIGN KEY\t6\nPRIMARY KEY\t2\nUNIQUE\t4'
+        with patch.object(ops, 'sql', side_effect=[columns, 'datetime(6)\tYES\t1\t24', constraints]):
+            ops.verify_exam_feature_schema()
+        for invalid in ['', 'datetime(6)\tNO\t1\t24', 'date\tYES\t1\t24', 'datetime(6)\tYES\t1\t23']:
+            with patch.object(ops, 'sql', side_effect=[columns, invalid, constraints]):
+                with self.assertRaises(RuntimeError):
+                    ops.verify_exam_feature_schema()
+
+    def test_exam_archive_stops_on_wrong_sql_or_failed_restore(self):
+        data = (Path(__file__).parents[2] / ops.EXAM_ARCHIVE_MIGRATION).read_bytes()
+        self.assertEqual(data.strip(), ops.EXAM_ARCHIVE_SQL)
+        with patch.object(ops, 'source_file', return_value=ops.ARCHIVE_SQL), patch.object(ops, 'sql') as write:
+            with self.assertRaisesRegex(RuntimeError, 'Unapproved'):
+                ops.migrate_archive('a' * 40, 'b' * 40, exam=True)
+            write.assert_not_called()
+        with patch.object(ops, 'source_file', return_value=data), patch.object(ops, 'sql') as write, \
+                patch.object(ops, 'archive_preconditions', return_value='stable'), \
+                patch.object(ops, 'limits_restore_resources'), patch.object(ops, 'backup_pair', side_effect=RuntimeError('restore failed')):
+            with self.assertRaisesRegex(RuntimeError, 'restore failed'):
+                ops.migrate_archive('a' * 40, 'b' * 40, exam=True)
+            write.assert_not_called()
+
+    def test_exam_archive_writes_only_exam_sql_once_after_verified_backup(self):
+        with patch.object(ops, 'source_file', return_value=ops.EXAM_ARCHIVE_SQL), \
+                patch.object(ops, 'archive_preconditions', return_value='stable'), \
+                patch.object(ops, 'limits_restore_resources'), patch.object(ops, 'backup_pair'), \
+                patch.object(ops, 'sql', side_effect=RuntimeError('write failed')) as write:
+            with self.assertRaisesRegex(RuntimeError, 'write failed'):
+                ops.migrate_archive('a' * 40, 'b' * 40, exam=True)
+            write.assert_called_once_with('SET SESSION lock_wait_timeout=15;\n' + ops.EXAM_ARCHIVE_SQL.decode())
 
     def test_paired_backup_includes_exam_originals_when_schema_exists(self):
         homework = 'a' * 36 + '\t' + 'b' * 64

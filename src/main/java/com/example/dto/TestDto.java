@@ -23,6 +23,10 @@ public class TestDto {
     private LocalDateTime updatedAt;
     private Integer questionCount;
     private String pdfImportId;
+    private boolean archived;
+    private boolean pdfManageable;
+    private boolean pdfDeletable;
+    private String pdfDeletionBlockedReason;
 
     public static TestDto from(Test test) {
         return TestDto.builder()

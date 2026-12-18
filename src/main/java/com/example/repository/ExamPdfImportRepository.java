@@ -13,6 +13,8 @@ public interface ExamPdfImportRepository extends JpaRepository<ExamPdfImport, St
     Optional<ExamPdfImport> findLocked(@Param("id") String id);
     Optional<ExamPdfImport> findByTeacherIdAndRequestKey(Long teacherId, String requestKey);
     List<ExamPdfImport> findByTestIdIn(Collection<Long> ids);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<ExamPdfImport> findLockedByTestId(Long testId);
     boolean existsByTestId(Long testId);
     long countByTeacherIdAndCreatedAtAfter(Long teacherId, LocalDateTime after);
     long countByCreatedAtAfter(LocalDateTime after);

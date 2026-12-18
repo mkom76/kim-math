@@ -103,13 +103,16 @@ def schema_signature(excluded=FEATURE_TABLES):
 
 ARCHIVE_MIGRATION = 'migrations/2026-12-18-01-archive-homework-pdf.sql'
 ARCHIVE_SQL = b'ALTER TABLE homework_pdf_imports ADD COLUMN archived_at DATETIME(6) NULL;'
+EXAM_ARCHIVE_MIGRATION = 'migrations/2026-12-18-02-archive-exam-pdf.sql'
+EXAM_ARCHIVE_SQL = b'ALTER TABLE exam_pdf_imports ADD COLUMN archived_at DATETIME(6) NULL;'
 
 
-def archive_column(query, database=None):
+def archive_column(query, database=None, *, exam=False):
+    table, position = ('exam_pdf_imports', 24) if exam else ('homework_pdf_imports', 23)
     row = query("SELECT COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT IS NULL,ORDINAL_POSITION "
                 "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() "
-                "AND TABLE_NAME='homework_pdf_imports' AND COLUMN_NAME='archived_at';", database=database)
-    if row and row != 'datetime(6)\tYES\t1\t23':
+                f"AND TABLE_NAME='{table}' AND COLUMN_NAME='archived_at';", database=database)
+    if row and row != f'datetime(6)\tYES\t1\t{position}':
         raise RuntimeError('Unexpected archive column definition')
     return bool(row)
 
@@ -476,7 +479,10 @@ def exam_migration_source(source):
 def verify_exam_feature_schema(database=None):
     rows = sql("SELECT TABLE_NAME,COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() "
                "AND TABLE_NAME IN ('exam_pdf_imports','exam_pdf_questions') GROUP BY TABLE_NAME ORDER BY TABLE_NAME;", database=database)
-    if rows.splitlines() != ['exam_pdf_imports\t23', 'exam_pdf_questions\t17']:
+    if len(rows.splitlines()) != 2:
+        raise RuntimeError('Exam PDF table columns do not match the reviewed migration')
+    expected = 24 if archive_column(sql, database, exam=True) else 23
+    if rows.splitlines() != [f'exam_pdf_imports\t{expected}', 'exam_pdf_questions\t17']:
         raise RuntimeError('Exam PDF table columns do not match the reviewed migration')
     counts = sql("SELECT CONSTRAINT_TYPE,COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=DATABASE() "
                  "AND TABLE_NAME IN ('exam_pdf_imports','exam_pdf_questions') GROUP BY CONSTRAINT_TYPE ORDER BY CONSTRAINT_TYPE;", database=database)
@@ -661,18 +667,21 @@ def isolated_limits_restore(backup, migration):
         checked = query('CHECK TABLE ' + identifiers + ';')
         if len(checked.splitlines()) != expected_tables or any(not line.endswith('\tstatus\tOK') for line in checked.splitlines()):
             raise RuntimeError('Isolated table integrity check failed')
-        archive = migration == ARCHIVE_SQL
+        exam = migration == EXAM_ARCHIVE_SQL
+        archive = exam or migration == ARCHIVE_SQL
+        snapshot_for = exam_archive_snapshot if exam else archive_snapshot
         if archive:
             # Adding a nullable column changes MySQL's physical checksum even for unchanged rows.
-            identifiers = ','.join('`' + table + '`' for table in names if table != 'homework_pdf_imports')
-            snapshot = archive_snapshot(query, False)
+            changed_table = 'exam_pdf_imports' if exam else 'homework_pdf_imports'
+            identifiers = ','.join('`' + table + '`' for table in names if table != changed_table)
+            snapshot = snapshot_for(query, False)
         else:
             verify_limits(expanded=False, query=query)
         before = query('CHECKSUM TABLE ' + identifiers + ';')
         run(command, data=b'SET SESSION lock_wait_timeout=15;\n' + migration, timeout=120)
         verify_limits(query=query)
         after = query('CHECKSUM TABLE ' + identifiers + ';')
-        if archive and archive_snapshot(query, True) != snapshot:
+        if archive and snapshot_for(query, True) != snapshot:
             raise RuntimeError('Existing PDF records changed in rehearsal')
         if before != after or len(after.splitlines()) != expected_tables - int(archive) or any(line.endswith('\tNULL') for line in before.splitlines()):
             raise RuntimeError('Isolated row checksums changed')
@@ -770,52 +779,73 @@ def archive_snapshot(query, migrated):
     return counts, hashlib.sha256(hashes.encode()).digest()
 
 
-def archive_preconditions(expected):
-    verify_runtime(expected)
+def exam_archive_snapshot(query, migrated):
+    if archive_column(query, exam=True) != migrated:
+        raise RuntimeError('Exam archive migration stage mismatch')
+    if migrated and query('SELECT COUNT(*) FROM exam_pdf_imports WHERE archived_at IS NOT NULL;') != '0':
+        raise RuntimeError('Unexpected archived exams')
+    columns = ('id,academy_id,class_id,teacher_id,test_id,state,storage_key,original_file_name,'
+               'file_sha256,file_size,page_count,question_page_count,subject_id,catalog_version,ai_model,'
+               'request_key,registration_hash,error_code,review_required+0,expires_at,created_at,updated_at,version')
+    hashes = query('SELECT SHA2(JSON_ARRAY(' + columns + '),256) FROM exam_pdf_imports ORDER BY id;')
+    tables = ('tests', 'test_questions', 'student_submissions', 'student_submission_details',
+              'print_notebook_jobs', 'exam_pdf_questions', 'exam_pdf_imports')
+    counts = query('SELECT ' + ','.join('(SELECT COUNT(*) FROM ' + table + ')' for table in tables) + ';')
+    return counts, hashlib.sha256(hashes.encode()).digest()
+
+
+def archive_preconditions(expected, *, exam=False):
+    (verify_exam_runtime if exam else verify_runtime)(expected)
     verify_limits()
     if sql('SELECT @@read_only,@@super_read_only;') != '0\t0':
         raise RuntimeError('Read-only database')
     if sql("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
            "AND TABLE_TYPE='BASE TABLE' AND ENGINE<>'InnoDB';") != '0':
         raise RuntimeError('Nontransactional table')
+    parents = "('tests','test_questions')" if exam else "('homeworks','homework_problems')"
     refs = sql("SELECT k.TABLE_SCHEMA=DATABASE(),k.TABLE_NAME,k.COLUMN_NAME,k.REFERENCED_TABLE_NAME,k.REFERENCED_COLUMN_NAME,r.DELETE_RULE "
                "FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r "
                "ON r.CONSTRAINT_SCHEMA=k.TABLE_SCHEMA AND r.TABLE_NAME=k.TABLE_NAME AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME "
-               "WHERE k.REFERENCED_TABLE_SCHEMA=DATABASE() AND k.REFERENCED_TABLE_NAME IN ('homeworks','homework_problems');")
+               f"WHERE k.REFERENCED_TABLE_SCHEMA=DATABASE() AND k.REFERENCED_TABLE_NAME IN {parents};")
     allowed = {('student_homeworks','homework_id','homeworks'), ('student_lessons','assigned_homework_id','homeworks'),
                ('lesson_homeworks','homework_id','homeworks'), ('clinic_homework_progress','homework_id','homeworks'),
                ('homework_pdf_imports','homework_id','homeworks'), ('homework_problems','homework_id','homeworks'),
                ('homework_pdf_questions','homework_problem_id','homework_problems')}
+    if exam:
+        allowed = {('test_questions','test_id','tests'), ('student_submissions','test_id','tests'),
+                   ('student_submission_details','question_id','test_questions'),
+                   ('exam_pdf_imports','test_id','tests'), ('exam_pdf_questions','test_question_id','test_questions')}
     for line in refs.splitlines():
         local, table, column, parent, target, rule = line.split('\t')
         key = table, column, parent
         if local != '1' or key not in allowed or target != 'id' or rule not in ('RESTRICT', 'NO ACTION', 'CASCADE'):
-            raise RuntimeError('Unexpected homework foreign key')
-        if rule == 'CASCADE' and table not in ('clinic_homework_progress', 'homework_problems'):
+            raise RuntimeError('Unexpected PDF dependency')
+        if rule == 'CASCADE' and (exam or table not in ('clinic_homework_progress', 'homework_problems')):
             raise RuntimeError('Unexpected deletion cascade')
         allowed.remove(key)
     if allowed:
-        raise RuntimeError('Missing homework foreign key')
-    return archive_snapshot(sql, False)
+        raise RuntimeError('Missing PDF dependency')
+    return (exam_archive_snapshot if exam else archive_snapshot)(sql, False)
 
 
-def migrate_archive(expected, source):
-    if source_file(source, ARCHIVE_MIGRATION).strip() != ARCHIVE_SQL:
+def migrate_archive(expected, source, *, exam=False):
+    migration, statement = (EXAM_ARCHIVE_MIGRATION, EXAM_ARCHIVE_SQL) if exam else (ARCHIVE_MIGRATION, ARCHIVE_SQL)
+    if source_file(source, migration).strip() != statement:
         raise RuntimeError('Unapproved archive migration')
-    before = archive_preconditions(expected)
+    before = archive_preconditions(expected, exam=exam)
     limits_restore_resources()
-    paired = backup_pair(expected, restore_verifier=lambda backup: isolated_limits_restore(backup, ARCHIVE_SQL))
-    if archive_preconditions(expected) != before:
-        raise RuntimeError('Homework records changed during backup')
-    sql('SET SESSION lock_wait_timeout=15;\n' + ARCHIVE_SQL.decode())
-    if archive_snapshot(sql, True) != before:
+    paired = backup_pair(expected, restore_verifier=lambda backup: isolated_limits_restore(backup, statement))
+    if archive_preconditions(expected, exam=exam) != before:
+        raise RuntimeError('Records changed during backup')
+    sql('SET SESSION lock_wait_timeout=15;\n' + statement.decode())
+    if (exam_archive_snapshot if exam else archive_snapshot)(sql, True) != before:
         raise RuntimeError('Archive migration verification failed')
-    verify_runtime(expected)
+    (verify_exam_runtime if exam else verify_runtime)(expected)
     verify_limits()
     manifest = dict(paired, source=source, state='archive-migration-verified',
-                    migrationSha256=hashlib.sha256(ARCHIVE_SQL).hexdigest())
+                    migrationSha256=hashlib.sha256(statement).hexdigest())
     atomic_file(Path(paired['databaseBackup']).parent / 'archive-migration.json', json.dumps(manifest).encode())
-    emit('homework_pdf_archive_migration', 'passed')
+    emit('exam_pdf_archive_migration' if exam else 'homework_pdf_archive_migration', 'passed')
 
 
 def verify_limits_runtime(expected):
@@ -929,6 +959,8 @@ def main():
         migrate_exam(expected, source)
     elif operation == 'homework-pdf-exam-verify':
         verify_exam_runtime(expected)
+    elif operation == 'homework-pdf-exam-archive-migrate':
+        migrate_archive(expected, source, exam=True)
     elif operation == 'homework-pdf-archive-migrate':
         migrate_archive(expected, source)
     elif operation == 'homework-pdf-expand-limits':
