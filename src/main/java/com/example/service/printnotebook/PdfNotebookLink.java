@@ -31,6 +31,7 @@ class PdfNotebookLink {
     private final AuthorizationService auth;
     private final HomeworkPdfFiles files;
     private final ObjectMapper mapper;
+    private final com.example.service.homeworkpdf.HomeworkTypeCatalog catalog;
 
     private static ResponseStatusException stale() {
         return new ResponseStatusException(HttpStatus.CONFLICT, "시험 자료나 채점 결과가 변경됐습니다. 다시 불러와 확인해 주세요.");
@@ -247,7 +248,12 @@ class PdfNotebookLink {
                 && question.questionId().equals(c.questionId())).findFirst().orElseThrow(PdfNotebookLink::stale).pair();
         var src = registered(test,s.package_id());
         try (var doc = Loader.loadPDF(original(src))) {
-            return NotebookPdf.renderPair(doc,src.getQuestionPageCount(),pair,number);
+            var row = rows.findByImportIdOrderByPositionAsc(src.getId()).stream()
+                    .filter(r -> pair.source().equals(r.getSourceNumber())).findFirst().orElseThrow(PdfNotebookLink::stale);
+            var type = row.getConfirmedTypeId()==null ? null : catalog.get(row.getConfirmedTypeId(),src.getSubjectId());
+            var title = tests.findById(src.getTestId()).orElseThrow(PdfNotebookLink::stale).getTitle();
+            return NotebookPdf.renderPair(doc,src.getQuestionPageCount(),pair,number)
+                    .withLayout(title,type==null ? List.of() : type.path());
         }
     }
 }

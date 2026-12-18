@@ -1,6 +1,7 @@
 from pathlib import Path
 import zipfile,xml.etree.ElementTree as E,copy,json,io,re,datetime
 import sys
+import notebook_layout as layout
 W=Path(sys.argv[1]);O=Path(sys.argv[2]);O.mkdir(exist_ok=True,parents=True)
 config=json.loads((W/'package.json').read_text(encoding='utf8'))
 P='{http://www.hancom.co.kr/hwpml/2011/paragraph}';H='{http://www.hancom.co.kr/hwpml/2011/head}';C='{http://www.hancom.co.kr/hwpml/2011/core}';OP='{http://www.idpf.org/2007/opf/}'
@@ -75,17 +76,10 @@ for pr in pps:
 
 students=json.loads((W/'students.json').read_text(encoding='utf8'));report=[]
 for name,nums in students.items():
- dst=copy.deepcopy(sec);dst.clear();cover=clear_layout(copy.deepcopy(sec[0]));dst.append(cover)
- title=clear_layout(copy.deepcopy(sec[1]));title.set('pageBreak','0')
- for t in title.iter(P+'t'):
-  if t.text:t.text=t.text.replace('실전모의고사 2회차',config['title']).replace('실전모의고사 2회',config['title'].replace('회차','회'))
- cells=list(title.iter(P+'tc'));namecell=cells[1];np=namecell.find('.//'+P+'p');nr=np.find(P+'run')
- if nr is None:nr=E.SubElement(np,P+'run',charPrIDRef='0')
- nt=nr.find(P+'t')
- if nt is None:nt=E.SubElement(nr,P+'t')
- nt.text=json.loads((W/'display_names.json').read_text(encoding='utf8')).get(name,name)
- for run in namecell.iter(P+'run'):run.set('charPrIDRef','11')
- dst.append(title)
+ display=json.loads((W/'display_names.json').read_text(encoding='utf8')).get(name,name)
+ dst=E.Element(sec.tag,sec.attrib)
+ cover,title=layout.front(sec,config['title'],display)
+ dst.extend([cover,title])
  for j,num in enumerate(nums,1):
   if j>1:dst.append(blank(1100,page=True))
   q=copy.deepcopy(questions[num])
@@ -102,19 +96,14 @@ for name,nums in students.items():
     if au.get('numType')=='ENDNOTE':au.set('num',str(j))
    dst.append(p)
   dst.append(blank(1100,column=True))
-  pic=clear_layout(copy.deepcopy(sec[22]));obj=pic.find('.//'+P+'pic');sz=obj.find(P+'sz');sz.set('width','29500');sz.set('height','29495');pos=obj.find(P+'pos');pos.set('vertRelTo','PARA');pos.set('horzRelTo','PARA');pos.set('vertOffset','0');pos.set('horzOffset','0');dst.append(pic)
+  dst.append(layout.analysis(sec))
   for kind in ['concept','example']:
-   dst.append(blank(700));box=E.parse(W/f'{kind}_{num}.xml').getroot();clear_layout(box);tb=box.find('.//'+P+'tbl');tb.find(P+'sz').set('width','29500');tb.find(P+'outMargin').set('left','0')
-   for cs in tb.iter(P+'cellSz'):cs.set('width','29500')
-   dst.append(box)
- # Resolve unique object ids for copied objects within each file.
- counter=2000000000
- for x in dst.iter():
-  if 'zOrder' in x.attrib:
-   counter+=1;x.set('id',str(counter));x.set('zOrder',str(counter))
- # Preserve template solutions section and source endnote content.
+   dst.append(blank(700))
+   dst.append(layout.study_box(E.parse(W/f'{kind}_{num}.xml').getroot()))
+ layout.unique_ids(dst) # Preserve template solutions section and source endnote content.
  outparts=dict(parts);outparts['Contents/header.xml']=E.tostring(head,encoding='utf-8',xml_declaration=True);outparts['Contents/content.hpf']=E.tostring(manifest,encoding='utf-8',xml_declaration=True);outparts['Contents/section0.xml']=E.tostring(dst,encoding='utf-8',xml_declaration=True)
  outparts.pop('Preview/PrvText.txt',None);outparts.pop('Preview/PrvImage.png',None)
+ outparts['BinData/image1.png']=layout.named_cover(parts['BinData/image1.png'],display)
  path=O/f"{config['filename_prefix']}_{name}.hwpx"
  with zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as oz:
   for n,d in outparts.items():oz.writestr(n,d,compress_type=zipfile.ZIP_STORED if n=='mimetype' else zipfile.ZIP_DEFLATED)

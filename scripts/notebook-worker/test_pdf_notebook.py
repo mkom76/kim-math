@@ -38,18 +38,64 @@ class PdfWorkerTest(unittest.TestCase):
         self.assertTrue(calls[-1][0].endswith('/artifact'))
         with zipfile.ZipFile(io.BytesIO(calls[-1][1])) as archive:
             self.assertEqual(len(archive.namelist()),2)
+            covers = []
             for path, count in zip(archive.namelist(),[2,1]):
                 with zipfile.ZipFile(io.BytesIO(archive.read(path))) as z:
                     self.assertIsNone(z.testzip())
                     self.assertFalse(any(k.startswith('Preview/') for k in z.namelist()))
                     manifest=ET.fromstring(z.read('Contents/content.hpf'))
                     refs={e.get('id'):e.get('href') for e in manifest.iter() if e.get('href')}
-                    for i,kind in enumerate(['question','solution']):
-                        root=ET.fromstring(z.read(f'Contents/section{i}.xml'))
-                        ids=[el.get('binaryItemIDRef') for el in root.iter() if el.get('binaryItemIDRef')]
+                    covers.append(z.read('BinData/image1.png'))
+                    root=ET.fromstring(z.read('Contents/section0.xml'))
+                    self.assertEqual(root.find('.//{*}colPr').get('colCount'),'2')
+                    self.assertEqual(sum(p.get('columnBreak')=='1' for p in root),count)
+                    self.assertEqual(sum(p.get('pageBreak')=='1' for p in root),count-1)
+                    notes=root.findall('.//{*}endNote')
+                    self.assertEqual([n.get('number') for n in notes],[str(i+1) for i in range(count)])
+                    self.assertEqual(len(root.findall('./{*}p/{*}run/{*}tbl')),2*count)
+                    self.assertEqual(len(root.findall(".//{*}img[@binaryItemIDRef='image3']")),count)
+                    self.assertEqual(len(root.findall(".//{*}img[@binaryItemIDRef='image1']")),1)
+                    for i,note in enumerate(notes,1):
+                        self.assertEqual(note.find('.//{*}img').get('binaryItemIDRef'),f'nbsolution{i}')
+                    self.assertFalse(ET.fromstring(z.read('Contents/section1.xml')).findall('.//{*}pic'))
+                    for kind in ['question','solution']:
+                        ids=[el.get('binaryItemIDRef') for el in root.iter() if el.get('binaryItemIDRef','').startswith('nb'+kind)]
                         self.assertEqual(ids,[f'nb{kind}{j+1}' for j in range(count)])
                         for ref in ids:
                             self.assertEqual(z.read(refs[ref]),base64.b64decode(PNG))
+
+            self.assertEqual(covers[0],covers[1])
+            with patch.object(maker,'PACKAGES',Path(folder)):
+                raw = pdf_notebook.template()
+            with zipfile.ZipFile(io.BytesIO(raw)) as template:
+                blank=template.read('BinData/image1.png')
+            self.assertNotEqual(covers[0],blank)
+            self.assertNotEqual(covers[0],pdf_notebook.layout.named_cover(blank,'다른학생'))
+
+    def test_type_link_and_blank_fallback(self):
+        folder = os.getenv('NOTEBOOK_TEST_FORMS')
+        if not folder:
+            self.skipTest('Requires local verified HWPX template')
+        with patch.object(maker, 'PACKAGES', Path(folder)):
+            bank = pdf_notebook.StudyBank(pdf_notebook.template())
+            path = ['공통수학2','집합과 명제','명제와 절대부등식','조건의 부정과 진리집합']
+            linked = list(bank.boxes(path))
+            self.assertIn('진리집합', ''.join(linked[0].itertext()))
+            self.assertTrue(linked[1].findall('.//{*}equation'))
+            blank = list(bank.boxes([]))
+            self.assertEqual([''.join(b.itertext()).strip() for b in blank], ['◆ 관련 개념', '◆ 쉬운 예제'])
+            self.assertFalse(any(b.findall('.//{*}equation') for b in blank))
+
+    def test_crops_only_the_number_gutter(self):
+        from PIL import Image
+        img=Image.new('RGB',(100,30),'white')
+        img.putpixel((19,5),(0,0,0))
+        img.putpixel((20,5),(10,40,90))
+        raw=io.BytesIO()
+        img.save(raw,'PNG')
+        crop=Image.open(io.BytesIO(pdf_notebook.unnumbered(raw.getvalue(),20)))
+        self.assertEqual((80,30),crop.size)
+        self.assertEqual((10,40,90),crop.getpixel((0,5)))
 
     def test_no_unverified_template(self):
         with tempfile.TemporaryDirectory() as d, patch.object(maker,'PACKAGES',Path(d)):

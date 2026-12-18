@@ -73,12 +73,14 @@ class PrintNotebookIntegrationTest {
         src.setTeacherId(owner.getId());src.setTestId(testId);src.setState("REGISTERED");
         src.setStorageKey(id);src.setOriginalFileName(title);src.setFileSha256(pdfFiles.hash(bytes));
         src.setFileSize((long)bytes.length);src.setPageCount(2);src.setQuestionPageCount(1);
-        src.setSubjectId("math");src.setCatalogVersion(version);src.setAiModel("mock");
+        src.setSubjectId("MATH-LOW");src.setCatalogVersion(version);src.setAiModel("mock");
         src.setRequestKey(UUID.randomUUID().toString());src.setExpiresAt(now.plusDays(1));src.setCreatedAt(now);src.setUpdatedAt(now);
         pdfImports.saveAndFlush(src);
         for(var q:questions.findByTestIdOrderByNumber(testId)){
             var row=new ExamPdfQuestion();
             row.setId(UUID.randomUUID().toString());row.setImportId(id);row.setTestQuestionId(q.getId());
+            if (q.getNumber()==1 && "S".equals(test.getTitle()))
+                row.setConfirmedTypeId("type-a88a3b9d-a771-5091-bb8c-a7a232fc00ca");
             row.setPosition(q.getNumber());row.setSourceNumber(List.of("3","7","15").get(q.getNumber()-1));
             row.setRegionsJson("[{\"page\":1,\"x\":0,\"y\":0,\"width\":1,\"height\":0.2}]");
             row.setExtractedText("test");row.setReviewState("CONFIRMED");row.setClassificationReason("test");
@@ -129,6 +131,9 @@ class PrintNotebookIntegrationTest {
         assertNotNull(claim);
         assertNull(claim.snapshot().pdf());
         var images=service.images(worker.token(),job.id(),claim.leaseToken(),0,1);
+        assertEquals("S",images.title());
+        assertTrue(images.questionMargin()>0 && images.solutionMargin()>0);
+        assertEquals("조건의 부정과 진리집합",images.typePath().getLast());
         assertEquals("3",images.source());assertEquals(1,images.number());
         assertNotNull(javax.imageio.ImageIO.read(new ByteArrayInputStream(images.solution())));
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->service.images(worker.token(),job.id(),claim.leaseToken(),1,1));
