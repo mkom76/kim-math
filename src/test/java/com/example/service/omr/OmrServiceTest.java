@@ -56,7 +56,7 @@ class OmrServiceTest {
             assertThat(preview.getWidth()).isEqualTo(1600);
             assertThat(preview.getHeight()).isEqualTo(1132);
         }
-        verify(authorization).assertCanAccessTest(any());
+        verify(authorization).assertCanAccessOmr(any());
     }
 
     @Test void malformed_pdf_releases_the_scan_slot_for_the_next_request() throws Exception {

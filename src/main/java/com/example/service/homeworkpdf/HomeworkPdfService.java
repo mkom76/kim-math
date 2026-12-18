@@ -72,7 +72,9 @@ public class HomeworkPdfService {
         int pages=files.validate(pdf);
         String hash=HomeworkPdfFiles.hash(pdf);
         var clazz=classes.findById(classId).orElseThrow(()->bad("반을 찾을 수 없습니다."));
-        auth.assertCanModifyClass(clazz); AcademyClassPolicy.assertActive(clazz);
+        auth.assertCanModifyClass(clazz);
+        auth.assertAssistantAssigned(classId);
+        AcademyClassPolicy.assertActive(clazz);
         View existing=tx.execute(status->{
             var prior=imports.findByTeacherIdAndRequestKey(ctx.teacherId(),requestKey);
             if(prior.isEmpty()) return null;
@@ -228,6 +230,7 @@ public class HomeworkPdfService {
             auth.assertCanAccessHomework(homeworks.findById(job.getHomeworkId()).orElseThrow());
         } else if(!ctx.teacherId().equals(job.getTeacherId())) throw error(HttpStatus.NOT_FOUND,"PDF 작업을 찾을 수 없습니다.");
         else auth.assertCanModifyClass(classes.findById(job.getClassId()).orElseThrow());
+        auth.assertAssistantAssigned(job.getClassId());
         if(!"REGISTERED".equals(job.getState())&&job.getExpiresAt().isBefore(now())) throw error(HttpStatus.GONE,"PDF 분석 초안이 만료됐습니다. 다시 올려 주세요.");
         return job;
     }
@@ -253,7 +256,7 @@ public class HomeworkPdfService {
     }
     private TenantContext.Context teacher() {
         var ctx=TenantContext.current();
-        if(ctx==null||ctx.role()==null||ctx.role()==TeacherAcademyRole.ASSISTANT) throw error(HttpStatus.FORBIDDEN,"숙제 PDF 등록은 담당 교사만 이용할 수 있습니다.");
+        if(ctx==null||ctx.role()==null) throw error(HttpStatus.FORBIDDEN,"숙제 PDF 등록은 담당 교사와 조교만 이용할 수 있습니다.");
         return ctx;
     }
     public static void validateRegions(List<Region> regions,int pages) {

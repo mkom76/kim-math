@@ -277,13 +277,26 @@ class HomeworkPdfControllerTest {
         mvc.perform(post("/api/homeworks/pdf-imports/{id}/register",view.path("id").asText()).session(owner.session()).contentType("application/json").content(request.toString())).andExpect(status().isBadRequest());
         assertThat(homeworks.count()).isEqualTo(before);
     }
+    @Test void assistant_can_register_only_while_assigned() throws Exception {
+        var assistant = fixture(owner.academy(), TeacherAcademyRole.ASSISTANT);
+        var assignment = new ClassAssistant.PK(owner.clazz(), assistant.teacher());
+        tx.executeWithoutResult(status -> em.persist(ClassAssistant.builder()
+                .classId(owner.clazz()).teacherId(assistant.teacher()).build()));
+        owner = new Fixture(assistant.teacher(), owner.academy(), owner.clazz(), assistant.session());
+        var view = ready(upload(owner, UUID.randomUUID().toString()).path("id").asText());
+        assertThat(register(view, registration(view)).path("state").asText()).isEqualTo("REGISTERED");
+        tx.executeWithoutResult(status -> em.remove(em.find(ClassAssistant.class, assignment)));
+        mvc.perform(get("/api/homeworks/pdf-imports/{id}", view.path("id").asText())
+                .session(assistant.session())).andExpect(status().isForbidden());
+    }
+
     @Test void rejects_other_teachers_other_academies_and_assistants()throws Exception{
         var view=ready(upload(owner,UUID.randomUUID().toString()).path("id").asText());var other=fixture(owner.academy(),TeacherAcademyRole.TEACHER);var foreign=fixture(null,TeacherAcademyRole.TEACHER);var assistant=fixture(owner.academy(),TeacherAcademyRole.ASSISTANT);
-        for(var who:List.of(other,foreign)){
+        for(var who:List.of(other,foreign,assistant)){
             mvc.perform(get("/api/homeworks/pdf-imports/{id}",view.path("id").asText()).session(who.session())).andExpect(status().isNotFound());
             mvc.perform(get("/api/homeworks/pdf-imports/{id}/document",view.path("id").asText()).session(who.session())).andExpect(status().isNotFound());
         }
-        mvc.perform(get("/api/homeworks/pdf-config").session(assistant.session())).andExpect(status().isForbidden());
+        mvc.perform(get("/api/homeworks/pdf-config").session(assistant.session())).andExpect(status().isOk());
         mvc.perform(get("/api/homeworks/pdf-config")).andExpect(status().isUnauthorized());
     }
     @Test void cancel_and_expiry_remove_only_drafts_and_never_registered_files()throws Exception{

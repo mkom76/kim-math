@@ -174,6 +174,35 @@ class TeacherSubmissionEntryControllerTest {
         submission.getDetails().add(detail); em.persist(detail); em.flush(); return detail;
     }
 
+    @Test void assistant_can_create_and_update_omr_only_while_assigned() throws Exception {
+        var assistant = Teacher.builder().name("조교").username("assistant").pin("000002").build();
+        em.persist(assistant);
+        em.persist(TeacherAcademy.builder().teacherId(assistant.getId()).academyId(academy.getId())
+                .role(TeacherAcademyRole.ASSISTANT).build());
+        var session = teacherSession();
+        session.setAttribute("userId", assistant.getId());
+        session.setAttribute("activeRole", "ASSISTANT");
+        String path = "/api/tests/" + exam.getId() + "/omr/submissions/";
+        var create = mixedOmrRequest(studentA.getId(), "{\"1\":\"3\"}");
+        mockMvc.perform(put(path + studentA.getId()).session(session).contentType("application/json").content(create))
+                .andExpect(status().isNotFound());
+        var assignment = com.example.entity.ClassAssistant.builder()
+                .classId(clazz.getId()).teacherId(assistant.getId()).build();
+        em.persist(assignment);
+        em.flush();
+        mockMvc.perform(put(path + studentA.getId()).session(session).contentType("application/json").content(create))
+                .andExpect(status().isOk());
+        mockMvc.perform(get(path + studentB.getId() + "/review").session(session)).andExpect(status().isOk());
+        mockMvc.perform(get(path + otherClassStudent.getId() + "/review").session(session)).andExpect(status().isForbidden());
+        var update = mixedOmrRequest(studentB.getId(), "{\"1\":\"5\"}");
+        mockMvc.perform(put(path + studentB.getId()).session(session).contentType("application/json").content(update))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalScore").value(0));
+        em.remove(assignment);
+        em.flush();
+        mockMvc.perform(put(path + studentB.getId()).session(session).contentType("application/json").content(update))
+                .andExpect(status().isNotFound());
+    }
+
     @Test void lesson_linked_omr_can_save_and_then_manually_grade_essays() throws Exception {
         var lesson = com.example.entity.Lesson.builder().academy(academy).academyClass(clazz)
                 .lessonDate(java.time.LocalDate.of(2026, 11, 9)).build();

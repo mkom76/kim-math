@@ -292,7 +292,7 @@ onMounted(() => {
           <p style="margin: 8px 0 0; color: #909399">시험을 생성하고 관리합니다</p>
         </div>
         <div v-if="!showArchived" style="display: flex; flex-wrap: wrap; gap: 8px">
-          <el-button v-if="!authStore.isAssistant" type="success" @click="openPdf()" size="large">PDF로 시험 등록</el-button>
+          <el-button type="success" @click="openPdf()" size="large">PDF로 시험 등록</el-button>
           <el-button type="primary" @click="openAddDialog" :icon="Plus" size="large">
             시험 추가
           </el-button>
@@ -344,7 +344,7 @@ onMounted(() => {
               </el-icon>
               <span style="font-weight: 500; color: #409eff">{{ row.title }}</span>
             </div>
-            <el-button v-if="row.pdfImportId && !authStore.isAssistant" text size="small" @click="openPdf(row.pdfImportId)">PDF·인식 결과</el-button>
+            <el-button v-if="row.pdfImportId" text size="small" @click="openPdf(row.pdfImportId)">PDF·인식 결과</el-button>
           </template>
         </el-table-column>
 
@@ -390,7 +390,7 @@ onMounted(() => {
               <button class="exam-title" @click="navigateToDetail(row.id)">{{ row.title }}</button>
               <span>{{ row.academyName }} · {{ row.className }} · {{ row.questionCount || 0 }}문제</span>
               <span v-if="row.createdAt">{{ new Date(row.createdAt).toLocaleDateString('ko-KR') }} 등록</span>
-              <el-button v-if="row.pdfImportId && !authStore.isAssistant" link type="primary" @click="openPdf(row.pdfImportId)">PDF·인식 결과</el-button>
+              <el-button v-if="row.pdfImportId" link type="primary" @click="openPdf(row.pdfImportId)">PDF·인식 결과</el-button>
             </div>
             <el-tooltip v-if="!row.archived" content="정답 관리" placement="top">
               <el-button
