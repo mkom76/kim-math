@@ -6,7 +6,9 @@ import NotebookPdfClip from './NotebookPdfClip.vue'
 type Clip = { source: string; bounds: PdfRegion; printedNumber: PdfRegion; reviewed: true }
 type Item = { questionId: number; source: string; regions: PdfRegion[] }
 type Form = { id: string; version: string; title: string; pages: number; questionPages: number; items: Item[] }
-type Preview = { revision: string; forms: Form[]; errors: Record<number, number[]> }
+type Area = { bounds: PdfRegion; printedNumber: PdfRegion; confident: boolean }
+type Side = 'question' | 'solution'
+type Preview = { layouts?: Record<string, Record<Side, Record<string, Area>>>; revision: string; forms: Form[]; errors: Record<number, number[]> }
 const props = defineProps<{ testId: number; roster: { studentId: number; studentName: string; submitted: boolean }[] }>()
 const emit = defineEmits<{ created: [] }>()
 const base = () => '/tests/' + props.testId + '/print-notebooks'
@@ -39,7 +41,60 @@ const pages = computed(() => {
   const f = current.value.form
   return Array.from({length:f.pages}, (_,i) => i+1).filter(p => side.value === 'question' ? p <= f.questionPages : p > f.questionPages)
 })
-const suggestion = computed(() => side.value === 'question' ? current.value?.item.regions[0] : undefined)
+const drafts = ref<Record<string,Clip>>({})
+const origins = ref<Record<string,string>>({})
+const storageFailed = ref(false)
+const proposed = computed(() => drafts.value[key.value])
+const suggestion = computed(() => proposed.value?.bounds ?? (side.value === 'question' ? current.value?.item.regions[0] : undefined))
+function cacheKey(form: Form, item: Item, part: Side) {
+  return ['notebook-area-v1', form.id, form.version, item.questionId, part].join(':')
+}
+function remember(form: Form, item: Item, part: Side, clip: Clip) {
+  origins.value[key.value] = '직접 확인'
+  try {
+    localStorage.setItem(cacheKey(form,item,part),JSON.stringify({bounds:clip.bounds,printedNumber:clip.printedNumber}))
+  } catch { storageFailed.value = true }
+}
+function validArea(area: Area, form: Form, part: Side) {
+  const b=area?.bounds, m=area?.printedNumber
+  return [b,m].every(r=>r && Number.isInteger(r.page) && r.page>0 && r.page<=form.pages &&
+    (r.page<=form.questionPages)===(part==='question') && [r.x,r.y,r.width,r.height].every(Number.isFinite) &&
+    r.x>=0 && r.y>=0 && r.width>0 && r.height>0 && r.x+r.width<=1 && r.y+r.height<=1) &&
+    b.page===m.page && m.x>=b.x && m.y>=b.y && m.x+m.width<=b.x+b.width+1e-9 && m.y+m.height<=b.y+b.height+1e-9 &&
+    m.width<=b.width*.25 && m.height<=.06 && m.x<=b.x+b.width*.25 && m.y<=b.y+b.height*.25
+}
+function restore(data: Preview) {
+  drafts.value = {}
+  origins.value = {}
+  for (const form of data.forms) for (const item of form.items) {
+    if (item.regions.length!==1) continue
+    for (const part of ['question','solution'] as const) {
+      const id = form.id+':'+item.questionId+':'+part
+      let area = data.layouts?.[form.id]?.[part]?.[item.source]
+      let saved = false
+      try {
+        const raw = localStorage.getItem(cacheKey(form,item,part))
+        if (raw) {
+          const cached = JSON.parse(raw)
+          if (validArea(cached,form,part)) { area=cached; saved=true }
+        }
+      } catch { storageFailed.value=true }
+      if (!area || !validArea(area,form,part)) continue
+      const {bounds,printedNumber} = area
+      const clip: Clip = { source:item.source,bounds,printedNumber,reviewed:true }
+      drafts.value[id]=clip
+      if (saved || (area.confident && (part==='solution' || bounds.page===item.regions[0]!.page))) {
+        checked.value[id]=clip
+        origins.value[id]=saved?'저장한 영역':'자동 인식'
+      }
+    }
+  }
+}
+function advance() {
+  const next = tasks.value.find(t => !checked.value[t.key+':question'] || !checked.value[t.key+':solution'])
+  selected.value = next?.key ?? tasks.value[0]?.key ?? ''
+  side.value = next && checked.value[next.key+':question'] ? 'solution' : 'question'
+}
 function numbering(studentId: number) {
   const form = preview.value?.forms.find(f => f.id === choices.value[studentId])
   if (!form) return ''
@@ -55,9 +110,12 @@ async function load() {
   error.value = ''
   checked.value = {}
   selected.value = ''
+  side.value = 'question'
+  clearImage()
   try {
     const { data } = await client.get<Preview>(base()+'/pdf')
     if (!alive) return
+    restore(data)
     preview.value = data
     choices.value = Object.fromEntries(students.value.map(s => [s.studentId, data.forms.length === 1 ? data.forms[0]!.id : '']))
     requestKey.value = crypto.randomUUID()
@@ -71,7 +129,7 @@ function clearImage() {
 }
 onBeforeUnmount(() => { alive = false; clearImage() })
 watch(tasks, list => {
-  if (!list.some(t => t.key === selected.value)) selected.value = list[0]?.key ?? ''
+  if (!list.some(t => t.key === selected.value)) advance()
   requestKey.value = crypto.randomUUID()
 })
 watch(key, () => { page.value = checked.value[key.value]?.bounds.page ?? suggestion.value?.page ?? pages.value[0] ?? 1 })
@@ -90,13 +148,12 @@ function accept(clip: Clip) {
   checked.value[key.value] = clip
   requestKey.value = crypto.randomUUID()
   clearImage()
-  const next = tasks.value.find(t => !checked.value[t.key+':question'] || !checked.value[t.key+':solution'])
-  if (next) {
-    selected.value = next.key
-    side.value = checked.value[next.key+':question'] ? 'solution' : 'question'
-  }
+  if (current.value) remember(current.value.form, current.value.item, side.value, clip)
+  advance()
 }
 function edit() {
+  const old = checked.value[key.value]
+  if (old) drafts.value[key.value] = old
   delete checked.value[key.value]
   requestKey.value = crypto.randomUUID()
   preview.value = { ...preview.value! }
@@ -117,6 +174,7 @@ void load()
 
 <template>
   <section class="pdf-review">
+    <p v-if="busy && !preview" role="status">문제와 해설에서 번호와 영역을 찾고 있습니다.</p>
     <strong>PDF 오답노트 · 시험지 확인</strong>
     <p>학생별 실제 시험지를 선택하세요. 같은 시험지의 같은 문항은 한 번만 확인합니다. 확정된 유형과 일치하는 개념·예제를 연결합니다. 자료가 없으면 직접 작성할 칸을 남깁니다.</p>
     <p>PDF 제작을 지원하는 최신 제작 PC 프로그램과 검증된 HWPX 양식이 필요합니다.</p>
@@ -138,6 +196,9 @@ void load()
           </p>
         </details>
         <strong>{{ targets.length }}명 · 문제와 해설 확인 {{ complete.length }}/{{ tasks.length }}</strong>
+        <p v-if="complete.length === tasks.length" class="ready">문제와 해설이 모두 연결됐습니다. 바로 제작하거나 아래에서 영역을 수정할 수 있습니다.</p>
+        <p v-else>확인할 문항 {{ tasks.length-complete.length }}개 · 다음 단이나 페이지에 이어지는 내용이 있는지 확인하세요.</p>
+        <small>{{ storageFailed ? '브라우저 저장을 사용할 수 없어 이번 작업에만 적용됩니다.' : '직접 확인한 영역은 이 브라우저에서 같은 시험지에 재사용합니다.' }}</small>
         <select v-model="selected" aria-label="원본 문항">
           <option v-for="t in tasks" :key="t.key" :value="t.key">{{ complete.includes(t) ? '✓ ' : '' }}{{ t.form.title }} · {{ t.item.source }}번</option>
         </select>
@@ -151,9 +212,9 @@ void load()
               <option v-for="p in pages" :key="p" :value="p">{{ p }}쪽</option>
             </select>
           </div>
-          <button v-if="checked[key]" @click="edit">확인한 영역 다시 지정</button>
+          <button v-if="checked[key]" @click="edit">{{ origins[key] }} · 영역 확인 및 수정</button>
           <NotebookPdfClip v-else-if="image" :key="key+page" :image="image" :page="page" :side="side"
-            :source="current.item.source" :suggested="suggestion" @confirm="accept" />
+            :source="current.item.source" :suggested="suggestion" :suggested-number="proposed?.printedNumber" @confirm="accept" />
           <p v-else-if="!error">페이지를 불러오는 중입니다.</p>
         </template>
         <button class="submit" :disabled="busy || complete.length !== tasks.length" @click="create">
@@ -166,6 +227,7 @@ void load()
 
 <style scoped>
 .pdf-review { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); margin:14px 0; color:#203348 }
+.ready { background:#e8f6ef; color:#15543c; padding:12px; border-radius:8px; margin:0 }
 details p { overflow-wrap:anywhere }
 label { display:flex; align-items:center; justify-content:space-between; gap:8px }
 label select { max-width:60% }

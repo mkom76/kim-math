@@ -30,6 +30,7 @@ class PdfNotebookLink {
     private final TestService testService;
     private final AuthorizationService auth;
     private final HomeworkPdfFiles files;
+    private final NotebookLayout layouts;
     private final ObjectMapper mapper;
     private final com.example.service.homeworkpdf.HomeworkTypeCatalog catalog;
 
@@ -122,7 +123,17 @@ class PdfNotebookLink {
     }
 
     PdfPreview preview(Test test) {
-        return preview(test,null);
+        var data = preview(test,null);
+        var results = new HashMap<String,NotebookLayout.Layout>();
+        for (var form : data.forms()) {
+            var src = registered(test,form.id());
+            try {
+                results.put(form.id(),layouts.analyze(original(src),form.questionPages()));
+            } catch (IOException unavailable) {
+                // The editor can still report a missing page for this form individually.
+            }
+        }
+        return new PdfPreview(data.revision(),data.forms(),data.errors(),results);
     }
 
     private PdfPreview preview(Test test, Set<String> selected) {
@@ -172,7 +183,7 @@ class PdfNotebookLink {
             if (revisions.put(sid,digest(Arrays.asList(sub.getId(),sub.getUpdatedAt(),scores)))!=null) throw stale();
             if (!wrong.isEmpty()) errors.put(sid,wrong);
         }
-        return new PdfPreview(digest(List.of(tid,forms.getFirst(),revisions)),forms,errors);
+        return new PdfPreview(digest(List.of(tid,forms.getFirst(),revisions)),forms,errors,Map.of());
     }
 
     Snapshot prepare(Test test, CreateRequest request) {
