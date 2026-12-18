@@ -3,6 +3,7 @@ import argparse, base64, ctypes, getpass, hashlib, json, os, tempfile, threading
 from pathlib import Path
 from maker import BASE, read_json, run
 import maker
+import pdf_notebook
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): raise ValueError('서버 리디렉션은 허용하지 않습니다.')
@@ -38,6 +39,7 @@ class Client:
     def call(self,path,data=None,lease=None,binary=False):
         body=data if binary else json.dumps(data,ensure_ascii=False,separators=(',',':')).encode('utf8')
         headers={'Authorization':'Bearer '+self.token,'Content-Type':'application/zip' if binary else 'application/json'}
+        if path=='/claim' and pdf_notebook.template():headers['X-Notebook-Pdf']='2'
         if lease:headers['X-Lease-Token']=lease
         if binary:headers['X-Content-SHA256']=hashlib.sha256(body).hexdigest()
         request=urllib.request.Request(self.url+path,body,headers,method='PUT' if binary else 'POST')
@@ -90,7 +92,9 @@ def process(client, claim):
     try:
         with tempfile.TemporaryDirectory(prefix='notebook-upload-') as tmp:
             artifact=Path(tmp)/'notebooks.zip'
-            try:produce(claim,artifact)
+            try:
+                if claim['snapshot'].get('schema_version')==2:pdf_notebook.produce(client,claim,artifact)
+                else:produce(claim,artifact)
             except Exception as e:
                 code=str(e) if str(e) in ('MATERIAL_MISSING','VALIDATION_FAILED') else 'BUILD_FAILED'
                 if not lost.is_set():client.call('/'+jid+'/fail',{'code':code},lease)

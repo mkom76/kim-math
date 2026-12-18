@@ -1,5 +1,6 @@
 package com.example;
 import com.example.entity.*;
+import com.example.service.homeworkpdf.ExamPdfTypes.Region;
 import com.example.repository.*;
 import com.example.config.security.TenantContext;
 import com.example.service.printnotebook.*;
@@ -25,7 +26,7 @@ import java.util.zip.*;
 class PrintNotebookIntegrationTest {
     static Path dir;
     static {try{dir=Files.createTempDirectory("print-notebook-test-");}catch(IOException e){throw new RuntimeException(e);}}
-    @DynamicPropertySource static void properties(DynamicPropertyRegistry r){r.add("app.print-notebook.storage-dir",()->dir.toString());}
+    @DynamicPropertySource static void properties(DynamicPropertyRegistry r){r.add("app.homework-pdf.storage-dir",()->dir.toString());r.add("app.print-notebook.storage-dir",()->dir.toString());}
     @Autowired PrintNotebookService service;
     @Autowired com.fasterxml.jackson.databind.ObjectMapper mapper;
     @Autowired org.springframework.test.web.servlet.MockMvc mvc;
@@ -50,6 +51,98 @@ class PrintNotebookIntegrationTest {
         var sub=submissions.save(StudentSubmission.builder().student(s).test(t).submittedAt(java.time.LocalDateTime.now()).build());
         for(int n=1;n<=3;n++){var q=questions.save(TestQuestion.builder().test(t).number(n).points(4d).questionType(QuestionType.ESSAY).build());details.save(StudentSubmissionDetail.builder().submission(sub).question(q).earnedPoints(n==1?Double.valueOf(2):n==2?Double.valueOf(4):null).build());}
         teacher();
+    }
+    @Autowired ExamPdfImportRepository pdfImports;
+    @Autowired ExamPdfQuestionRepository pdfRows;
+    @Autowired TeacherRepository teachers;
+    @Autowired com.example.service.homeworkpdf.HomeworkPdfFiles pdfFiles;
+
+    String addPdf(Long testId, String title) throws IOException {
+        var test=tests.findById(testId).orElseThrow();
+        var owner=teachers.save(Teacher.builder().name("가상").username(UUID.randomUUID().toString().substring(0,10)).pin("0000").build());
+        var id=UUID.randomUUID().toString();
+        byte[] bytes;
+        try(var doc=new org.apache.pdfbox.pdmodel.PDDocument();var out=new ByteArrayOutputStream()){
+            doc.addPage(new org.apache.pdfbox.pdmodel.PDPage());
+            doc.addPage(new org.apache.pdfbox.pdmodel.PDPage());
+            doc.save(out);bytes=out.toByteArray();
+        }
+        pdfFiles.write(id,bytes);
+        var src=new ExamPdfImport();var now=LocalDateTime.now();
+        src.setId(id);src.setAcademyId(aid);src.setClassId(test.getAcademyClass().getId());
+        src.setTeacherId(owner.getId());src.setTestId(testId);src.setState("REGISTERED");
+        src.setStorageKey(id);src.setOriginalFileName(title);src.setFileSha256(pdfFiles.hash(bytes));
+        src.setFileSize((long)bytes.length);src.setPageCount(2);src.setQuestionPageCount(1);
+        src.setSubjectId("math");src.setCatalogVersion(version);src.setAiModel("mock");
+        src.setRequestKey(UUID.randomUUID().toString());src.setExpiresAt(now.plusDays(1));src.setCreatedAt(now);src.setUpdatedAt(now);
+        pdfImports.saveAndFlush(src);
+        for(var q:questions.findByTestIdOrderByNumber(testId)){
+            var row=new ExamPdfQuestion();
+            row.setId(UUID.randomUUID().toString());row.setImportId(id);row.setTestQuestionId(q.getId());
+            row.setPosition(q.getNumber());row.setSourceNumber(List.of("3","7","15").get(q.getNumber()-1));
+            row.setRegionsJson("[{\"page\":1,\"x\":0,\"y\":0,\"width\":1,\"height\":0.2}]");
+            row.setExtractedText("test");row.setReviewState("CONFIRMED");row.setClassificationReason("test");
+            row.setPoints(q.getPoints());row.setFormat(q.getQuestionType().name());row.setMultipleAnswers(q.getMultipleAnswers());
+            pdfRows.saveAndFlush(row);
+        }
+        return id;
+    }
+
+    @Test void pdfUsesOriginalNumbersInApprovedHwpxPackage() throws Exception {
+        var worker=worker();teacher();
+        var id=addPdf(tid,"A");
+        var job=create();TenantContext.clear();
+        var claim=service.claim(worker.token());
+        assertEquals(job.id(),claim.id());
+        assertEquals(List.of(3,7,15),claim.snapshot().students().getFirst().questions().stream()
+                .map(PrintTypes.Question::number).toList());
+        pdfFiles.delete(id);
+    }
+
+    @Test void pdfPairIsScopedAndFencedByRegrading() throws Exception {
+        var worker=worker();teacher();
+        String id=addPdf(tid,"A");
+        var test=tests.findById(tid).orElseThrow();
+        var other=tests.save(com.example.entity.Test.builder().title("S").academy(test.getAcademy()).academyClass(test.getAcademyClass()).build());
+        for(int n=1;n<=3;n++) questions.save(TestQuestion.builder().test(other).number(n).points(4d).questionType(QuestionType.ESSAY).build());
+        String alt=addPdf(other.getId(),"S");
+        var mismatch=pdfRows.findByImportIdOrderByPositionAsc(alt).getFirst();
+        mismatch.setPoints(2d);pdfRows.saveAndFlush(mismatch);
+        assertEquals(1,service.preview(tid).forms().size());
+        mismatch.setPoints(4d);pdfRows.saveAndFlush(mismatch);
+        var preview=service.preview(tid);
+        assertEquals("3",preview.forms().getFirst().items().getFirst().source());
+        assertEquals(2,preview.forms().size());
+        var form=preview.forms().getLast();
+        assertEquals(alt,form.id());
+        var qid=questions.findByTestIdOrderByNumber(tid).getFirst().getId();
+        assertEquals(List.of(qid),preview.errors().get(sid));
+        var question=new NotebookPdf.Clip("3",new Region(1,0,0,1,.2),new Region(1,.02,.01,.06,.04),true);
+        var solution=new NotebookPdf.Clip("3",new Region(2,0,0,1,.2),new Region(2,.02,.01,.06,.04),true);
+        var review=new PdfReview(preview.revision(),List.of(new Reviewed(alt,qid,new NotebookPdf.Pair("3",question,solution))));
+        var request=new CreateRequest(UUID.randomUUID().toString(),List.of(new StudentChoice(sid,alt,form.version())),review);
+        var job=service.create(tid,request);
+        assertEquals(job.id(),service.create(tid,request).id());
+        TenantContext.clear();
+        assertNull(service.claim(worker.token()));
+        var claim=service.claim(worker.token(),true);
+        assertNotNull(claim);
+        assertNull(claim.snapshot().pdf());
+        var images=service.images(worker.token(),job.id(),claim.leaseToken(),0,1);
+        assertEquals("3",images.source());assertEquals(1,images.number());
+        assertNotNull(javax.imageio.ImageIO.read(new ByteArrayInputStream(images.solution())));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->service.images(worker.token(),job.id(),claim.leaseToken(),1,1));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->service.images(worker.token(),job.id(),"expired",0,1));
+        teacher();
+        var sub=submissions.findByTestId(tid).getFirst();
+        var d=details.findBySubmissionId(sub.getId()).stream().filter(x->qid.equals(x.getQuestion().getId())).findFirst().orElseThrow();
+        d.setEarnedPoints(4d);details.saveAndFlush(d);TenantContext.clear();
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->service.images(worker.token(),job.id(),claim.leaseToken(),0,1));
+        var bytes=archive();
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->service.upload(worker.token(),job.id(),claim.leaseToken(),bytes,PrintFiles.hash(bytes)));
+        TenantContext.set(9001L,aid,TeacherAcademyRole.ASSISTANT);
+        assertThrows(com.example.exception.ForbiddenException.class,()->service.preview(tid));
+        pdfFiles.delete(id);pdfFiles.delete(alt);
     }
     @AfterEach void clear(){TenantContext.clear();}
     Registration worker(){teacher();var r=service.register(tid,"가상 PC");TenantContext.clear();service.advertise(r.token(),List.of(new Material("sample",version,tid,"가상 자료",Set.of(1,2,3))));return r;}

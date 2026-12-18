@@ -288,7 +288,7 @@ onMounted(() => {
             {{ test?.title || '시험 상세보기' }}
           </h1>
         </div>
-        <div style="display: flex; gap: 12px; flex-wrap: wrap"><PrintNotebookPanel :test-id="Number(testId)" :roster="roster" />
+        <div style="display: flex; gap: 12px; flex-wrap: wrap"><PrintNotebookPanel :pdf-available="!!test?.pdfImportId" :test-id="Number(testId)" :roster="roster" />
           <el-button type="success" @click="omrVisible = true">OMR 답안 입력</el-button>
           <el-button
             type="primary"
