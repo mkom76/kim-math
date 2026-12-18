@@ -8,6 +8,7 @@ const props = defineProps<{
   source: string
   side: 'question' | 'solution'
   suggested?: PdfRegion
+  suggestedNumber?: PdfRegion
 }>()
 const emit = defineEmits<{
   confirm: [clip: { source: string; bounds: PdfRegion; printedNumber: PdfRegion; reviewed: true }]
@@ -32,11 +33,11 @@ function cancel() {
 function reset() {
   cancel()
   bounds.value = props.suggested?.page === props.page ? { ...props.suggested } : undefined
-  mask.value = undefined
+  mask.value = bounds.value && props.suggestedNumber?.page === props.page ? { ...props.suggestedNumber } : undefined
   mode.value = bounds.value ? 'mask' : 'bounds'
   invalidate()
 }
-watch(() => [props.source, props.side, props.page, props.image, props.suggested], reset, { immediate: true, deep: true })
+watch(() => [props.source, props.side, props.page, props.image, props.suggested, props.suggestedNumber], reset, { immediate: true, deep: true })
 watch(() => props.image, () => { loaded.value = false })
 function point(e: PointerEvent) {
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
@@ -94,7 +95,8 @@ function style(r: PdfRegion) {
       <button type="button" :disabled="!bounds" :aria-pressed="mode === 'mask'" @click="mode = 'mask'">② 번호 가리기</button>
       <button type="button" @click="reset">초기화</button>
     </div>
-    <small>{{ mode === 'bounds' ? sideName + ' 전체를 원래 번호까지 포함해 드래그하세요.' : '왼쪽 위 원래 번호만 드래그하세요. 수식과 배점은 남겨 주세요.' }}</small>
+    <small v-if="bounds && mask">내용이 잘리지 않고 번호만 가려지면 그대로 확인하세요. 수정하려면 위에서 영역을 선택한 뒤 다시 드래그하세요.</small>
+    <small v-else>{{ mode === 'bounds' ? sideName + ' 전체를 원래 번호까지 포함해 드래그하세요.' : '왼쪽 위 원래 번호만 드래그하세요. 수식과 배점은 남겨 주세요.' }}</small>
     <div class="paper" @pointerdown="start" @pointermove="move" @pointerup="finish"
       @pointercancel="cancel" @lostpointercapture="cancel">
       <img :key="image" :src="image" :alt="sideName + ' 원본 ' + page + '쪽'" draggable="false" @load="loaded = true" @error="loaded = false; reset()">

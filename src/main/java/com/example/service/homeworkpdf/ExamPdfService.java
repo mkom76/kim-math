@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
+import com.example.service.printnotebook.NotebookLayout;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
@@ -29,6 +30,7 @@ public class ExamPdfService {
     private final AcademyClassRepository classes;
     private final AuthorizationService auth;
     private final HomeworkPdfFiles files;
+    private final NotebookLayout layouts;
     private final ExamPdfAi ai;
     private final HomeworkTypeCatalog catalog;
     private final ObjectMapper mapper;
@@ -43,7 +45,8 @@ public class ExamPdfService {
     public ExamPdfService(ExamPdfImportRepository imports, ExamPdfQuestionRepository questions,
             TestRepository exams, TestQuestionRepository problems, AcademyClassRepository classes,
             AuthorizationService auth, HomeworkPdfFiles files, ExamPdfAi ai, HomeworkTypeCatalog catalog,
-            ObjectMapper mapper, PlatformTransactionManager manager, Environment env, PdfImportQuota quota) {
+            ObjectMapper mapper, PlatformTransactionManager manager, Environment env, PdfImportQuota quota, NotebookLayout layouts) {
+        this.layouts=layouts;
         this.imports=imports;this.questions=questions;this.exams=exams;this.problems=problems;this.classes=classes;
         this.auth=auth;this.files=files;this.ai=ai;this.catalog=catalog;this.mapper=mapper;tx=new TransactionTemplate(manager);this.quota=quota;
         enabled=env.getProperty("app.homework-pdf.enabled",Boolean.class,false);
@@ -109,6 +112,7 @@ public class ExamPdfService {
                     List.of(new Region(1,0.05,0.1,0.9,0.3)),(String)candidates.getFirst().get("id"),"가상 유형 제안",true,"2",5.0,"SUBJECTIVE",false))):ai.analyze(pdf,candidates,job.getQuestionPageCount());
             if(result==null||result.questions()==null||result.questions().isEmpty()||result.questions().size()>HomeworkPdfFiles.EXAM_MAX_QUESTIONS)
                 throw new IllegalArgumentException("Invalid question count");
+            layouts.analyze(pdf,job.getQuestionPageCount());
             var rows=new ArrayList<ExamPdfQuestion>();var numbers=new HashSet<String>();
             for(var detected:result.questions()) {
                 String number=required(detected.number(),40,"문항 번호");
