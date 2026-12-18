@@ -118,7 +118,7 @@ void load()
 <template>
   <section class="pdf-review">
     <strong>PDF 오답노트 · 시험지 확인</strong>
-    <p>학생별 실제 시험지를 선택하세요. 같은 시험지의 같은 문항은 한 번만 확인합니다. 개념·예제 없이 문제와 해설을 제작합니다.</p>
+    <p>학생별 실제 시험지를 선택하세요. 같은 시험지의 같은 문항은 한 번만 확인합니다. 확정된 유형과 일치하는 개념·예제를 연결합니다. 자료가 없으면 직접 작성할 칸을 남깁니다.</p>
     <p>PDF 제작을 지원하는 최신 제작 PC 프로그램과 검증된 HWPX 양식이 필요합니다.</p>
     <button :disabled="busy" @click="load">채점 결과 다시 불러오기 · 선택 초기화</button>
     <p v-if="error" role="alert">{{ error }}</p>

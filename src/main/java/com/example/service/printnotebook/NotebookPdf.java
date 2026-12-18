@@ -69,25 +69,35 @@ public final class NotebookPdf {
         return renderer.renderImage(page - 1, Math.min(3f, 2600f / edge));
     }
 
-    public record Images(String source, int number, byte[] question, byte[] solution) {}
+    private record Tile(byte[] png, int margin) {}
+    public record Images(String source, int number, byte[] question, byte[] solution,
+                         int questionMargin, int solutionMargin, String title, List<String> typePath) {
+        Images withLayout(String title, List<String> typePath) {
+            return new Images(source,number,question,solution,questionMargin,solutionMargin,title,typePath);
+        }
+    }
 
     public static void render(PDDocument doc, int questionPages, List<Pair> pairs,
                               java.util.function.Consumer<Images> output) throws IOException {
         var entries = plan(pairs, questionPages, doc.getNumberOfPages());
         for (Entry entry : entries) {
             var pair = entry.pair();
-            byte[] question = extract(doc, pair.question(), entry.number());
-            byte[] solution = extract(doc, pair.solution(), entry.number());
-            output.accept(new Images(pair.source(), entry.number(), question, solution));
+            output.accept(images(doc,pair,entry.number()));
         }
     }
 
     static Images renderPair(PDDocument doc, int questionPages, Pair pair, int number) throws IOException {
         plan(List.of(pair),questionPages,doc.getNumberOfPages());
-        return new Images(pair.source(),number,extract(doc,pair.question(),number),extract(doc,pair.solution(),number));
+        return images(doc,pair,number);
     }
 
-    private static byte[] extract(PDDocument doc, Clip clip, int number) throws IOException {
+    private static Images images(PDDocument doc, Pair pair, int number) throws IOException {
+        var q = extract(doc,pair.question(),number);
+        var s = extract(doc,pair.solution(),number);
+        return new Images(pair.source(),number,q.png(),s.png(),q.margin(),s.margin(),"",List.of());
+    }
+
+    private static Tile extract(PDDocument doc, Clip clip, int number) throws IOException {
         var bitmap = page(doc, clip.bounds().page());
         try {
             return numbered(bitmap, clip, number);
@@ -96,7 +106,7 @@ public final class NotebookPdf {
         }
     }
 
-    private static byte[] numbered(BufferedImage page, Clip clip, int number) throws IOException {
+    private static Tile numbered(BufferedImage page, Clip clip, int number) throws IOException {
         if (number < 1 || number > 999) throw new IllegalArgumentException("Invalid number");
         check(clip.source(), clip, 1, Integer.MAX_VALUE, new HashSet<>());
         Region b = clip.bounds(), n = clip.printedNumber();
@@ -131,6 +141,6 @@ public final class NotebookPdf {
         }
         var bytes = new ByteArrayOutputStream();
         if (!ImageIO.write(image, "png", bytes)) throw new IOException("PNG unavailable");
-        return bytes.toByteArray();
+        return new Tile(bytes.toByteArray(),margin);
     }
 }
