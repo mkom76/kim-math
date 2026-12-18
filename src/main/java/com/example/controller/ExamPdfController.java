@@ -8,7 +8,7 @@ import org.springframework.web.multipart.MultipartFile;
 import static com.example.service.homeworkpdf.ExamPdfTypes.*;
 
 @RestController @RequestMapping("/api/tests") @RequiredArgsConstructor
-@PreAuthorize("hasRole('TEACHER') and !hasRole('ASSISTANT')")
+@PreAuthorize("hasRole('TEACHER')")
 public class ExamPdfController {
     private final ExamPdfService service;
     @GetMapping("/pdf-config") public Config config(){return service.configuration();}

@@ -248,13 +248,26 @@ class ExamPdfControllerTest {
         mvc.perform(post("/api/tests/pdf-imports/{id}/register",view.path("id").asText()).session(owner.session()).contentType("application/json").content(request.toString())).andExpect(status().isBadRequest());
         assertThat(exams.count()).isEqualTo(before);
     }
+    @Test void assistant_can_register_only_while_assigned() throws Exception {
+        var assistant = fixture(owner.academy(), TeacherAcademyRole.ASSISTANT);
+        var assignment = new ClassAssistant.PK(owner.clazz(), assistant.teacher());
+        tx.executeWithoutResult(status -> em.persist(ClassAssistant.builder()
+                .classId(owner.clazz()).teacherId(assistant.teacher()).build()));
+        owner = new Fixture(assistant.teacher(), owner.academy(), owner.clazz(), assistant.session());
+        var view = ready(upload(owner, UUID.randomUUID().toString()).path("id").asText());
+        assertThat(register(view, registration(view)).path("state").asText()).isEqualTo("REGISTERED");
+        tx.executeWithoutResult(status -> em.remove(em.find(ClassAssistant.class, assignment)));
+        mvc.perform(get("/api/tests/pdf-imports/{id}", view.path("id").asText())
+                .session(assistant.session())).andExpect(status().isForbidden());
+    }
+
     @Test void rejects_other_teachers_other_academies_and_assistants()throws Exception{
         var view=ready(upload(owner,UUID.randomUUID().toString()).path("id").asText());var other=fixture(owner.academy(),TeacherAcademyRole.TEACHER);var foreign=fixture(null,TeacherAcademyRole.TEACHER);var assistant=fixture(owner.academy(),TeacherAcademyRole.ASSISTANT);
-        for(var who:List.of(other,foreign)){
+        for(var who:List.of(other,foreign,assistant)){
             mvc.perform(get("/api/tests/pdf-imports/{id}",view.path("id").asText()).session(who.session())).andExpect(status().isNotFound());
             mvc.perform(get("/api/tests/pdf-imports/{id}/document",view.path("id").asText()).session(who.session())).andExpect(status().isNotFound());
         }
-        mvc.perform(get("/api/tests/pdf-config").session(assistant.session())).andExpect(status().isForbidden());
+        mvc.perform(get("/api/tests/pdf-config").session(assistant.session())).andExpect(status().isOk());
         var student=new MockHttpSession();student.setAttribute("userId",1L);student.setAttribute("userRole","STUDENT");
         mvc.perform(get("/api/tests/pdf-imports/{id}/document",view.path("id").asText()).session(student)).andExpect(status().isForbidden());
         mvc.perform(get("/api/tests/pdf-config")).andExpect(status().isUnauthorized());

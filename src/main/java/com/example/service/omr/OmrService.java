@@ -43,7 +43,7 @@ public class OmrService {
     @Transactional(readOnly = true)
     public Scan scan(Long testId, byte[] bytes) {
         var test = testRepository.findById(testId).orElseThrow(() -> bad("시험이 없습니다."));
-        authorizationService.assertCanAccessTest(test);
+        authorizationService.assertCanAccessOmr(test);
         var questions = questionRepository.findByTestIdOrderByNumber(testId);
         validateQuestions(questions);
         if (bytes.length < 5 || bytes.length > MAX_BYTES || bytes[0] != '%' || bytes[1] != 'P'

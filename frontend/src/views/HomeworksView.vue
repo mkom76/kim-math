@@ -244,7 +244,7 @@ onMounted(() => {
           <p style="margin: 8px 0 0; color: #909399">숙제를 생성하고 관리합니다</p>
         </div>
         <div class="homework-actions">
-        <el-button v-if="!authStore.isAssistant" @click="openPdf()" :icon="Upload" size="large">PDF로 숙제 등록</el-button>
+        <el-button @click="openPdf()" :icon="Upload" size="large">PDF로 숙제 등록</el-button>
         <el-button type="primary" @click="openAddDialog" :icon="Plus" size="large">
           숙제 추가
         </el-button>

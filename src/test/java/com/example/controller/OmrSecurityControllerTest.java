@@ -49,18 +49,20 @@ class OmrSecurityControllerTest {
         verifyNoInteractions(service, submissions);
         mvc.perform(multipart("/api/tests/1/omr/scan").file("file", "%PDF-test".getBytes()).session(session("TEACHER")).with(csrf()))
                 .andExpect(status().isOk());
-        for (String role : List.of("STUDENT", "ASSISTANT")) {
-            mvc.perform(get("/api/tests/1/omr/submissions/2/review").session(session(role))).andExpect(status().isForbidden());
-            mvc.perform(put("/api/tests/1/omr/submissions/2").contentType("application/json")
-                            .content("{\"reviewed\":true,\"expectedRevision\":\"new\"}").session(session(role)).with(csrf()))
-                    .andExpect(status().isForbidden());
-            mvc.perform(multipart("/api/tests/1/omr/scan").file("file", "%PDF-test".getBytes()).session(session(role)).with(csrf()))
-                    .andExpect(status().isForbidden());
-            mvc.perform(post("/api/tests/1/omr/submissions/2").contentType("application/json")
-                            .content("{\"reviewed\":true}").session(session(role)).with(csrf()))
-                    .andExpect(status().isForbidden());
-        }
-        verify(service, times(1)).scan(anyLong(), any());
+        mvc.perform(get("/api/tests/1/omr/submissions/2/review").session(session("STUDENT"))).andExpect(status().isForbidden());
+        mvc.perform(put("/api/tests/1/omr/submissions/2").contentType("application/json")
+                        .content("{\"reviewed\":true,\"expectedRevision\":\"new\"}").session(session("STUDENT")).with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(multipart("/api/tests/1/omr/scan").file("file", "%PDF-test".getBytes()).session(session("STUDENT")).with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/tests/1/omr/submissions/2").contentType("application/json")
+                        .content("{\"reviewed\":true}").session(session("STUDENT")).with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(multipart("/api/tests/1/omr/scan").file("file", "%PDF-test".getBytes()).session(session("ASSISTANT")))
+                .andExpect(status().isForbidden());
+        mvc.perform(multipart("/api/tests/1/omr/scan").file("file", "%PDF-test".getBytes()).session(session("ASSISTANT")).with(csrf()))
+                .andExpect(status().isOk());
+        verify(service, times(2)).scan(anyLong(), any());
         verifyNoInteractions(submissions);
     }
 }

@@ -222,6 +222,20 @@ public class AuthorizationService {
         assertCanAccess(academyId, classId);
     }
 
+    // PDF imports and OMR require an explicit assignment even for a former class owner.
+    public void assertAssistantAssigned(Long classId) {
+        var ctx = TenantContext.current();
+        if (ctx != null && ctx.role() == TeacherAcademyRole.ASSISTANT
+                && (classId == null || !classAssistantRepository.existsByClassIdAndTeacherId(classId, ctx.teacherId()))) {
+            throw new ForbiddenException("조교로 배정된 반에서만 이용할 수 있습니다.");
+        }
+    }
+
+    public void assertCanAccessOmr(Test test) {
+        assertCanAccessTest(test);
+        assertAssistantAssigned(test.getAcademyClass() == null ? null : test.getAcademyClass().getId());
+    }
+
     public void assertCanAccessTest(Test test) {
         if (test == null) {
             throw new ForbiddenException("시험을 찾을 수 없습니다");
