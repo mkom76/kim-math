@@ -21,7 +21,7 @@ import java.util.Arrays;
 @RestController
 @RequestMapping("/api/tests/{testId}/omr")
 @RequiredArgsConstructor
-@PreAuthorize("hasRole('TEACHER') and !hasRole('ASSISTANT')")
+@PreAuthorize("hasRole('TEACHER')")
 public class OmrController {
     private final OmrService service;
     private final SubmissionService submissionService;

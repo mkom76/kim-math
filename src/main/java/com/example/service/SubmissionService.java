@@ -124,7 +124,7 @@ public class SubmissionService {
         assertOmrTeacher();
         Test test = testRepository.findByIdForQuestionRead(testId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "시험이 없습니다"));
-        authorizationService.assertCanAccessTest(test);
+        authorizationService.assertCanAccessOmr(test);
         Student student = studentRepository.findById(studentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "학생이 없습니다"));
         authorizationService.assertCanAccessStudent(student);
@@ -149,7 +149,7 @@ public class SubmissionService {
 
     private void assertOmrTeacher() {
         TenantContext.Context ctx = TenantContext.current();
-        if (ctx == null || ctx.role() == null || ctx.role() == TeacherAcademyRole.ASSISTANT) {
+        if (ctx == null || ctx.role() == null) {
             throw new ForbiddenException("선생님 권한이 필요합니다");
         }
     }
@@ -158,7 +158,7 @@ public class SubmissionService {
         assertOmrTeacher();
         Test test = testRepository.findByIdForQuestionWrite(testId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "시험이 없습니다"));
-        authorizationService.assertCanAccessTest(test);
+        authorizationService.assertCanAccessOmr(test);
         Student student = studentRepository.findById(studentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "학생이 없습니다"));
         authorizationService.assertCanAccessStudent(student);

@@ -10,7 +10,7 @@ import java.io.IOException;
 import static com.example.service.homeworkpdf.PdfTypes.*;
 
 @RestController @RequestMapping("/api/homeworks") @RequiredArgsConstructor
-@PreAuthorize("hasRole('TEACHER') and !hasRole('ASSISTANT')")
+@PreAuthorize("hasRole('TEACHER')")
 public class HomeworkPdfController {
     private final HomeworkPdfService service;
     private final HomeworkTypeCatalog catalog;
