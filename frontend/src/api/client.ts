@@ -350,6 +350,10 @@ interface TestSubmissionRoster {
 
 interface Homework {
   pdfImportId?: string | null;
+  archived?: boolean;
+  pdfManageable?: boolean;
+  pdfDeletable?: boolean;
+  pdfDeletionBlockedReason?: string | null;
   id?: number;
   title: string;
   questionCount: number;
@@ -616,9 +620,11 @@ export const homeworkAPI = {
   getAssignedLessons: (id: number) => client.get<Lesson[]>(`/homeworks/${id}/lessons`),
   assignToLessons: (id: number, lessonIds: number[], assignStudents: boolean) =>
     client.post<Lesson[]>(`/homeworks/${id}/lessons`, { lessonIds, assignStudents }),
-  getHomeworks: (params?: ListQueryParams) => client.get('/homeworks', { params }),
+  getHomeworks: (params?: ListQueryParams & { archived?: boolean }) => client.get('/homeworks', { params }),
   createHomework: (data: Homework) => client.post('/homeworks', data),
   updateHomework: (id: number, data: Homework) => client.put(`/homeworks/${id}`, data),
+  setArchived: (id: number, archived: boolean) =>
+    client.put(`/homeworks/${id}/archive`, null, { params: { archived } }),
   deleteHomework: (id: number) => client.delete(`/homeworks/${id}`),
   getUnattachedHomeworks: (academyId: number, classId: number) =>
     client.get('/homeworks/unattached', { params: { academyId, classId } }),

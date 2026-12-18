@@ -38,10 +38,12 @@ public class HomeworkController {
         return ResponseEntity.ok(homeworkService.getAssignedLessons(id));
     }
 
+    @PreAuthorize("!#archived or hasRole('TEACHER')")
     @GetMapping
     public ResponseEntity<Page<HomeworkDto>> getHomeworks(
+            @RequestParam(defaultValue = "false") boolean archived,
             @PageableDefault(sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return ResponseEntity.ok(homeworkService.getHomeworks(pageable));
+        return ResponseEntity.ok(homeworkService.getHomeworks(pageable, archived));
     }
 
     @PreAuthorize("hasRole('TEACHER')")
@@ -57,6 +59,13 @@ public class HomeworkController {
             @PathVariable Long id,
             @RequestBody HomeworkDto dto) {
         return ResponseEntity.ok(homeworkService.updateHomework(id, dto));
+    }
+
+    @PreAuthorize("hasRole('TEACHER')")
+    @PutMapping("/{id}/archive")
+    public ResponseEntity<Void> archive(@PathVariable Long id, @RequestParam boolean archived) {
+        homeworkService.setArchived(id, archived);
+        return ResponseEntity.noContent().build();
     }
 
     @PreAuthorize("hasRole('TEACHER')")

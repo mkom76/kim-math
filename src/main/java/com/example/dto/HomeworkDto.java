@@ -18,6 +18,10 @@ public class HomeworkDto {
     private String title;
     private Integer questionCount;
     private String pdfImportId;
+    private boolean archived;
+    private boolean pdfManageable;
+    private boolean pdfDeletable;
+    private String pdfDeletionBlockedReason;
     private String memo;
     private LocalDate dueDate;
     private Long academyId;

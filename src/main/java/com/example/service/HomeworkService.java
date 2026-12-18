@@ -6,6 +6,12 @@ import com.example.dto.HomeworkProblemDto;
 import com.example.dto.LessonDto;
 import com.example.entity.Academy;
 import com.example.entity.Homework;
+import com.example.entity.HomeworkPdfImport;
+import com.example.entity.TeacherAcademyRole;
+import com.example.repository.HomeworkPdfQuestionRepository;
+import org.springframework.transaction.annotation.Isolation;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import com.example.entity.HomeworkProblem;
 import com.example.entity.AcademyClass;
 import com.example.entity.TextbookProblem;
@@ -39,12 +45,34 @@ public class HomeworkService {
     private final HomeworkProblemRepository homeworkProblemRepository;
     private final TextbookProblemRepository textbookProblemRepository;
 
-    public Page<HomeworkDto> getHomeworks(Pageable pageable) {
-        var page = homeworkRepository.findAll(pageable);
+    private final HomeworkPdfQuestionRepository pdfQuestions;
+    private static final String IN_USE = "수업 배정이나 학생 기록이 있어 삭제할 수 없습니다. 숨기기를 이용해 주세요.";
+
+    public Page<HomeworkDto> getHomeworks(Pageable pageable, boolean archived) {
+        var ctx = TenantContext.current();
+        if (ctx == null || ctx.academyId() == null) throw new ForbiddenException("학원을 먼저 선택해 주세요.");
+        var page = homeworkRepository.findForManagement(archived, pageable);
+        if (page.isEmpty()) return page.map(HomeworkDto::from);
         var ids = page.getContent().stream().map(Homework::getId).toList();
-        var pdfs = ids.isEmpty() ? java.util.Map.<Long,String>of() : homeworkPdfImportRepository.findByHomeworkIdIn(ids).stream()
-                .collect(Collectors.toMap(com.example.entity.HomeworkPdfImport::getHomeworkId, com.example.entity.HomeworkPdfImport::getId));
-        return page.map(homework -> {var dto = HomeworkDto.from(homework); dto.setPdfImportId(pdfs.get(homework.getId())); return dto;});
+        var pdfs = homeworkPdfImportRepository.findByHomeworkIdIn(ids).stream()
+                .collect(Collectors.toMap(HomeworkPdfImport::getHomeworkId, item -> item));
+        Set<Long> unused = pdfs.isEmpty() ? Set.of() : Set.copyOf(homeworkRepository.findUnreferencedIds(pdfs.keySet()));
+        return page.map(homework -> {
+            var dto = HomeworkDto.from(homework);
+            var pdf = pdfs.get(homework.getId());
+            if (pdf != null) {
+                dto.setPdfImportId(pdf.getId());
+                dto.setArchived(pdf.getArchivedAt() != null);
+                boolean canManage = ctx.role() != TeacherAcademyRole.ASSISTANT
+                        && authorizationService.canAccessClass(homework.getAcademyClass());
+                dto.setPdfManageable(canManage);
+                if (!canManage) return dto;
+                dto.setPdfDeletable(unused.contains(homework.getId()) && !dto.isArchived());
+                if (!dto.isPdfDeletable()) dto.setPdfDeletionBlockedReason(dto.isArchived()
+                        ? "다시 표시한 뒤 삭제할 수 있습니다." : IN_USE);
+            }
+            return dto;
+        });
     }
 
     public HomeworkDto createHomework(HomeworkDto dto) {
@@ -182,18 +210,59 @@ public class HomeworkService {
 
     public record ReplaceProblemItem(Long textbookProblemId) {}
 
-    public void deleteHomework(Long id) {
-        Homework homework = homeworkRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Homework not found"));
+    private Homework lockForModification(Long id) {
+        var homework = homeworkRepository.findLockedById(id)
+                .orElseThrow(() -> new ForbiddenException("접근 가능한 숙제를 찾을 수 없습니다."));
         authorizationService.assertCanAccessHomework(homework);
         authorizationService.assertCanModifyClass(homework.getAcademyClass());
-        if (homeworkPdfImportRepository.existsByHomeworkId(id)) {
-            throw new IllegalArgumentException("PDF 숙제는 원본과 검사 기록 보존을 위해 삭제할 수 없습니다.");
+        return homework;
+    }
+
+    private void checkRegistered(HomeworkPdfImport pdf) {
+        authorizationService.assertNotAssistant();
+        if (!"REGISTERED".equals(pdf.getState())) throw new IllegalArgumentException("등록된 PDF 숙제가 아닙니다.");
+    }
+
+    public void setArchived(Long id, boolean archived) {
+        lockForModification(id);
+        var pdf = homeworkPdfImportRepository.findLockedByHomeworkId(id)
+                .orElseThrow(() -> new IllegalArgumentException("PDF 숙제만 숨길 수 있습니다."));
+        checkRegistered(pdf);
+        if ((pdf.getArchivedAt() != null) == archived) return;
+        var now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
+        pdf.setArchivedAt(archived ? now : null);
+        pdf.setUpdatedAt(now);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void deleteHomework(Long id) {
+        Homework homework = lockForModification(id);
+        var pdf = homeworkPdfImportRepository.findLockedByHomeworkId(id);
+        if (pdf.isPresent()) {
+            deletePdf(id, pdf.get());
+            return;
         }
         if (!homework.getLessons().isEmpty()) {
             throw new IllegalArgumentException("수업에 배정된 숙제는 모든 수업에서 연결을 해제한 뒤 삭제해주세요");
         }
         homeworkRepository.delete(homework);
+    }
+
+    private void deletePdf(Long id, HomeworkPdfImport pdf) {
+        checkRegistered(pdf);
+        if (pdf.getArchivedAt() != null) throw new IllegalArgumentException("다시 표시한 뒤 삭제해 주세요.");
+        if (homeworkRepository.findUnreferencedIds(List.of(id)).isEmpty()) throw new IllegalArgumentException(IN_USE);
+        // Only the committed cancellation makes the private file eligible for scheduled cleanup.
+        var now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
+        pdf.setHomeworkId(null);
+        pdf.setState("CANCELLED");
+        pdf.setUpdatedAt(now);
+        pdf.setExpiresAt(now);
+        homeworkPdfImportRepository.flush();
+        pdfQuestions.deleteDraftRows(pdf.getId());
+        homeworkProblemRepository.deleteByHomeworkId(id);
+        homeworkProblemRepository.flush();
+        if (homeworkRepository.deleteUnlinked(id) != 1) throw new IllegalArgumentException(IN_USE);
     }
 
     @Transactional(readOnly = true)
@@ -208,7 +277,7 @@ public class HomeworkService {
 
     public java.util.List<HomeworkDto> getUnattachedHomeworks(Long academyId, Long classId) {
         authorizationService.assertCanAccess(academyId, classId);
-        return homeworkRepository.findByAcademyId(academyId)
+        return homeworkRepository.findAvailableByAcademyId(academyId)
                 .stream()
                 .map(HomeworkDto::from)
                 .collect(java.util.stream.Collectors.toList());

@@ -180,7 +180,7 @@ public class LessonService {
         Lesson lesson = lessonRepository.findLockedById(lessonId)
                 .orElseThrow(() -> new RuntimeException("Lesson not found"));
         authorizationService.assertCanAccessLesson(lesson);
-        Homework homework = homeworkRepository.findById(homeworkId)
+        Homework homework = homeworkRepository.findLockedById(homeworkId)
                 .orElseThrow(() -> new RuntimeException("Homework not found"));
         authorizationService.assertCanAccessHomework(homework);
 
@@ -189,6 +189,9 @@ public class LessonService {
             throw new ForbiddenException("같은 학원의 수업에만 숙제를 배정할 수 있습니다");
         }
         if (lesson.getSharedHomeworks().stream().noneMatch(item -> item.getId().equals(homeworkId))) {
+            if (homeworkRepository.isArchived(homeworkId)) {
+                throw new IllegalArgumentException("숨긴 숙제는 다시 표시한 뒤 배정해 주세요.");
+            }
             lesson.getSharedHomeworks().add(homework);
             homework.getSharedLessons().add(lesson);
         }
