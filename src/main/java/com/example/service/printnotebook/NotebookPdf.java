@@ -1,0 +1,131 @@
+package com.example.service.printnotebook;
+
+import com.example.service.homeworkpdf.ExamPdfTypes.Region;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.rendering.PDFRenderer;
+
+import javax.imageio.ImageIO;
+import java.awt.*;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.List;
+import java.util.*;
+
+/** Coordinates are fractions of the rotated, visible PDF page. No source PDF objects leave this renderer. */
+public final class NotebookPdf {
+    private NotebookPdf() {}
+
+    public record Clip(String source, Region bounds, Region printedNumber, boolean reviewed) {}
+    public record Pair(String source, Clip question, Clip solution) {}
+    public record Entry(int number, Pair pair) {}
+
+    public static List<Entry> plan(List<Pair> pairs, int questionPages, int pages) {
+        if (questionPages < 1 || questionPages >= pages || pairs.isEmpty())
+            throw new IllegalArgumentException("문제와 해설 페이지를 확인해 주세요.");
+        Set<String> used = new HashSet<>();
+        Set<Region> regions = new HashSet<>();
+        List<Entry> entries = new ArrayList<>();
+        for (Pair pair : pairs) {
+            if (pair == null || pair.source() == null || pair.source().isBlank()
+                    || !used.add(pair.source().strip()))
+                throw new IllegalArgumentException("원본 번호가 비었거나 중복되었습니다.");
+            check(pair.source(), pair.question(), 1, questionPages, regions);
+            check(pair.source(), pair.solution(), questionPages + 1, pages, regions);
+            entries.add(new Entry(entries.size() + 1, pair));
+        }
+        return List.copyOf(entries);
+    }
+
+    private static boolean valid(Region r) {
+        return r != null && r.page() > 0 && r.x() >= 0 && r.y() >= 0
+                && r.width() > 0 && r.height() > 0
+                && r.x() + r.width() <= 1.000001 && r.y() + r.height() <= 1.000001;
+    }
+
+    private static void check(String source, Clip clip, int first, int last, Set<Region> regions) {
+        if (clip == null || !clip.reviewed() || !source.equals(clip.source()) || !valid(clip.bounds()))
+            throw new IllegalArgumentException("같은 원본 번호의 문제와 해설을 확인해 주세요.");
+        Region b = clip.bounds(), n = clip.printedNumber();
+        if (b.page() < first || b.page() > last || !regions.add(b) || !valid(n)
+                || n.page() != b.page() || n.x() < b.x() || n.y() < b.y()
+                || n.x() + n.width() > b.x() + b.width() + 1e-9
+                || n.y() + n.height() > b.y() + b.height() + 1e-9
+                || n.width() > b.width() * .25 || n.height() > .06
+                || n.x() > b.x() + .25 * b.width() || n.y() > b.y() + .25 * b.height()
+                || !regions.add(n))
+            throw new IllegalArgumentException("페이지와 원래 번호를 가릴 영역을 다시 확인해 주세요.");
+    }
+
+    public static BufferedImage page(PDDocument doc, int page) throws IOException {
+        if (doc.isEncrypted() || page < 1 || page > doc.getNumberOfPages())
+            throw new IOException("Invalid notebook page");
+        var box = doc.getPage(page - 1).getCropBox();
+        float edge = Math.max(box.getWidth(), box.getHeight());
+        if (!Float.isFinite(edge) || !(Math.min(box.getWidth(), box.getHeight()) >= 1))
+            throw new IOException("Invalid page size");
+        var renderer = new PDFRenderer(doc);
+        renderer.setSubsamplingAllowed(true);
+        return renderer.renderImage(page - 1, Math.min(3f, 2600f / edge));
+    }
+
+    public record Images(String source, int number, byte[] question, byte[] solution) {}
+
+    public static void render(PDDocument doc, int questionPages, List<Pair> pairs,
+                              java.util.function.Consumer<Images> output) throws IOException {
+        var entries = plan(pairs, questionPages, doc.getNumberOfPages());
+        for (Entry entry : entries) {
+            var pair = entry.pair();
+            byte[] question = extract(doc, pair.question(), entry.number());
+            byte[] solution = extract(doc, pair.solution(), entry.number());
+            output.accept(new Images(pair.source(), entry.number(), question, solution));
+        }
+    }
+
+    private static byte[] extract(PDDocument doc, Clip clip, int number) throws IOException {
+        var bitmap = page(doc, clip.bounds().page());
+        try {
+            return numbered(bitmap, clip, number);
+        } finally {
+            bitmap.flush();
+        }
+    }
+
+    private static byte[] numbered(BufferedImage page, Clip clip, int number) throws IOException {
+        if (number < 1 || number > 999) throw new IllegalArgumentException("Invalid number");
+        check(clip.source(), clip, 1, Integer.MAX_VALUE, new HashSet<>());
+        Region b = clip.bounds(), n = clip.printedNumber();
+        int w = page.getWidth(), h = page.getHeight();
+        int x = (int)Math.floor(b.x()*w), y = (int)Math.floor(b.y()*h);
+        int right = Math.min(w, (int)Math.ceil((b.x()+b.width())*w));
+        int bottom = Math.min(h, (int)Math.ceil((b.y()+b.height())*h));
+        int leftMask = (int)Math.floor(n.x()*w), topMask = (int)Math.floor(n.y()*h);
+        int rightMask = (int)Math.ceil((n.x()+n.width())*w);
+        int bottomMask = (int)Math.ceil((n.y()+n.height())*h);
+        if (rightMask-leftMask < 2 || bottomMask-topMask < 2 || right-x < 32 || bottom-y < 12)
+            throw new IllegalArgumentException("선택 영역이 너무 작습니다.");
+        int size = Math.clamp(Math.round(w * .034f), 20, 60);
+        int margin = size * 3;
+        var image = new BufferedImage(margin + right-x, Math.max(bottom-y, size*2), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        try {
+            g.setColor(Color.WHITE);
+            g.fillRect(0, 0, image.getWidth(), image.getHeight());
+            g.drawImage(page, margin, 0, image.getWidth(), bottom-y, x, y, right, bottom, null);
+            g.fillRect(margin + leftMask-x, topMask-y, rightMask-leftMask, bottomMask-topMask);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, size));
+            g.setColor(new Color(24, 56, 95));
+            String label = number + ".";
+            var metrics = g.getFontMetrics();
+            int labelX = margin - metrics.stringWidth(label) - 4;
+            int labelY = (topMask+bottomMask)/2-y + (metrics.getAscent()-metrics.getDescent())/2;
+            g.drawString(label, Math.max(0, labelX), Math.clamp(labelY, metrics.getAscent(), image.getHeight()-metrics.getDescent()));
+        } finally {
+            g.dispose();
+        }
+        var bytes = new ByteArrayOutputStream();
+        if (!ImageIO.write(image, "png", bytes)) throw new IOException("PNG unavailable");
+        return bytes.toByteArray();
+    }
+}
