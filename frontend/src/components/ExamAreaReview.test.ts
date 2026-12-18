@@ -67,7 +67,9 @@ describe('whole PDF review',()=>{
   })
   it('uses a server-confirmed solution over local coordinates without opening the editor',async()=>{
     localStorage.setItem('notebook-area-v1:id:v1:12:solution',JSON.stringify(area(2)))
-    api.get.mockResolvedValue({data:{forms:[form],revision:'r1',confirmed:{id:'saved'},layouts:{id:layout},errors:{3:[12]}}})
+    const tail={...area(3).bounds,x:.55}
+    const merged={...layout,solution:{...layout.solution,'2':{...area(3),continuations:[tail]}}}
+    api.get.mockResolvedValue({data:{forms:[form],revision:'r1',confirmed:{id:'saved'},layouts:{id:merged},errors:{3:[12]}}})
     const w=mount(Review,{props:{testId:9,roster:[{studentId:3,studentName:'학생',submitted:true}]}})
     await flushPromises()
     expect(w.text()).toContain('서버에 확정된 영역')
@@ -78,6 +80,7 @@ describe('whole PDF review',()=>{
     const clips=api.post.mock.lastCall![1].pdf.clips
     expect(clips).toHaveLength(1)
     expect(clips[0].pair.solution.bounds.page).toBe(3)
+    expect(clips[0].pair.solution.continuations).toEqual([tail])
     w.unmount()
   })
 })

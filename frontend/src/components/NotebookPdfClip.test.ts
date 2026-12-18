@@ -32,6 +32,27 @@ describe('NotebookPdfClip', () => {
     expect(confirm.attributes('disabled')).toBeDefined()
     expect(wrapper.emitted('invalidate')).toBeTruthy()
   })
+  it('retains the first mask when adding, removing and switching pages', async () => {
+    const {wrapper,draw,confirm}=await setup()
+    const button=(label:string)=>wrapper.findAll('button').find(b=>b.text().includes(label))!
+    await draw(50,100,240,300)
+    await draw(55,105,70,120)
+    await button('영역 추가').trigger('click')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    await draw(260,100,450,250)
+    await button('이 영역 삭제').trigger('click')
+    expect(wrapper.find('.other').exists()).toBe(false)
+    await button('영역 추가').trigger('click')
+    await wrapper.setProps({page:4,image:'data:,next'})
+    await wrapper.get('img').trigger('load')
+    await draw(50,150,240,320)
+    await confirm.trigger('click')
+    expect(wrapper.emitted('confirm')?.[0]?.[0]).toMatchObject({
+      bounds:{page:3},printedNumber:{page:3},continuations:[{page:4,x:.1,y:.15}],
+    })
+    await button('첫 영역').trigger('click')
+    expect(wrapper.emitted('navigate')?.[0]).toEqual([3])
+  })
   it('rejects outside or excessive masks and resets the mask on crop changes', async () => {
     const { wrapper, draw, confirm } = await setup()
     await draw(50, 100, 450, 300)

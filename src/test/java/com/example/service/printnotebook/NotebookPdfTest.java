@@ -23,6 +23,41 @@ class NotebookPdfTest {
         return new Pair(source, clip(source,1,row), clip(source,2,row));
     }
 
+    @Test void readsOldSingleRegionJsonWithoutMigration() throws Exception {
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        var original=clip("2",1,0);
+        var json=mapper.valueToTree(original);
+        ((com.fasterxml.jackson.databind.node.ObjectNode)json).remove("continuations");
+        assertEquals(original,mapper.treeToValue(json,Clip.class));
+    }
+
+    @Test void stitchesBothSidesInOrderAndRespectsPageSplit() throws Exception {
+        var q=clip("2",1,0);
+        var a=clip("2",3,0);
+        var tail=new Region(2,0,0,1,1);
+        var question=new Clip("2",q.bounds(),q.printedNumber(),true,List.of(tail));
+        var solution=new Clip("2",a.bounds(),a.printedNumber(),true,List.of(new Region(3,0,.3,1,.2)));
+        var pair=new Pair("2",question,solution);
+        try(var doc=new PDDocument()) {
+            for(int i=0;i<3;i++) doc.addPage(new PDPage(new PDRectangle(600,900)));
+            try(var stream=new PDPageContentStream(doc,doc.getPage(1))) {
+                stream.setNonStrokingColor(java.awt.Color.BLUE);
+                stream.addRect(0,0,600,900);
+                stream.fill();
+            }
+            var images=NotebookPdf.renderPair(doc,2,pair,1);
+            var img=ImageIO.read(new ByteArrayInputStream(images.question()));
+            assertEquals(2700,img.getHeight());
+            assertEquals(java.awt.Color.BLUE.getRGB(),img.getRGB(images.questionMargin()+10,2500));
+            assertEquals(java.awt.Color.WHITE.getRGB(),img.getRGB(4,2500));
+            assertTrue(ImageIO.read(new ByteArrayInputStream(images.solution())).getHeight()>1000);
+        }
+        for(var bad:List.of(List.of(tail,tail),List.of(q.bounds()),List.of(a.bounds()),Collections.nCopies(6,tail))) {
+            var invalid=new Clip("2",q.bounds(),q.printedNumber(),true,bad);
+            assertThrows(IllegalArgumentException.class,()->NotebookPdf.plan(List.of(new Pair("2",invalid,solution)),2,3));
+        }
+    }
+
     @Test void matchedNumbersAndUnchangedContent() throws Exception {
         var pairs = List.of(pair("3",0), pair("7",1), pair("15",2));
         try (var doc = new PDDocument()) {

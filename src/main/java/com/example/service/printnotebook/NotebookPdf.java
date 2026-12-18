@@ -16,7 +16,14 @@ import java.util.*;
 public final class NotebookPdf {
     private NotebookPdf() {}
 
-    public record Clip(String source, Region bounds, Region printedNumber, boolean reviewed) {}
+    public record Clip(String source, Region bounds, Region printedNumber, boolean reviewed, List<Region> continuations) {
+        public Clip(String source, Region bounds, Region printedNumber, boolean reviewed) {
+            this(source, bounds, printedNumber, reviewed, List.of());
+        }
+        public Clip {
+            continuations = continuations == null ? List.of() : List.copyOf(continuations);
+        }
+    }
     public record Pair(String source, Clip question, Clip solution) {}
     public record Entry(int number, Pair pair) {}
 
@@ -55,6 +62,12 @@ public final class NotebookPdf {
                 || n.x() > b.x() + .25 * b.width() || n.y() > b.y() + .25 * b.height()
                 || !regions.add(n))
             throw new IllegalArgumentException("페이지와 원래 번호를 가릴 영역을 다시 확인해 주세요.");
+        if (clip.continuations().size() > 5)
+            throw new IllegalArgumentException("문제와 해설은 각각 최대 6개 영역까지 연결할 수 있습니다.");
+        for (var part : clip.continuations()) {
+            if (!valid(part) || part.page() < first || part.page() > last || !regions.add(part))
+                throw new IllegalArgumentException("이어지는 영역의 페이지와 중복을 확인해 주세요.");
+        }
     }
 
     public static BufferedImage page(PDDocument doc, int page) throws IOException {
@@ -100,13 +113,58 @@ public final class NotebookPdf {
     private static Tile extract(PDDocument doc, Clip clip, int number) throws IOException {
         var bitmap = page(doc, clip.bounds().page());
         try {
-            return numbered(bitmap, clip, number);
+            int size = Math.clamp(Math.round(bitmap.getWidth() * .034f), 20, 60);
+            int margin = size * 3;
+            var first = numbered(bitmap, clip, number, size, margin);
+            if (clip.continuations().isEmpty()) return encode(first,margin);
+            var parts = new ArrayList<BufferedImage>();
+            parts.add(first);
+            int width = first.getWidth(), height = first.getHeight();
+            for (var r : clip.continuations()) {
+                boolean reuse = r.page() == clip.bounds().page();
+                var src = reuse ? bitmap : page(doc, r.page());
+                try {
+                    int w = src.getWidth(), h = src.getHeight();
+                    int x = (int)(r.x()*w), y = (int)(r.y()*h);
+                    int cw = Math.min(w,(int)Math.ceil((r.x()+r.width())*w))-x;
+                    int ch = Math.min(h,(int)Math.ceil((r.y()+r.height())*h))-y;
+                    if (cw < 32 || ch < 12) throw new IllegalArgumentException("이어지는 영역이 너무 작습니다.");
+                    width = Math.max(width, margin + cw);
+                    height += 12 + ch;
+                    if ((long)width*height > 16_000_000)
+                        throw new IllegalArgumentException("연결한 영역이 너무 큽니다.");
+                    var piece = new BufferedImage(cw,ch,BufferedImage.TYPE_INT_RGB);
+                    var g = piece.createGraphics();
+                    try { g.drawImage(src,0,0,cw,ch,x,y,x+cw,y+ch,null); }
+                    finally { g.dispose(); }
+                    parts.add(piece);
+                } finally { if (!reuse) src.flush(); }
+            }
+            // Keep the installed worker's PNG limits and its removable number gutter.
+            double scale = Math.min(1d,2700d/height);
+            int gutter = (int)Math.round(margin*scale);
+            var combined = new BufferedImage((int)Math.ceil(width*scale),Math.min(2700,(int)Math.ceil(height*scale)),
+                    BufferedImage.TYPE_INT_RGB);
+            var g = combined.createGraphics();
+            try {
+                g.setColor(Color.WHITE);
+                g.fillRect(0,0,width,height);
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                int top = 0;
+                for (var part : parts) {
+                    int left = part == first ? 0 : gutter;
+                    g.drawImage(part,left,(int)Math.round(top*scale),(int)Math.round(part.getWidth()*scale),
+                            (int)Math.round(part.getHeight()*scale),null);
+                    top += part.getHeight()+12;
+                }
+            } finally { g.dispose(); }
+            return encode(combined,gutter);
         } finally {
             bitmap.flush();
         }
     }
 
-    private static Tile numbered(BufferedImage page, Clip clip, int number) throws IOException {
+    private static BufferedImage numbered(BufferedImage page, Clip clip, int number, int size, int margin) throws IOException {
         if (number < 1 || number > 999) throw new IllegalArgumentException("Invalid number");
         check(clip.source(), clip, 1, Integer.MAX_VALUE, new HashSet<>());
         Region b = clip.bounds(), n = clip.printedNumber();
@@ -119,8 +177,7 @@ public final class NotebookPdf {
         int bottomMask = (int)Math.ceil((n.y()+n.height())*h);
         if (rightMask-leftMask < 2 || bottomMask-topMask < 2 || right-x < 32 || bottom-y < 12)
             throw new IllegalArgumentException("선택 영역이 너무 작습니다.");
-        int size = Math.clamp(Math.round(w * .034f), 20, 60);
-        int margin = size * 3;
+
         var image = new BufferedImage(margin + right-x, Math.max(bottom-y, size*2), BufferedImage.TYPE_INT_RGB);
         Graphics2D g = image.createGraphics();
         try {
@@ -139,6 +196,10 @@ public final class NotebookPdf {
         } finally {
             g.dispose();
         }
+        return image;
+    }
+
+    private static Tile encode(BufferedImage image, int margin) throws IOException {
         var bytes = new ByteArrayOutputStream();
         if (!ImageIO.write(image, "png", bytes)) throw new IOException("PNG unavailable");
         return new Tile(bytes.toByteArray(),margin);

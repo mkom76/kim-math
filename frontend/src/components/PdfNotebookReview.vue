@@ -45,7 +45,7 @@ const suggestion = computed(() => proposed.value?.bounds ?? (side.value === 'que
 function remember(form: Form, item: Item, part: Side, clip: Clip) {
   origins.value[key.value] = '직접 확인'
   try {
-    localStorage.setItem(cacheKey(form,item,part),JSON.stringify({bounds:clip.bounds,printedNumber:clip.printedNumber}))
+    localStorage.setItem(cacheKey(form,item,part),JSON.stringify({bounds:clip.bounds,printedNumber:clip.printedNumber,continuations:clip.continuations}))
   } catch { storageFailed.value = true }
 }
 function restore(data: Preview) {
@@ -67,7 +67,7 @@ function restore(data: Preview) {
       } catch { storageFailed.value=true }
       if (!area || !validArea(area,form,part)) continue
       const {bounds,printedNumber} = area
-      const clip: Clip = { source:item.source,bounds,printedNumber,reviewed:true }
+      const clip: Clip = { source:item.source,bounds,printedNumber,continuations:area.continuations,reviewed:true }
       drafts.value[id]=clip
       if (onServer || saved || (area.confident && (part==='solution' || bounds.page===item.regions[0]!.page))) {
         checked.value[id]=clip
@@ -190,7 +190,7 @@ void load()
         <select v-model="selected" aria-label="원본 문항">
           <option v-for="t in pendingForms" :key="t.key" :value="t.key">{{ complete.includes(t) ? '✓ ' : '' }}{{ t.form.title }} · {{ t.item.source }}번</option>
         </select>
-        <p v-if="current.item.regions.length !== 1" role="alert">여러 영역에 걸친 문항입니다. HWPX 자료를 이용해 주세요.</p>
+        <p v-if="current.item.regions.length !== 1" role="alert">시험 상세의 PDF 영역 검수에서 여러 영역을 연결하고 전체 확정해 주세요.</p>
         <template v-else>
           <div>
             <button v-for="part in (['question','solution'] as const)" :key="part" :aria-pressed="part===side" @click="side=part">
@@ -201,9 +201,9 @@ void load()
             </select>
           </div>
           <button v-if="checked[key]" @click="edit">{{ origins[key] }} · 영역 확인 및 수정</button>
-          <NotebookPdfClip v-else-if="image" :key="key+page" :image="image" :page="page" :side="side"
+          <NotebookPdfClip v-else :key="key" :continuations="proposed?.continuations" @navigate="page=$event" :image="image" :page="page" :side="side"
             :source="current.item.source" :suggested="suggestion" :suggested-number="proposed?.printedNumber" @confirm="accept" />
-          <p v-else-if="!error">페이지를 불러오는 중입니다.</p>
+          <p v-if="!checked[key] && !image && !error">페이지를 불러오는 중입니다.</p>
         </template>
         </template>
         <button class="submit" :disabled="busy || complete.length !== tasks.length" @click="create">

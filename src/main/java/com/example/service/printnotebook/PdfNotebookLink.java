@@ -167,7 +167,7 @@ class PdfNotebookLink {
     }
 
     private static NotebookLayout.Area area(NotebookPdf.Clip clip) {
-        return new NotebookLayout.Area(clip.bounds(),clip.printedNumber(),true);
+        return new NotebookLayout.Area(clip.bounds(),clip.printedNumber(),true,clip.continuations());
     }
 
     private static NotebookLayout.Layout geometry(StoredAreas saved) {
@@ -184,9 +184,10 @@ class PdfNotebookLink {
         var src=imports.findByTestIdIn(List.of(test.getId())).stream().findFirst().orElseThrow(PdfNotebookLink::stale);
         var form=ownForm(test,src);
         var saved=stored(src,form);
-        if (saved!=null) return new AreaSheet(form,saved.revision(),geometry(saved));
         try {
-            return new AreaSheet(form,null,layouts.analyze(original(src),form.questionPages()));
+            var detected=layouts.analyze(original(src),form.questionPages());
+            return saved==null ? new AreaSheet(form,null,detected,null)
+                    : new AreaSheet(form,saved.revision(),geometry(saved),detected);
         } catch (IOException e) { throw stale(); }
     }
 
@@ -198,15 +199,18 @@ class PdfNotebookLink {
         var old=stored(src,form);
         if (!form.version().equals(update.version()) || !Objects.equals(old==null?null:old.revision(),update.revision()))
             throw new ResponseStatusException(HttpStatus.CONFLICT,"다른 곳에서 시험지나 영역을 변경했습니다. 다시 불러와 확인해 주세요.");
+        if (old!=null && !update.multiRegion() && old.pairs().stream().anyMatch(pair ->
+                !pair.question().continuations().isEmpty() || !pair.solution().continuations().isEmpty()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"여러 영역이 저장되어 있습니다. 새로고침해 주세요.");
         validateSheet(form,update.pairs());
         var saved=new StoredAreas(fingerprint(src,form),UUID.randomUUID().toString(),update.pairs());
         try {
-            original(src);
+            var detected=layouts.analyze(original(src),form.questionPages());
             files.writeAreas(src.getStorageKey(),mapper.writeValueAsBytes(saved));
+            return new AreaSheet(form,saved.revision(),geometry(saved),detected);
         } catch (IOException e) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"확정 영역을 저장하지 못했습니다.");
         }
-        return new AreaSheet(form,saved.revision(),geometry(saved));
     }
 
     PdfPreview preview(Test test) {

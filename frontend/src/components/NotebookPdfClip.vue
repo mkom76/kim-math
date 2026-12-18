@@ -9,12 +9,36 @@ const props = defineProps<{
   side: 'question' | 'solution'
   suggested?: PdfRegion
   suggestedNumber?: PdfRegion
+  continuations?: PdfRegion[]
+  recommended?: PdfRegion[]
 }>()
 const emit = defineEmits<{
-  confirm: [clip: { source: string; bounds: PdfRegion; printedNumber: PdfRegion; reviewed: true }]
+  confirm: [clip: { source: string; bounds: PdfRegion; printedNumber: PdfRegion; continuations?: PdfRegion[]; reviewed: true }]
   invalidate: []
+  navigate: [page: number]
 }>()
 const bounds = ref<PdfRegion>()
+const parts = ref<PdfRegion[]>([])
+const index = ref(0)
+const current = computed(() => index.value ? parts.value[index.value-1] : bounds.value)
+function select(i:number) {
+  cancel()
+  index.value=i
+  mode.value='bounds'
+  const p=current.value?.page
+  if (p && p!==props.page) emit('navigate',p)
+}
+function useRecommendation() {
+  if (!props.recommended?.length) return
+  parts.value=[...props.recommended]
+  invalidate()
+  select(1)
+}
+function removePart() {
+  parts.value.splice(index.value-1,1)
+  invalidate()
+  select(0)
+}
 const mask = ref<PdfRegion>()
 const mode = ref<'bounds' | 'mask'>('bounds')
 const drag = ref<{ id: number; x: number; y: number }>()
@@ -32,13 +56,16 @@ function cancel() {
 }
 function reset() {
   cancel()
-  bounds.value = props.suggested?.page === props.page ? { ...props.suggested } : undefined
-  mask.value = bounds.value && props.suggestedNumber?.page === props.page ? { ...props.suggestedNumber } : undefined
-  mode.value = bounds.value ? 'mask' : 'bounds'
+  bounds.value = props.suggested ? { ...props.suggested } : undefined
+  parts.value = [...(props.continuations ?? [])]
+  index.value=0
+  mask.value = bounds.value && props.suggestedNumber?.page === bounds.value.page ? { ...props.suggestedNumber } : undefined
+  mode.value = bounds.value && !mask.value ? 'mask' : 'bounds'
+  if (bounds.value && bounds.value.page!==props.page) emit('navigate',bounds.value.page)
   invalidate()
 }
-watch(() => [props.source, props.side, props.page, props.image, props.suggested, props.suggestedNumber], reset, { immediate: true, deep: true })
-watch(() => props.image, () => { loaded.value = false })
+watch(() => [props.source, props.side, props.suggested, props.suggestedNumber, props.continuations], reset, { immediate: true, deep: true })
+watch(() => [props.image,props.page], () => { cancel(); loaded.value = false })
 function point(e: PointerEvent) {
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
   const unit = (v: number) => Math.max(0, Math.min(1, v))
@@ -64,7 +91,9 @@ function finish(e: PointerEvent) {
   const r = draft.value
   cancel()
   if (!r || r.width < .002 || r.height < .002) return
-  if (mode.value === 'bounds') {
+  if (index.value) {
+    parts.value[index.value-1]=r
+  } else if (mode.value === 'bounds') {
     bounds.value = r
     mask.value = undefined
     mode.value = 'mask'
@@ -72,14 +101,15 @@ function finish(e: PointerEvent) {
 }
 const valid = computed(() => {
   const b = bounds.value, n = mask.value
-  return loaded.value && !drag.value && b && n && n.x >= b.x && n.y >= b.y &&
+  return loaded.value && !drag.value && current.value?.page===props.page && b && n && b.page===n.page &&
+    new Set([b,...parts.value].map(r=>[r.page,r.x,r.y,r.width,r.height].join(','))).size===parts.value.length+1 && n.x >= b.x && n.y >= b.y &&
     n.x + n.width <= b.x + b.width + 1e-9 && n.y + n.height <= b.y + b.height + 1e-9 &&
     n.width <= b.width * .25 && n.height <= .06 &&
     n.x <= b.x + b.width * .25 && n.y <= b.y + b.height * .25
 })
 function confirm() {
-  if (!valid.value || !bounds.value || !mask.value || confirmed.value) return
-  emit('confirm', { source: props.source, bounds: { ...bounds.value }, printedNumber: { ...mask.value }, reviewed: true })
+  if (!valid.value || !bounds.value || !mask.value) return
+  emit('confirm', { source: props.source, bounds: { ...bounds.value }, printedNumber: { ...mask.value }, ...(parts.value.length ? {continuations:[...parts.value]} : {}), reviewed: true })
   confirmed.value = true
 }
 function style(r: PdfRegion) {
@@ -91,22 +121,33 @@ function style(r: PdfRegion) {
   <section class="clip">
     <strong>원본 {{ source }}번 · {{ sideName }} · {{ page }}쪽</strong>
     <div class="actions">
+      <button type="button" :aria-pressed="index===0" @click="select(0)">첫 영역 {{ bounds ? '· '+bounds.page+'쪽' : '' }}</button>
+      <button v-for="(part,i) in parts" :key="i" type="button" :aria-pressed="index===i+1" @click="select(i+1)">영역 {{ i+2 }} · {{ part.page }}쪽</button>
+      <button v-if="recommended?.length && !parts.length && !index" type="button" @click="useRecommendation">추천 영역 이어 붙이기</button>
+      <button type="button" :disabled="!valid || parts.length>=5" @click="select(parts.length+1); invalidate()">+ 영역 추가</button>
+      <button v-if="index" type="button" @click="removePart">{{ current ? '이 영역 삭제' : '추가 취소' }}</button>
+    </div>
+    <small v-if="index">다음 단이나 페이지에서 이어지는 부분만 드래그하세요. 추가한 순서대로 아래에 붙습니다.</small>
+    <div v-else class="actions">
       <button type="button" :aria-pressed="mode === 'bounds'" @click="mode = 'bounds'">① {{ sideName }} 영역</button>
       <button type="button" :disabled="!bounds" :aria-pressed="mode === 'mask'" @click="mode = 'mask'">② 번호 가리기</button>
       <button type="button" @click="reset">초기화</button>
     </div>
-    <small v-if="bounds && mask">내용이 잘리지 않고 번호만 가려지면 그대로 확인하세요. 수정하려면 위에서 영역을 선택한 뒤 다시 드래그하세요.</small>
-    <small v-else>{{ mode === 'bounds' ? sideName + ' 전체를 원래 번호까지 포함해 드래그하세요.' : '왼쪽 위 원래 번호만 드래그하세요. 수식과 배점은 남겨 주세요.' }}</small>
-    <div class="paper" @pointerdown="start" @pointermove="move" @pointerup="finish"
+    <small v-if="!index && bounds && mask">내용이 잘리지 않고 번호만 가려지면 그대로 확인하세요. 수정하려면 위에서 영역을 선택한 뒤 다시 드래그하세요.</small>
+    <small v-else-if="!index">{{ mode === 'bounds' ? sideName + ' 전체를 원래 번호까지 포함해 드래그하세요.' : '왼쪽 위 원래 번호만 드래그하세요. 수식과 배점은 남겨 주세요.' }}</small>
+    <div v-if="image" class="paper" @pointerdown="start" @pointermove="move" @pointerup="finish"
       @pointercancel="cancel" @lostpointercapture="cancel">
       <img :key="image" :src="image" :alt="sideName + ' 원본 ' + page + '쪽'" draggable="false" @load="loaded = true" @error="loaded = false; reset()">
-      <span v-if="bounds" :style="style(bounds)" />
-      <span v-if="mask" class="mask" :style="style(mask)" />
+      <span v-if="bounds?.page===page" :class="{other:index!==0}" :style="style(bounds)" />
+      <template v-for="(part,i) in parts" :key="i">
+        <span v-if="part.page===page" :class="{other:index!==i+1}" :style="style(part)" />
+      </template>
+      <span v-if="mask?.page===page" class="mask" :style="style(mask)" />
       <span v-if="draft" class="draft" :style="style(draft)" />
     </div>
-    <small v-if="mask && !valid && !drag" role="alert">선택한 영역 안에서 왼쪽 위 번호만 작게 지정해 주세요.</small>
-    <button type="button" :disabled="!valid || confirmed" @click="confirm">
-      {{ confirmed ? '확인 완료' : source + '번 ' + sideName + ' 확인' }}
+    <small v-if="!index && mask && !valid && !drag && loaded && bounds?.page===page" role="alert">선택한 영역 안에서 왼쪽 위 번호만 작게 지정해 주세요.</small>
+    <button type="button" :disabled="!valid" @click="confirm">
+      {{ confirmed ? '다시 확인' : source + '번 ' + sideName + ' 확인' }}
     </button>
   </section>
 </template>
@@ -120,6 +161,7 @@ button:disabled { opacity: .55; cursor: default }
 .paper { position: relative; cursor: crosshair; touch-action: none; user-select: none; outline: 1px solid #b9c8d6 }
 img { display: block; width: 100%; pointer-events: none }
 span { position: absolute; outline: 2px solid #175ca4; pointer-events: none }
+.other { outline:2px dashed #008771; background:#0087710d }
 .mask { background: white; outline: 1px dashed #b63c16 }
 .draft { background: #175ca42a; outline: 1px dashed #175ca4 }
 [role=alert] { color: #a63212 }
