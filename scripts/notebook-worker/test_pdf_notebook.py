@@ -101,6 +101,47 @@ class PdfWorkerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, patch.object(maker,'PACKAGES',Path(d)):
             self.assertIsNone(pdf_notebook.template())
 
+    def test_long_solution_keeps_scale_and_all_rows(self):
+        from PIL import Image, ImageDraw
+        image = Image.new('RGB', (850, 2600), 'white')
+        draw = ImageDraw.Draw(image)
+        for y in range(0, 2600, 100):
+            draw.rectangle((0, y, 849, y+80), fill='black')
+        buf = io.BytesIO()
+        image.save(buf, 'PNG')
+        pieces = list(pdf_notebook.solution_parts(buf.getvalue(), 34))
+        self.assertEqual(len(pieces), 2)
+        rows = []
+        for data, scale in pieces:
+            self.assertEqual(scale, 34)
+            with Image.open(io.BytesIO(data)) as part:
+                self.assertLessEqual(part.height * scale, 61000)
+                rows.append(part.tobytes())
+        self.assertEqual(b''.join(rows), image.tobytes())
+        folder = os.getenv('NOTEBOOK_TEST_FORMS')
+        if folder:
+            with patch.object(maker,'PACKAGES',Path(folder)):
+                student = dict(name='가상학생', questions=[dict(number=1,questionId=1)])
+                pair = dict(number=1, question=PNG, solution=base64.b64encode(buf.getvalue()),
+                            solutionUnitsPerPixel=34)
+                doc = pdf_notebook.document(pdf_notebook.template(),student,lambda _:pair)
+            with zipfile.ZipFile(io.BytesIO(doc)) as archive:
+                root = ET.fromstring(archive.read('Contents/section0.xml'))
+                note = root.find('.//{*}endNote/{*}subList')
+                frame = note[0].find('.//{*}tbl')
+                self.assertEqual(frame.get('pageBreak'), 'NONE')
+                self.assertEqual(frame.find('{*}outMargin').get('top'), '1400')
+                self.assertIsNotNone(frame.find('.//{*}autoNum'))
+                self.assertIsNotNone(frame.find('.//{*}pic'))
+                pics = note.findall('.//{*}pic')
+                self.assertEqual(len(pics), 2)
+                for i, pic in enumerate(pics):
+                    if i:
+                        self.assertEqual(pic.find('{*}outMargin').get('top'), '1400')
+                    self.assertEqual(pic.find('{*}sz').get('width'), '28900')
+                    key = pic.find('.//{*}img').get('binaryItemIDRef')
+                    self.assertEqual(archive.read('BinData/'+key+'.png'), pieces[i][0])
+
     def test_invalid_png(self):
         with self.assertRaises(ValueError):
             pdf_notebook.picture(None,'key',1,b'not a PNG')

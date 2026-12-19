@@ -82,11 +82,12 @@ public final class NotebookPdf {
         return renderer.renderImage(page - 1, Math.min(3f, 2600f / edge));
     }
 
-    private record Tile(byte[] png, int margin) {}
+    private record Tile(byte[] png, int margin, double unitsPerPixel) {}
     public record Images(String source, int number, byte[] question, byte[] solution,
-                         int questionMargin, int solutionMargin, String title, List<String> typePath) {
+                         int questionMargin, int solutionMargin, double solutionUnitsPerPixel,
+                         String title, List<String> typePath) {
         Images withLayout(String title, List<String> typePath) {
-            return new Images(source,number,question,solution,questionMargin,solutionMargin,title,typePath);
+            return new Images(source,number,question,solution,questionMargin,solutionMargin,solutionUnitsPerPixel,title,typePath);
         }
     }
 
@@ -107,16 +108,21 @@ public final class NotebookPdf {
     private static Images images(PDDocument doc, Pair pair, int number) throws IOException {
         var q = extract(doc,pair.question(),number);
         var s = extract(doc,pair.solution(),number);
-        return new Images(pair.source(),number,q.png(),s.png(),q.margin(),s.margin(),"",List.of());
+        return new Images(pair.source(),number,q.png(),s.png(),q.margin(),s.margin(),s.unitsPerPixel(),"",List.of());
     }
 
     private static Tile extract(PDDocument doc, Clip clip, int number) throws IOException {
         var bitmap = page(doc, clip.bounds().page());
+        var page = doc.getPage(clip.bounds().page()-1);
+        var box = page.getCropBox();
+        // HWPX uses 100 units per PDF point. Preserve physical size after stitching.
+        double units = 100d * page.getUserUnit() * Math.max(box.getWidth(),box.getHeight())
+                / Math.max(bitmap.getWidth(),bitmap.getHeight());
         try {
             int size = Math.clamp(Math.round(bitmap.getWidth() * .034f), 20, 60);
             int margin = size * 3;
             var first = numbered(bitmap, clip, number, size, margin);
-            if (clip.continuations().isEmpty()) return encode(first,margin);
+            if (clip.continuations().isEmpty()) return encode(first,margin,units);
             var parts = new ArrayList<BufferedImage>();
             parts.add(first);
             int width = first.getWidth(), height = first.getHeight();
@@ -158,7 +164,7 @@ public final class NotebookPdf {
                     top += part.getHeight()+12;
                 }
             } finally { g.dispose(); }
-            return encode(combined,gutter);
+            return encode(combined,gutter,units/scale);
         } finally {
             bitmap.flush();
         }
@@ -199,9 +205,9 @@ public final class NotebookPdf {
         return image;
     }
 
-    private static Tile encode(BufferedImage image, int margin) throws IOException {
+    private static Tile encode(BufferedImage image, int margin, double units) throws IOException {
         var bytes = new ByteArrayOutputStream();
         if (!ImageIO.write(image, "png", bytes)) throw new IOException("PNG unavailable");
-        return new Tile(bytes.toByteArray(),margin);
+        return new Tile(bytes.toByteArray(),margin,units);
     }
 }

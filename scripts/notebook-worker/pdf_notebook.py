@@ -33,13 +33,51 @@ def paragraph(root, text='', new_page=False):
     return run
 
 
-def picture(proto, key, index, png):
+def solution_parts(png, units):
+    """Preserve print size, splitting only between complete rows of content."""
+    from PIL import Image
+    if not isinstance(units, (float, int)) or not 0 < units < 61000:
+        raise ValueError('VALIDATION_FAILED')
+    with Image.open(io.BytesIO(png)) as image:
+        w, h = image.size
+        if image.format != 'PNG' or not (0 < w <= 3000 and 0 < h <= 2700):
+            raise ValueError('VALIDATION_FAILED')
+        ink = image.convert('L').point(lambda x: 255 if x < 248 else 0)
+        left, right = 0, w
+        if w * units > 29500 and ink.getbbox():
+            x0, _, x1, _ = ink.getbbox()
+            left, right = max(0, x0-2), min(w, x1+2)
+        # Only an intrinsically over-wide line can restrict the horizontal scale.
+        scale = min(units, 29500 / (right-left))
+        limit = int(61000 / scale)
+        top = 0
+        while top < h:
+            bottom = h
+            if h-top > limit:
+                # Seek a white band, never cut a fraction, diagram or boxed text.
+                for y in range(top+limit, top+1, -1):
+                    if not ink.crop((left, y-2, right, y+2)).getbbox():
+                        bottom = y
+                        break
+                else:
+                    raise ValueError('해설에 나눌 빈 줄이 없습니다. 해설 영역을 나눠 주세요.')
+            if (left, top, right, bottom) == (0, 0, w, h):
+                yield png, scale
+            else:
+                buf = io.BytesIO()
+                image.crop((left, top, right, bottom)).save(buf, 'PNG')
+                yield buf.getvalue(), scale
+            top = bottom
+
+
+def picture(proto, key, index, png, scale=None):
     if png[:8] != b'\x89PNG\r\n\x1a\n' or png[12:16] != b'IHDR':
         raise ValueError('VALIDATION_FAILED')
     w, h = struct.unpack('>II', png[16:24])
     if not (0 < w <= 3000 and 0 < h <= 2700):
         raise ValueError('VALIDATION_FAILED')
-    scale = min(29500 / w, 61000 / h, 55)
+    if scale is None:
+        scale = min(29500 / w, 61000 / h, 55)
     width, height = round(w * scale), round(h * scale)
     pic = copy.deepcopy(proto)
     pic.set('id', str(1700000000 + index))
@@ -118,6 +156,15 @@ def document(raw, student, fetch, bank=None):
             spacing.attrib.update(type='FIXED',value=str(height))
         props.append(prop)
         spacers[height] = ident
+    # HWP can separate the automatic number from the image even with
+    # keepWithNext. Use a single borderless, indivisible cell for the first part.
+    frame = next(iter(bank.boxes([]))).find('.//'+P+'tbl')
+    frame.set('pageBreak','NONE')
+    frame.set('borderFillIDRef','1')
+    frame.find('.//'+P+'tc').set('borderFillIDRef','1')
+    for tag in ('cellMargin','inMargin'):
+        frame.find('.//'+P+tag).attrib.update(left='0',right='0',top='0',bottom='0')
+    frame.find(P+'outMargin').set('top','1400')
     props.set('itemCnt',str(len(props)))
 
     def space(height, page=False, column=False):
@@ -150,16 +197,41 @@ def document(raw, student, fetch, bank=None):
         body = endnote(marker,number)
         for side, kind in enumerate(['question','solution']):
             png = unnumbered(base64.b64decode(pair[kind],validate=True),pair.get(kind+'Margin'))
-            size += len(png)
-            if size > 48*1024*1024:
-                raise ValueError('VALIDATION_FAILED')
-            key = f'nb{kind}{number}'
-            path = 'BinData/'+key+'.png'
-            parts[path] = png
-            ET.SubElement(mf,item_tag,{'id':key,'href':path,'media-type':'image/png','isEmbeded':'1'})
-            run = paragraph(body if side else dst)
-            run.append(picture(proto,key,number*2+side,png))
-            ET.SubElement(run,P+'t')
+            if side:
+                # Older servers used a 3 px/pt renderer and a 180px number gutter.
+                margin = pair.get('solutionMargin') or 180
+                units = pair.get('solutionUnitsPerPixel', 100/3 * 180/margin)
+                pieces = solution_parts(png, units)
+            else:
+                pieces = [(png, None)]
+            for part, (data, scale) in enumerate(pieces):
+                size += len(data)
+                if size > 48*1024*1024:
+                    raise ValueError('VALIDATION_FAILED')
+                key = f'nb{kind}{number}' + (f'_{part}' if part else '')
+                path = 'BinData/'+key+'.png'
+                parts[path] = data
+                ET.SubElement(mf,item_tag,{'id':key,'href':path,'media-type':'image/png','isEmbeded':'1'})
+                if side and not part:
+                    table = copy.deepcopy(frame)
+                    cell = table.find('.//'+P+'subList')
+                    cell[:] = [body[0]]
+                    body.remove(body[0])
+                    anchor = paragraph(body)
+                    anchor.append(table)
+                    ET.SubElement(anchor,P+'t')
+                    run = paragraph(cell)
+                else:
+                    run = paragraph(body if side else dst)
+                pic = picture(proto,key,len(mf),data,scale)
+                if side and not part:
+                    height = str(int(pic.find(P+'sz').get('height'))+1800)
+                    table.find(P+'sz').set('height',height)
+                    table.find('.//'+P+'cellSz').set('height',height)
+                elif side:
+                    pic.find(P+'outMargin').set('top', '1400')
+                run.append(pic)
+                ET.SubElement(run,P+'t')
         space(1100,column=True)
         dst.append(layout.analysis(source))
         for box in bank.boxes(pair.get('typePath') or []):
