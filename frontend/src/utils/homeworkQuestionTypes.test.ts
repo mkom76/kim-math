@@ -14,7 +14,10 @@ describe('PDF 숙제 문항의 유형 기준', () => {
     expect(new Set(homeworkQuestionTypes.map(type => type.id)).size).toBe(529)
     expect(new Set(homeworkQuestionTypes.map(type => type.code)).size).toBe(529)
     expect(homeworkQuestionTypes.every(type => type.path.length === 4)).toBe(true)
-    expect(homeworkTypeCatalogVersion).toMatch(/^2026-11-13-[a-f0-9]{16}$/)
+    expect(homeworkTypeCatalogVersion).toMatch(/^2026-12-19-[a-f0-9]{16}$/)
+    const counting = homeworkQuestionTypes.filter(type => type.path[1] === '경우의 수')
+    expect(counting).toHaveLength(12)
+    expect(counting.every(type => type.path[0] === '공통수학1')).toBe(true)
     expect(homeworkTypeOptions.map(option => option.label)).toEqual(['공통수학1', '공통수학2', '대수', '미적분1'])
   })
 

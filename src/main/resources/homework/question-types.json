@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-13-76015ec0cad5e71a",
+  "version": "2026-12-19-89debc8b13c6ef20",
   "subjects": [
     {
       "id": "MATH-UP",
@@ -1423,6 +1423,102 @@
               ]
             }
           ]
+        },
+        {
+          "id": "MATH-LOW-03",
+          "name": "경우의 수",
+          "children": [
+            {
+              "id": "MATH-LOW-03-01",
+              "name": "경우의 수",
+              "children": [
+                {
+                  "id": "type-92d3beb7-a424-5b8c-bef7-a3ca862392c8",
+                  "name": "경우의 수(일반)",
+                  "code": "MATH-LOW-03-01-T001",
+                  "proposed": false,
+                  "corrected": false
+                },
+                {
+                  "id": "type-b1fc0cf5-10e6-576c-ad4f-d99511474852",
+                  "name": "색칠하는 경우의 수",
+                  "code": "MATH-LOW-03-01-T002",
+                  "proposed": false,
+                  "corrected": false
+                },
+                {
+                  "id": "type-ccce4cb3-2994-5489-afd7-296843840961",
+                  "name": "완전순열",
+                  "code": "MATH-LOW-03-01-T003",
+                  "proposed": false,
+                  "corrected": false
+                },
+                {
+                  "id": "type-ef731d13-baea-5789-aa44-eb5d965fd49c",
+                  "name": "순열의 수 및 증명",
+                  "code": "MATH-LOW-03-01-T004",
+                  "proposed": false,
+                  "corrected": false
+                },
+                {
+                  "id": "type-44dac081-78de-5f35-ad6a-30d247992a19",
+                  "name": "여러 가지 순열의 계산",
+                  "code": "MATH-LOW-03-01-T005",
+                  "proposed": false,
+                  "corrected": false
+                },
+                {
+                  "id": "type-99e011e8-15db-5a2b-88df-9e5d66ff0e1d",
+                  "name": "이웃하거나 이웃하지 않는 순열(조합포함)",
+                  "code": "MATH-LOW-03-01-T006",
+                  "proposed": false,
+                  "corrected": false
+                },
+                {
+                  "id": "type-99003e8f-d0f1-5628-a1fb-fc3cecd9b96c",
+                  "name": "사전식 배열, 나열의 수",
+                  "code": "MATH-LOW-03-01-T007",
+                  "proposed": false,
+                  "corrected": false
+                },
+                {
+                  "id": "type-e686d65b-613b-5819-aa67-0a7dd7c62cce",
+                  "name": "조합의 수 및 증명",
+                  "code": "MATH-LOW-03-01-T008",
+                  "proposed": false,
+                  "corrected": false
+                },
+                {
+                  "id": "type-503d5b90-166d-56b1-a4ee-52de7ea02b73",
+                  "name": "여러 가지 조합의 계산",
+                  "code": "MATH-LOW-03-01-T009",
+                  "proposed": false,
+                  "corrected": false
+                },
+                {
+                  "id": "type-bdf75f7d-c78c-57e2-83e9-0226c2eb4001",
+                  "name": "도형과 조합",
+                  "code": "MATH-LOW-03-01-T010",
+                  "proposed": false,
+                  "corrected": false
+                },
+                {
+                  "id": "type-fe00c479-fef8-5a88-8961-5345bfd01d92",
+                  "name": "분할과 분배",
+                  "code": "MATH-LOW-03-01-T011",
+                  "proposed": false,
+                  "corrected": false
+                },
+                {
+                  "id": "type-6636d68f-b7c8-50f2-b1a2-ee57d02b5b2b",
+                  "name": "함수의 개수",
+                  "code": "MATH-LOW-03-01-T012",
+                  "proposed": false,
+                  "corrected": false
+                }
+              ]
+            }
+          ]
         }
       ],
       "aliases": [
@@ -1908,102 +2004,6 @@
                   "id": "type-19c3adaa-515b-5a6a-91f1-64bf07d1d56e",
                   "name": "무리함수와 함수의 교점",
                   "code": "MATH-LOW-02-04-T007",
-                  "proposed": false,
-                  "corrected": false
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "id": "MATH-LOW-03",
-          "name": "경우의 수",
-          "children": [
-            {
-              "id": "MATH-LOW-03-01",
-              "name": "경우의 수",
-              "children": [
-                {
-                  "id": "type-92d3beb7-a424-5b8c-bef7-a3ca862392c8",
-                  "name": "경우의 수(일반)",
-                  "code": "MATH-LOW-03-01-T001",
-                  "proposed": false,
-                  "corrected": false
-                },
-                {
-                  "id": "type-b1fc0cf5-10e6-576c-ad4f-d99511474852",
-                  "name": "색칠하는 경우의 수",
-                  "code": "MATH-LOW-03-01-T002",
-                  "proposed": false,
-                  "corrected": false
-                },
-                {
-                  "id": "type-ccce4cb3-2994-5489-afd7-296843840961",
-                  "name": "완전순열",
-                  "code": "MATH-LOW-03-01-T003",
-                  "proposed": false,
-                  "corrected": false
-                },
-                {
-                  "id": "type-ef731d13-baea-5789-aa44-eb5d965fd49c",
-                  "name": "순열의 수 및 증명",
-                  "code": "MATH-LOW-03-01-T004",
-                  "proposed": false,
-                  "corrected": false
-                },
-                {
-                  "id": "type-44dac081-78de-5f35-ad6a-30d247992a19",
-                  "name": "여러 가지 순열의 계산",
-                  "code": "MATH-LOW-03-01-T005",
-                  "proposed": false,
-                  "corrected": false
-                },
-                {
-                  "id": "type-99e011e8-15db-5a2b-88df-9e5d66ff0e1d",
-                  "name": "이웃하거나 이웃하지 않는 순열(조합포함)",
-                  "code": "MATH-LOW-03-01-T006",
-                  "proposed": false,
-                  "corrected": false
-                },
-                {
-                  "id": "type-99003e8f-d0f1-5628-a1fb-fc3cecd9b96c",
-                  "name": "사전식 배열, 나열의 수",
-                  "code": "MATH-LOW-03-01-T007",
-                  "proposed": false,
-                  "corrected": false
-                },
-                {
-                  "id": "type-e686d65b-613b-5819-aa67-0a7dd7c62cce",
-                  "name": "조합의 수 및 증명",
-                  "code": "MATH-LOW-03-01-T008",
-                  "proposed": false,
-                  "corrected": false
-                },
-                {
-                  "id": "type-503d5b90-166d-56b1-a4ee-52de7ea02b73",
-                  "name": "여러 가지 조합의 계산",
-                  "code": "MATH-LOW-03-01-T009",
-                  "proposed": false,
-                  "corrected": false
-                },
-                {
-                  "id": "type-bdf75f7d-c78c-57e2-83e9-0226c2eb4001",
-                  "name": "도형과 조합",
-                  "code": "MATH-LOW-03-01-T010",
-                  "proposed": false,
-                  "corrected": false
-                },
-                {
-                  "id": "type-fe00c479-fef8-5a88-8961-5345bfd01d92",
-                  "name": "분할과 분배",
-                  "code": "MATH-LOW-03-01-T011",
-                  "proposed": false,
-                  "corrected": false
-                },
-                {
-                  "id": "type-6636d68f-b7c8-50f2-b1a2-ee57d02b5b2b",
-                  "name": "함수의 개수",
-                  "code": "MATH-LOW-03-01-T012",
                   "proposed": false,
                   "corrected": false
                 }
