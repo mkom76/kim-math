@@ -375,9 +375,9 @@ onMounted(() => {
       </el-row>
 
       <!-- Question Stats and Student Rankings -->
-      <el-row :gutter="24" style="margin-bottom: 24px">
+      <div class="test-statistics">
         <!-- Question Stats -->
-        <el-col :span="12">
+        <div>
           <el-card shadow="never">
             <template #header>
               <div style="display: flex; align-items: center; gap: 8px">
@@ -394,7 +394,7 @@ onMounted(() => {
               stripe
               :max-height="400"
             >
-              <el-table-column prop="questionNumber" label="문제 번호" width="120" align="center">
+              <el-table-column prop="questionNumber" label="문제 번호" width="96" align="center">
                 <template #default="{ row }">
                   <div style="display: flex; flex-direction: column; align-items: center; gap: 4px">
                     <el-tag type="info" size="large">{{ row.questionNumber }}번</el-tag>
@@ -403,7 +403,7 @@ onMounted(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="정답률 / 획득률" width="240" align="center">
+              <el-table-column label="정답률 / 획득률" width="226" align="center">
                 <template #default="{ row }">
                   <!-- 서술형: 평균 획득률 -->
                   <div v-if="row.questionType === 'ESSAY'">
@@ -429,7 +429,7 @@ onMounted(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column min-width="200">
+              <el-table-column width="192">
                 <template #header>
                   <span>틀린 학생</span>
                   <span style="color: #e6a23c; font-size: 11px; margin-left: 4px">(서술형: 미채점)</span>
@@ -468,10 +468,10 @@ onMounted(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="유형 / 해설" width="160">
+              <el-table-column label="유형 / 해설" min-width="220">
                 <template #default="{ row }">
                   <div style="display: flex; flex-direction: column; gap: 4px">
-                    <span v-if="row.topic" style="color: #409eff; font-size: 13px; font-weight: 500">
+                    <span v-if="row.topic" class="question-topic">
                       {{ row.topic }}
                     </span>
                     <span v-else style="color: #c0c4cc; font-size: 12px">유형 미지정</span>
@@ -490,10 +490,10 @@ onMounted(() => {
             <el-empty v-if="!stats?.questionStats || stats.questionStats.length === 0"
               description="문항 통계가 없습니다" :image-size="80" />
           </el-card>
-        </el-col>
+        </div>
 
         <!-- Student Rankings -->
-        <el-col :span="12">
+        <div>
           <el-card shadow="never">
             <template #header>
               <div style="display: flex; align-items: center; gap: 8px">
@@ -512,7 +512,7 @@ onMounted(() => {
               :row-style="{ cursor: 'pointer' }"
               @row-click="(row: any) => row.studentId && router.push(`/tests/${testId}/students/${row.studentId}/result`)"
             >
-              <el-table-column label="순위" width="80" align="center">
+              <el-table-column label="순위" width="60" align="center">
                 <template #default="{ $index }">
                   <div style="font-weight: 600; font-size: 16px">
                     <span v-if="$index === 0" style="color: #ffd700">🥇</span>
@@ -523,7 +523,7 @@ onMounted(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column prop="studentName" label="학생명" min-width="120">
+              <el-table-column prop="studentName" label="학생명" min-width="110">
                 <template #default="{ row }">
                   <div style="display: flex; align-items: center; gap: 8px">
                     <el-avatar size="small" :icon="UserFilled" />
@@ -532,7 +532,7 @@ onMounted(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column prop="totalScore" label="점수" width="100" align="center">
+              <el-table-column prop="totalScore" label="점수" width="86" align="center">
                 <template #default="{ row }">
                   <el-tag
                     :type="row.totalScore >= 80 ? 'success' : row.totalScore >= 60 ? 'warning' : 'danger'"
@@ -543,7 +543,7 @@ onMounted(() => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="결과" width="110" align="center">
+              <el-table-column label="결과" width="98" align="center">
                 <template #default="{ row }">
                   <el-button
                     v-if="row.studentId"
@@ -561,8 +561,8 @@ onMounted(() => {
             <el-empty v-if="!stats?.studentScores || stats.studentScores.length === 0"
               description="응시한 학생이 없습니다" :image-size="80" />
           </el-card>
-        </el-col>
-      </el-row>
+        </div>
+      </div>
 
       <!-- Submissions -->
       <el-card shadow="never">
@@ -828,6 +828,30 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.test-statistics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin-bottom: 24px;
+}
+
+.test-statistics > div {
+  flex: 1 1 400px;
+  min-width: 0;
+}
+
+.test-statistics > div:first-child {
+  flex: 2 1 800px;
+}
+
+.question-topic {
+  color: #409eff;
+  font-size: 13px;
+  font-weight: 500;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 .el-card {
   border-radius: 8px;
 }
