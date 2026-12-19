@@ -97,9 +97,11 @@ public class NotebookLayout {
         private Map<String,Area> side(PDDocument doc, PDFRenderer renderer, boolean question) throws IOException {
             var list = markers.stream().filter(m -> (m.page <= split)==question).toList();
             if (list.isEmpty()) return Map.of();
-            boolean two = list.stream().anyMatch(m -> m.column()==1);
+            boolean rightAnchors = list.stream().anyMatch(m -> m.column()==1);
             var out = new HashMap<String,Area>();
             int page = 0;
+            boolean two=false;
+            double bodyEnd = 0;
             BufferedImage image = null;
             for (int i=0;i<list.size();i++) {
                 Anchor a = list.get(i);
@@ -110,6 +112,8 @@ public class NotebookLayout {
                     var box = doc.getPage(page-1).getCropBox();
                     if (box.getHeight()<100 || box.getWidth()<100 || box.getWidth()>box.getHeight()) return Map.of();
                     image = renderer.renderImage(page-1,1200f/box.getHeight());
+                    two = rightAnchors || divided(image);
+                    bodyEnd = bodyEdge(image,false);
                 }
                 Anchor next = i+1<list.size()?list.get(i+1):null;
                 boolean same = next!=null && next.page==page && next.column()==a.column();
@@ -118,24 +122,20 @@ public class NotebookLayout {
                 // End-of-column answers may resume on the next page or in the opposite column.
                 boolean ends = same || (next!=null && next.baseline<.205
                         && next.page*2+next.column()==page*2+a.column()+1);
-                double limit = same ? next.baseline-next.size*1.18 : .91;
+                double limit = same ? next.baseline-next.size*1.18 : bodyEnd;
                 for (Stop stop : stops) {
                     if (stop.page==a.page && Math.abs(stop.x-a.x)<.05 && stop.y>a.baseline+.04)
                         limit=Math.min(limit,stop.y);
                 }
                 boolean aligned = Math.abs(a.x-(a.column()==0 ? .078 : .523)) < .009;
                 var area = crop(image,a,limit,two,ordered && ends && two && aligned);
-                // A new column can contain the previous answer above the next anchor.
-                if (area!=null && !same && ordered && two && aligned && next!=null
-                        && next.page*2+next.column()==page*2+a.column()+1 && next.baseline>.205) {
-                    var nextBox = doc.getPage(next.page-1).getCropBox();
-                    if (nextBox.getHeight()<100 || nextBox.getWidth()<100 || nextBox.getWidth()>nextBox.getHeight())
-                        return Map.of();
-                    var other = next.page==page ? image : renderer.renderImage(next.page-1,1200f/nextBox.getHeight());
-                    try {
-                        var tail = continuation(other,next);
-                        if (tail!=null) area = new Area(area.bounds(),area.printedNumber(),false,List.of(tail));
-                    } finally { if (other!=image) other.flush(); }
+                // A short line before a question may be a section heading. Solutions
+                // may instead end with a single line such as the final numeric answer.
+                boolean heading=question && next!=null && next.baseline<=.205
+                        && next.page*2+next.column()==page*2+a.column()+1;
+                if (area!=null && !same && ordered && two && aligned && !heading) {
+                    var tails = continuations(doc,renderer,image,a,next,question ? split : doc.getNumberOfPages());
+                    if (!tails.isEmpty()) area = new Area(area.bounds(),area.printedNumber(),false,tails);
                 }
                 if (area!=null) out.put(Integer.toString(a.number),area);
             }
@@ -144,16 +144,70 @@ public class NotebookLayout {
         }
     }
 
-    private static Region continuation(BufferedImage image, Anchor next) {
+    // Scan in reading order even if a column has no question number. Never cross
+    // the question/solution split, a blank column, or the next numbered item.
+    private static List<Region> continuations(PDDocument doc, PDFRenderer renderer, BufferedImage first,
+                                              Anchor anchor, Anchor next, int finalPage) throws IOException {
+        var tails=new ArrayList<Region>();
+        int start=(anchor.page-1)*2+anchor.column()+1;
+        int end=next==null ? finalPage*2-1 : (next.page-1)*2+next.column();
+        BufferedImage image=first;
+        int page=anchor.page;
+        try {
+            for (int slot=start;slot<=end && tails.size()<5;slot++) {
+                if (slot/2+1!=page) {
+                    page=slot/2+1;
+                    var box=doc.getPage(page-1).getCropBox();
+                    if (box.getHeight()<100 || box.getWidth()<100 || box.getWidth()>box.getHeight()) break;
+                    if (image!=first) image.flush();
+                    image=renderer.renderImage(page-1,1200f/box.getHeight());
+                }
+                double limit=next!=null && slot==end ? next.baseline-next.size*1.18 : bodyEdge(image,false);
+                var tail=continuation(image,page,slot%2,limit);
+                if (tail==null) break;
+                tails.add(tail);
+            }
+        } finally { if (image!=first) image.flush(); }
+        return List.copyOf(tails);
+    }
+
+    // Some long solutions start only in the left column throughout the document.
+    private static boolean divided(BufferedImage image) {
         int w=image.getWidth(), h=image.getHeight();
-        double x=next.x-.005, right=next.column()==0 ? .497 : .929;
-        if (x<0 || right-x<.28) return null;
+        for (int x=(int)(.49*w);x<.51*w;x++) {
+            int ink=0;
+            for(int y=h/5;y<h*.89;y++) if ((image.getRGB(x,y)&255)<205) ink++;
+            if (ink>.62*h) return true;
+        }
+        return false;
+    }
+
+    // Locate the inner edge of the full-width frame, ignoring short rules inside a column.
+    // With no frame, leave a small search band beyond the old cutoff for ascenders/descenders.
+    private static double bodyEdge(BufferedImage image, boolean top) {
+        int w=image.getWidth(), h=image.getHeight();
+        int direction=top ? -1 : 1;
+        int first=(int)(h*(top ? .19 : .89)), last=(int)(h*(top ? .12 : .945));
+        for (int y=first; y!=last; y+=direction) {
+            int ink=0;
+            for (int x=0;x<w;x++) if ((image.getRGB(x,y)&255)<205) ink++;
+            if (ink>=w*.76) return (top ? y+2 : y-1)/(double)h;
+        }
+        return top ? .16 : .924;
+    }
+
+    private static Region continuation(BufferedImage image, int page, int column, double limitY) {
+        int w=image.getWidth(), h=image.getHeight();
+        double x=column==0 ? .073 : .518, right=column==0 ? .497 : .929;
         int left=(int)(x*w), end=(int)(right*w);
-        int top=(int)(.174*h), bottom=(int)((next.baseline-next.size*1.18)*h);
+        int start=(int)Math.round(bodyEdge(image,true)*h);
+        int limit=(int)Math.ceil(limitY*h)-1;
+        int top=start, bottom=limit;
         while (top<bottom && blank(image,top,left,end)) top++;
         while (bottom>top && blank(image,bottom,left,end)) bottom--;
-        if (bottom-top<.012*h) return null;
-        return new Region(next.page,x,(top-4d)/h,right-x,(bottom-top+8d)/h);
+        if (bottom-top<.004*h) return null;
+        int from=Math.max(start,top-4), until=Math.min(limit,bottom+5);
+        return new Region(page,x,from/(double)h,right-x,(until-from)/(double)h);
     }
 
     private static Area crop(BufferedImage image, Anchor a, double limit, boolean two, boolean confident) {
@@ -161,12 +215,20 @@ public class NotebookLayout {
         double right = two && a.column()==0 ? .497 : Math.min(.977,a.x+(two ? .406 : .858));
         if (limit-top<.04 || right-x<.27) return null;
         int w=image.getWidth(), h=image.getHeight();
-        int y=(int)(limit*h), last=y;
+        int y=(int)Math.ceil(limit*h)-1, last=y;
         while (last>top*h && blank(image,last,(int)(x*w),(int)(right*w))) last--;
         if ((double)last/h-top<.031) return null;
         double bottom=Math.min(limit,(last+5d)/h);
-        var bounds=new Region(a.page,x,top,right-x,bottom-top);
         var mask=new Region(a.page,a.x-.0025,top+.0005,a.end-a.x+.005,a.size*1.12);
+        // A fraction can rise above the question number. Move only the crop,
+        // keeping the original number mask anchored to the PDF glyphs.
+        int row=(int)(top*h), left=(int)(x*w), end=(int)(right*w);
+        if (!blank(image,row,left,end) || !blank(image,row+1,left,end)) {
+            int floor=(int)Math.ceil(Math.max(top-a.size,bodyEdge(image,true))*h);
+            while (row>floor && (!blank(image,row,left,end) || !blank(image,row-1,left,end))) row--;
+            top=Math.min(top,Math.max(floor,row-1)/(double)h);
+        }
+        var bounds=new Region(a.page,x,top,right-x,bottom-top);
         // Never auto-accept a crop that touches the following line or cuts through ink.
         boolean clear = y-last>=5 && a.size*1.12<=.06 && mask.width()<=bounds.width()*.25
                 && blank(image,(int)(top*h),(int)(x*w),(int)(right*w));

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import type { Area } from './notebookAreas'
 import type { PdfRegion } from '@/api/examPdf'
 
 const props = defineProps<{
@@ -10,7 +11,7 @@ const props = defineProps<{
   suggested?: PdfRegion
   suggestedNumber?: PdfRegion
   continuations?: PdfRegion[]
-  recommended?: PdfRegion[]
+  recommended?: Area
 }>()
 const emit = defineEmits<{
   confirm: [clip: { source: string; bounds: PdfRegion; printedNumber: PdfRegion; continuations?: PdfRegion[]; reviewed: true }]
@@ -28,13 +29,18 @@ function select(i:number) {
   const p=current.value?.page
   if (p && p!==props.page) emit('navigate',p)
 }
+const modified = ref(false)
 function useRecommendation() {
-  if (!props.recommended?.length) return
-  parts.value=[...props.recommended]
+  if (!props.recommended || modified.value) return
+  const oldCount=parts.value.length
+  bounds.value={...props.recommended.bounds}
+  parts.value=[...(props.recommended.continuations ?? [])]
+  modified.value=true
   invalidate()
-  select(1)
+  select(parts.value.length>oldCount ? oldCount+1 : 0)
 }
 function removePart() {
+  if (current.value) modified.value=true
   parts.value.splice(index.value-1,1)
   invalidate()
   select(0)
@@ -56,6 +62,7 @@ function cancel() {
 }
 function reset() {
   cancel()
+  modified.value=false
   bounds.value = props.suggested ? { ...props.suggested } : undefined
   parts.value = [...(props.continuations ?? [])]
   index.value=0
@@ -91,6 +98,7 @@ function finish(e: PointerEvent) {
   const r = draft.value
   cancel()
   if (!r || r.width < .002 || r.height < .002) return
+  modified.value=true
   if (index.value) {
     parts.value[index.value-1]=r
   } else if (mode.value === 'bounds') {
@@ -123,15 +131,15 @@ function style(r: PdfRegion) {
     <div class="actions">
       <button type="button" :aria-pressed="index===0" @click="select(0)">첫 영역 {{ bounds ? '· '+bounds.page+'쪽' : '' }}</button>
       <button v-for="(part,i) in parts" :key="i" type="button" :aria-pressed="index===i+1" @click="select(i+1)">영역 {{ i+2 }} · {{ part.page }}쪽</button>
-      <button v-if="recommended?.length && !parts.length && !index" type="button" @click="useRecommendation">추천 영역 이어 붙이기</button>
+      <button v-if="recommended && !modified && !index" type="button" @click="useRecommendation">{{ (recommended.continuations?.length ?? 0)>parts.length ? '추천 영역 이어 붙이기' : '상하단 보정 적용' }}</button>
       <button type="button" :disabled="!valid || parts.length>=5" @click="select(parts.length+1); invalidate()">+ 영역 추가</button>
+      <button type="button" @click="reset">초기화</button>
       <button v-if="index" type="button" @click="removePart">{{ current ? '이 영역 삭제' : '추가 취소' }}</button>
     </div>
     <small v-if="index">다음 단이나 페이지에서 이어지는 부분만 드래그하세요. 추가한 순서대로 아래에 붙습니다.</small>
     <div v-else class="actions">
       <button type="button" :aria-pressed="mode === 'bounds'" @click="mode = 'bounds'">① {{ sideName }} 영역</button>
       <button type="button" :disabled="!bounds" :aria-pressed="mode === 'mask'" @click="mode = 'mask'">② 번호 가리기</button>
-      <button type="button" @click="reset">초기화</button>
     </div>
     <small v-if="!index && bounds && mask">내용이 잘리지 않고 번호만 가려지면 그대로 확인하세요. 수정하려면 위에서 영역을 선택한 뒤 다시 드래그하세요.</small>
     <small v-else-if="!index">{{ mode === 'bounds' ? sideName + ' 전체를 원래 번호까지 포함해 드래그하세요.' : '왼쪽 위 원래 번호만 드래그하세요. 수식과 배점은 남겨 주세요.' }}</small>

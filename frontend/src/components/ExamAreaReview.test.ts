@@ -1,5 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { extendArea } from './notebookAreas'
 import Whole from './ExamAreaReview.vue'
 import Clip from './NotebookPdfClip.vue'
 import Review from './PdfNotebookReview.vue'
@@ -28,6 +29,21 @@ function setup() {
   return mount(Whole,{props:{testId:9},global:{stubs:{'el-dialog':{template:'<div><slot/></div>'}}}})
 }
 describe('whole PDF review',()=>{
+  it('only expands matching edges and keeps the confirmed mask and manual crops intact',()=>{
+    const saved={...area(2),bounds:{...area(2).bounds,height:.81},
+      continuations:[{...area(2).bounds,x:.52,y:.17,height:.25}]}
+    const found={...saved,bounds:{...saved.bounds,y:.097,height:.82},
+      continuations:[{...saved.continuations[0]!,y:.162,height:.258},area(3).bounds]}
+    const updated=extendArea(saved,found)!
+    expect(updated.bounds.y).toBeCloseTo(.097)
+    expect(updated.bounds.height).toBeCloseTo(.82)
+    expect(updated.printedNumber).toEqual(saved.printedNumber)
+    expect(updated.continuations).toEqual(found.continuations)
+    expect(saved.continuations[0]!.y).toBe(.17)
+    expect(extendArea(updated,found)).toBeUndefined()
+    expect(extendArea({...saved,bounds:area(2).bounds},found)).toBeUndefined()
+    expect(extendArea({...saved,continuations:[area(3).bounds]},found)).toBeUndefined()
+  })
   it('previews the entire exam without grades, groups pages, and saves every confirmed pair once',async()=>{
     const w=setup()
     await flushPromises()
