@@ -48,6 +48,8 @@ class NotebookPdfTest {
             var images=NotebookPdf.renderPair(doc,2,pair,1);
             var img=ImageIO.read(new ByteArrayInputStream(images.question()));
             assertEquals(2700,img.getHeight());
+            assertEquals(90000d/2600,images.solutionUnitsPerPixel(),0.01);
+            assertEquals(images.solutionUnitsPerPixel(),images.withLayout("title",List.of()).solutionUnitsPerPixel());
             assertEquals(java.awt.Color.BLUE.getRGB(),img.getRGB(images.questionMargin()+10,2500));
             assertEquals(java.awt.Color.WHITE.getRGB(),img.getRGB(4,2500));
             assertTrue(ImageIO.read(new ByteArrayInputStream(images.solution())).getHeight()>1000);
