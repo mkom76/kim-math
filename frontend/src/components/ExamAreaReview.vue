@@ -3,10 +3,10 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import client from '@/api/client'
 import type { PdfRegion } from '@/api/examPdf'
 import NotebookPdfClip from './NotebookPdfClip.vue'
-import { cacheKey, validArea, type Clip, type Form, type Item, type Area, type Side } from './notebookAreas'
+import { cacheKey, extendArea, validArea, type Clip, type Form, type Item, type Area, type Side } from './notebookAreas'
 
 type Sheet = { suggestions?: Record<Side, Record<string,Area>>; form: Form; revision: string | null; layout: Record<Side, Record<string,Area>> }
-type Cell = { side: Side; item: Item; area?: Area; ready: boolean; thumb?: string[]; failed?: boolean }
+type Cell = { detected?: Area; side: Side; item: Item; area?: Area; ready: boolean; thumb?: string[]; failed?: boolean }
 type Row = { item: Item; question: Cell; solution: Cell }
 const props = defineProps<{testId: number}>()
 const emit = defineEmits<{saved:[]}>()
@@ -18,6 +18,7 @@ const saving = ref(false)
 const loading = ref(false)
 const edited = ref(false)
 const pendingOnly = ref(false)
+const recommendedOnly = ref(false)
 const active = ref<Cell>()
 const page = ref(1)
 const image = ref('')
@@ -26,7 +27,7 @@ const sides = ['question','solution'] as const
 const labels = { question:'문제', solution:'해설' }
 const pending = (row:Row) => sides.some(side=>!row[side].ready || !row[side].thumb)
 const remaining = computed(()=>rows.value.filter(pending).length)
-const visible = computed(()=>pendingOnly.value ? rows.value.filter(pending) : rows.value)
+const visible = computed(()=>recommendedOnly.value ? recommendedRows.value : pendingOnly.value ? rows.value.filter(pending) : rows.value)
 const pages = computed(()=> {
   const form = sheet.value?.form
   return form ? Array.from({length:form.pages},(_,i)=>i+1)
@@ -49,7 +50,8 @@ function cell(data: Sheet, item: Item, side: Side): Cell {
   }
   if (!area || !validArea(area,data.form,side)) return {item,side,ready:false}
   const aligned=side==='solution'||item.regions[0]?.page===area.bounds.page
-  return {item,side,area,ready:!!data.revision || saved || (area.confident && aligned && item.regions.length===1)}
+  const detected=data.suggestions?.[side]?.[item.source] ?? data.layout[side]?.[item.source]
+  return {item,side,area,detected,ready:!!data.revision || saved || (area.confident && aligned && item.regions.length===1)}
 }
 async function fetchPage(p:number) {
   const {data}=await client.get<Blob>(base+'/'+sheet.value!.form.id+'/'+p,{responseType:'blob'})
@@ -103,6 +105,7 @@ async function load() {
   sheet.value=undefined
   rows.value=[]
   pendingOnly.value=false
+  recommendedOnly.value=false
   edited.value=false
   try {
     const {data}=await client.get<Sheet>(base+'/areas')
@@ -118,11 +121,11 @@ function fallback(c:Cell):PdfRegion|undefined {
   return c.area?.bounds ?? (c.side==='question'?c.item.regions[0]:undefined)
 }
 function suggestion(c:Cell) {
-  if (!c.area || c.area.continuations?.length) return
-  const found=sheet.value?.suggestions?.[c.side]?.[c.item.source]
-  if (found?.bounds.page===c.area.bounds.page && found.continuations?.length &&
-      validArea(found,sheet.value!.form,c.side)) return found.continuations
+  if (!c.area || !c.detected || !sheet.value || !validArea(c.detected,sheet.value.form,c.side)) return
+  const extended=extendArea(c.area,c.detected)
+  if (extended && validArea(extended,sheet.value.form,c.side)) return extended
 }
+const recommendedRows=computed(()=>rows.value.filter(row=>sides.some(side=>suggestion(row[side]))))
 function open(c:Cell) {
   active.value=c
   page.value=fallback(c)?.page ?? pages.value[0] ?? 1
@@ -192,7 +195,9 @@ void load()
         <p>{{ sheet.revision ? '서버 확정본' : '첫 검수' }} · 전체 {{ rows.length }}문항 · {{ loading ? '미리보기 준비 중' : '확인 필요 '+remaining+'문항' }}
           {{ edited ? ' · 저장 전 변경 있음' : '' }}</p>
       </div>
-      <button :aria-pressed="pendingOnly" :disabled="loading || saving" @click="pendingOnly=!pendingOnly">{{ pendingOnly?'전체 보기':'확인 필요만' }}</button>
+      <button :aria-pressed="pendingOnly" :disabled="loading || saving" @click="recommendedOnly=false; pendingOnly=!pendingOnly">{{ pendingOnly?'전체 보기':'확인 필요만' }}</button>
+      <button v-if="recommendedRows.length || recommendedOnly" :aria-pressed="recommendedOnly" :disabled="loading || saving"
+        @click="pendingOnly=false; recommendedOnly=!recommendedOnly">{{ recommendedOnly?'전체 보기':'보정 추천만 ('+recommendedRows.length+')' }}</button>
       <button class="primary" :disabled="loading || saving || !!active || !!remaining || !rows.length || (!!sheet.revision && !edited)" @click="save">
         {{ saving?'저장 중…':'전체 확정 및 서버 저장' }}
       </button>
@@ -202,7 +207,7 @@ void load()
     <template v-if="sheet">
       <p>번호를 가린 결과입니다. 이미지를 누르면 원본을 확대하고 영역을 수정할 수 있습니다. 정상 문항은 한 번에 확정되며 저장한 영역은 모든 학생과 다른 PC에서도 사용됩니다.</p>
       <div class="list">
-        <p v-if="!visible.length && !loading">확인할 문항이 없습니다. 전체 확정 및 서버 저장을 눌러 주세요.</p>
+        <p v-if="!visible.length && !loading">{{ remaining ? '다른 확인 필요 문항이 있습니다. 전체 보기를 눌러 주세요.' : '확인할 문항이 없습니다. 전체 확정 및 서버 저장을 눌러 주세요.' }}</p>
         <article v-for="row in visible" :key="row.item.questionId">
           <div class="row-title">
             <strong>{{ row.item.source }}번</strong>
@@ -211,7 +216,7 @@ void load()
           </div>
           <button v-for="side in sides" :key="side" class="tile" :disabled="saving || loading" @click="open(row[side])">
             <b>{{ labels[side] }} {{ row[side].area ? row[side].area!.bounds.page+'쪽':'' }}
-              <span v-if="suggestion(row[side])" class="warn">이어지는 영역 추천</span>
+              <span v-if="suggestion(row[side])" class="warn">상하단·연결 보정 추천</span>
               <span v-if="!row[side].ready" class="warn">확인 필요</span>
             </b>
             <template v-if="row[side].thumb">
