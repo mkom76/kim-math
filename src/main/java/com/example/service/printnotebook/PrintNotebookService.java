@@ -74,17 +74,18 @@ public class PrintNotebookService {
     public JobView create(Long testId,CreateRequest request){
         var t=teacherTest(testId);
         if(request==null||request.requestKey()==null||!request.requestKey().matches("[a-f0-9-]{36}")||request.students()==null||request.students().isEmpty()||request.students().size()>100)throw error(HttpStatus.BAD_REQUEST,"제작 대상 오류");
+        // Preserve the existing test-first order used by OMR writes (including their student FK locks).
+        tests.findByIdForQuestionWrite(testId).orElseThrow();
         Set<Long> active=new HashSet<>();testService.getSubmissionRoster(testId).forEach(r->active.add(r.getStudentId()));
         Set<Long> selectedIds=new TreeSet<>();
         for(var choice:request.students()) {
             if(choice==null||choice.studentId()==null||!selectedIds.add(choice.studentId())||!active.contains(choice.studentId()))throw error(HttpStatus.BAD_REQUEST,"제작 대상 학생이 일치하지 않습니다.");
         }
-        // Same student-first lock order as erasure: a stale roster must never recreate a purged snapshot.
+        // Erasure uses these same student rows: a stale roster must never recreate a purged snapshot.
         for(Long id:selectedIds) {
             var student=students.findLockedById(id).orElseThrow(()->error(HttpStatus.CONFLICT,"학생 정보가 변경되었습니다. 대상을 다시 선택해주세요."));
             if(student.getAcademy()==null||!t.getAcademy().getId().equals(student.getAcademy().getId()))throw error(HttpStatus.FORBIDDEN,"다른 학원의 학생입니다.");
         }
-        tests.findByIdForQuestionWrite(testId).orElseThrow(); // serializes duplicate clicks per test
         var old=jobs.findByTestIdAndRequestKey(testId,request.requestKey());if(old.isPresent())return view(old.get());
         if(jobs.findTop50ByTestIdOrderByCreatedAtDesc(testId).stream().filter(j->!expired(j)&&Set.of("QUEUED","RUNNING").contains(j.status)).count()>=5)throw error(HttpStatus.CONFLICT,"진행 중인 제작이 많습니다.");
         if(request.pdf()!=null) return enqueue(t,request,pdfLink.prepare(t,request));

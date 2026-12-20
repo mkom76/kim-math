@@ -3,6 +3,7 @@ package com.example.controller;
 import com.example.config.security.TenantContext;
 import com.example.entity.*;
 import com.example.repository.PrintNotebookJobRepository;
+import com.example.repository.TestRepository;
 import com.example.service.printnotebook.PrintFiles;
 import com.example.service.printnotebook.PrintNotebookFileDeletionService;
 import com.example.service.printnotebook.PrintNotebookService;
@@ -99,6 +100,7 @@ class StudentPrintNotebookPrivacyIntegrationTest {
     @MockitoSpyBean private PrintFiles files;
     @MockitoSpyBean private PrintNotebookFileDeletionService deletions;
     @MockitoSpyBean private PrintNotebookJobRepository jobs;
+    @MockitoSpyBean private TestRepository tests;
     @PersistenceContext private EntityManager em;
 
     private TransactionTemplate tx;
@@ -117,7 +119,7 @@ class StudentPrintNotebookPrivacyIntegrationTest {
     @AfterEach
     void tearDown() throws IOException {
         TenantContext.clear();
-        reset(files, deletions, jobs);
+        reset(files, deletions, jobs, tests);
         for (Fixture f : fixtures) {
             tx.executeWithoutResult(ignored -> {
                 jdbc.update("DELETE FROM print_notebook_file_deletions WHERE academy_id = ?", f.academyId());
@@ -600,6 +602,78 @@ class StudentPrintNotebookPrivacyIntegrationTest {
                 commitUpload.countDown();
             }
         }
+    }
+
+    @Test
+    void creation_waits_for_the_test_before_taking_student_locks_so_omr_writes_keep_the_same_order() throws Exception {
+        worker();
+        String createBody = mapper.writeValueAsString(new PrintTypes.CreateRequest(UUID.randomUUID().toString(),
+                List.of(new PrintTypes.StudentChoice(fixture.studentId(), "sample", VERSION))));
+        CountDownLatch testLocked = new CountDownLatch(1);
+        CountDownLatch creatorAtTestLock = new CountDownLatch(1);
+        CountDownLatch releaseTest = new CountDownLatch(1);
+        var testRepositoryDelegate = mockingDetails(tests).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(invocation -> {
+            creatorAtTestLock.countDown();
+            return testRepositoryDelegate.answer(invocation);
+        }).when(tests).findByIdForQuestionWrite(fixture.testId());
+
+        try (var executor = Executors.newFixedThreadPool(3)) {
+            var existingTestWrite = executor.submit(() -> tx.execute(ignored -> {
+                jdbc.queryForObject("SELECT id FROM tests WHERE id = ? FOR UPDATE", Long.class, fixture.testId());
+                testLocked.countDown();
+                try {
+                    assertThat(releaseTest.await(10, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(exception);
+                }
+                return null;
+            }));
+            try {
+                assertThat(testLocked.await(5, TimeUnit.SECONDS)).isTrue();
+                var creation = executor.submit(() -> mvc.perform(post("/api/tests/{id}/print-notebooks", fixture.testId())
+                        .with(csrf()).session(admin(fixture)).contentType("application/json").content(createBody))
+                        .andReturn());
+                assertThat(creatorAtTestLock.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThrows(TimeoutException.class, () -> creation.get(300, TimeUnit.MILLISECONDS));
+
+                // A student-first creator would retain this lock while waiting for the test and block the probe.
+                var studentProbe = executor.submit(() -> tx.execute(ignored -> jdbc.queryForObject(
+                        "SELECT id FROM students WHERE id = ? FOR UPDATE", Long.class, fixture.studentId())));
+                assertThat(studentProbe.get(1, TimeUnit.SECONDS)).isEqualTo(fixture.studentId());
+                assertThat(creation.isDone()).isFalse();
+                releaseTest.countDown();
+                existingTestWrite.get(10, TimeUnit.SECONDS);
+                var response = creation.get(10, TimeUnit.SECONDS).getResponse();
+
+                assertThat(response.getStatus()).isEqualTo(200);
+                JsonNode result = mapper.readTree(response.getContentAsString());
+                assertThat(result.path("status").asText()).isEqualTo("QUEUED");
+                JsonNode payload = mapper.readTree(jdbc.queryForObject("SELECT payload FROM print_notebook_jobs WHERE id = ?",
+                        String.class, result.path("id").asText()));
+                assertThat(payload.path("students").size()).isEqualTo(1);
+                assertThat(payload.path("students").get(0).path("student_id").asText())
+                        .isEqualTo(fixture.studentId().toString());
+                assertThat(payload.path("students").get(0).path("questions").get(0).path("score").asDouble())
+                        .isEqualTo(2d);
+            } finally {
+                releaseTest.countDown();
+            }
+        }
+    }
+
+    private PrintTypes.Registration worker() {
+        TenantContext.set(fixture.teacherId(), fixture.academyId(), TeacherAcademyRole.ACADEMY_ADMIN);
+        PrintTypes.Registration worker;
+        try {
+            worker = notebooks.register(fixture.testId(), "잠금순서 검증 PC");
+        } finally {
+            TenantContext.clear();
+        }
+        notebooks.advertise(worker.token(), List.of(new PrintTypes.Material("sample", VERSION,
+                fixture.testId(), "자료", java.util.Set.of(1))));
+        return worker;
     }
 
     private Fixture createFixture() {
