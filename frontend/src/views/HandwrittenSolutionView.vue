@@ -57,13 +57,25 @@ const verification = ref<NotebookVerification | null>(null)
 const resultImage = ref(''),
   resultSolution = ref<NotebookSolution | null>(null),
   resultMessage = ref('')
-const sampleQuestion = '유리함수 f(x)=(2x+1)/(x−1)의 그래프를 그리고, 두 점근선의 교점을 구하시오.'
+const composedImage = ref('')
+const directComposition = ref(false)
+const compositionState = ref<'idle' | 'preparing' | 'ready' | 'fallback'>('idle')
+const useComposedImage = ref(true)
+const compositionMissingGlyphs = ref<string[]>([])
+let compositionEpoch = 0
+let cancelComposition = () => {}
+const showingComposed = computed(
+  () => !sampleVisible.value && useComposedImage.value && !!composedImage.value,
+)
+const sampleQuestion = '모든 실수 x에 대해 −x⁴−2x³ ≤ (2/3)x³+a가 성립할 때, 정수 a의 최솟값을 구하시오.'
 const backPath = computed(() => (auth.role === 'STUDENT' ? '/student/more' : '/students'))
 const photoStyle = computed(() => ({
   transform: `rotate(${rotation.value}deg)`,
   maxWidth: rotation.value % 180 ? '55%' : '100%',
 }))
-const displayedImage = computed(() => (sampleVisible.value ? sampleUrl : resultImage.value))
+const displayedImage = computed(() =>
+  sampleVisible.value ? sampleUrl : showingComposed.value ? composedImage.value : resultImage.value,
+)
 const phases: Record<string, string> = {
   QUEUED: '작업 대기',
   READING: '문제 읽기',
@@ -115,7 +127,68 @@ function removeJob(id: string) {
   liveJobs.delete(id)
   void remove(id).catch(() => undefined)
 }
+async function prepareComposition(job: NotebookJob, requestEpoch: number) {
+  if (job.renderMode === 'SERVER_IMAGE') return false
+  const direct = job.renderMode === 'CLIENT_HANDWRITING'
+  const mathPassed = job.verification?.stage === 'MATH' && job.verification.verdict === 'PASSED'
+  if (
+    job.state !== 'SUCCEEDED' ||
+    !job.solution ||
+    (direct ? !mathPassed : !job.verified || !job.imageAvailable)
+  )
+    return false
+  cancelComposition()
+  const version = ++compositionEpoch
+  compositionState.value = 'preparing'
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const result = await Promise.race([
+      import('@/lib/handwritingComposer').then((module) =>
+        module.composeNotebookSolution(job.solution!),
+      ),
+      new Promise<{ ok: false }>((resolve) => {
+        cancelComposition = () => {
+          clearTimeout(timer)
+          resolve({ ok: false })
+        }
+        timer = setTimeout(() => resolve({ ok: false }), 8000)
+      }),
+    ])
+    if (
+      disposed ||
+      requestEpoch !== epoch ||
+      version !== compositionEpoch ||
+      (direct ? !resultSolution.value : !resultImage.value) ||
+      Date.parse(job.expiresAt) <= Date.now()
+    )
+      return
+    if (result.ok) {
+      composedImage.value = URL.createObjectURL(result.blob)
+      compositionMissingGlyphs.value = []
+      compositionState.value = 'ready'
+      return true
+    } else {
+      compositionMissingGlyphs.value = 'missingGlyphs' in result ? result.missingGlyphs || [] : []
+      compositionState.value = 'fallback'
+    }
+  } catch {
+    if (!disposed && requestEpoch === epoch && version === compositionEpoch)
+      compositionState.value = 'fallback'
+  } finally {
+    clearTimeout(timer)
+    if (version === compositionEpoch) cancelComposition = () => {}
+  }
+  return false
+}
 function clearResult() {
+  cancelComposition()
+  compositionEpoch++
+  if (composedImage.value) URL.revokeObjectURL(composedImage.value)
+  composedImage.value = ''
+  directComposition.value = false
+  compositionState.value = 'idle'
+  useComposedImage.value = true
+  compositionMissingGlyphs.value = []
   if (resultImage.value) URL.revokeObjectURL(resultImage.value)
   resultImage.value = ''
   resultSolution.value = null
@@ -126,6 +199,9 @@ function clearResult() {
   clearTimeout(expiryTimer)
 }
 function cancel() {
+  cancelComposition()
+  compositionEpoch++
+  if (directComposition.value) clearResult()
   epoch++
   controller?.abort()
   controller = null
@@ -309,13 +385,31 @@ async function generatePhoto() {
     resultMode.value = 'live'
     resultSolution.value = job.solution
     resultMessage.value = job.message
-    if (job.imageAvailable && job.verified) {
+    if (job.renderMode === 'CLIENT_HANDWRITING') {
+      if (
+        job.state !== 'SUCCEEDED' ||
+        job.verification?.stage !== 'MATH' ||
+        job.verification.verdict !== 'PASSED' ||
+        !job.solution
+      ) {
+        resultSolution.value = null
+        error.value = '풀이의 수학 검증 결과를 확인하지 못했어요.'
+        tab.value = 'text'
+      } else {
+        directComposition.value = true
+        busy.value = '손글씨 조합 중'
+        const rendered = await prepareComposition(job, n)
+        if (n !== epoch) return
+        tab.value = rendered ? 'image' : 'text'
+      }
+    } else if (job.imageAvailable && job.verified) {
       const blob = await (
         production ? solutionNotebookAPI.liveImage : solutionNotebookAPI.photoImage
       )(job.id)
       if (n !== epoch) return
       if (blob.type !== 'image/png') throw new Error('이미지 형식을 확인하지 못했어요.')
       resultImage.value = URL.createObjectURL(blob)
+      if (job.renderMode !== 'SERVER_IMAGE') void prepareComposition(job, n)
       tab.value = 'image'
     } else {
       error.value = job.message
@@ -400,11 +494,29 @@ async function generate() {
     if (n !== epoch) return
     resultSolution.value = job.solution
     resultMessage.value = job.message
-    if (job.imageAvailable && job.verified) {
+    if (job.renderMode === 'CLIENT_HANDWRITING') {
+      if (
+        job.state !== 'SUCCEEDED' ||
+        job.verification?.stage !== 'MATH' ||
+        job.verification.verdict !== 'PASSED' ||
+        !job.solution
+      ) {
+        resultSolution.value = null
+        error.value = '풀이의 수학 검증 결과를 확인하지 못했어요.'
+        tab.value = 'text'
+      } else {
+        directComposition.value = true
+        busy.value = '손글씨 조합 중'
+        const rendered = await prepareComposition(job, n)
+        if (n !== epoch) return
+        tab.value = rendered ? 'image' : 'text'
+      }
+    } else if (job.imageAvailable && job.verified) {
       const blob = await solutionNotebookAPI.image(job.id)
       if (n !== epoch) return
       if (blob.type !== 'image/png') throw new Error('이미지 형식을 확인하지 못했어요.')
       resultImage.value = URL.createObjectURL(blob)
+      if (job.renderMode !== 'SERVER_IMAGE') void prepareComposition(job, n)
       tab.value = 'image'
     } else {
       error.value = job.message
@@ -531,7 +643,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div v-else-if="sampleVisible" class="sample-problem">
-            <small>예제 · 유리함수</small>
+            <small>예제 · 부등식</small>
             <p>{{ sampleQuestion }}</p>
             <button type="button" @click="reset">
               내 문제로 바꾸기<el-icon><ArrowRight /></el-icon>
@@ -579,11 +691,17 @@ onBeforeUnmount(() => {
             }}
           </p>
           <div v-if="serviceConfig?.enabled" class="question-quota">
-            <strong>하루 최대 {{ serviceConfig.dailyLimit }}번 질문할 수 있어요.</strong>
-            <p>질문 횟수는 매일 밤 12시(한국 시간)에 초기화돼요.</p>
-            <p v-if="serviceConfig.ready || dailyLimitReached">
-              오늘 남은 질문 {{ serviceConfig.remainingToday }} / {{ serviceConfig.dailyLimit }}회
-            </p>
+            <template v-if="serviceConfig.personalDailyLimitExempt">
+              <strong>수희쌤 계정은 하루 질문 횟수 제한 없이 이용할 수 있어요.</strong>
+              <p>서비스 전체 이용 한도에 도달하면 잠시 이용이 제한될 수 있어요.</p>
+            </template>
+            <template v-else>
+              <strong>하루 최대 {{ serviceConfig.dailyLimit }}번 질문할 수 있어요.</strong>
+              <p>질문 횟수는 매일 밤 12시(한국 시간)에 초기화돼요.</p>
+              <p v-if="serviceConfig.ready || dailyLimitReached">
+                오늘 남은 질문 {{ serviceConfig.remainingToday }} / {{ serviceConfig.dailyLimit }}회
+              </p>
+            </template>
           </div>
           <div v-if="dailyLimitReached" class="daily-limit-notice" role="status" aria-live="polite">
             <strong>오늘 질문 {{ serviceConfig?.dailyLimit }}번을 모두 사용했어요.</strong>
@@ -600,15 +718,14 @@ onBeforeUnmount(() => {
             class="confirm-question"
           >
             <input v-model="trialConsent" type="checkbox" :disabled="!!busy" />이름·얼굴·연락처가
-            없는 문제 사진이며, 사진·문제·풀이와 선생님 필체 참고 2개의 OpenAI 전송 안내를
-            확인했어요.
+            없는 문제 사진이며, 문제 사진과 문제·풀이 텍스트의 OpenAI 전송 안내를 확인했어요.
           </label>
           <label
             v-if="photo && !serviceConfig?.enabled && trialConfig.ready"
             class="confirm-question"
           >
             <input v-model="trialConsent" type="checkbox" :disabled="!!busy" />개인정보 없는
-            샘플이며, 사진·풀이·필체 참고 2개의 OpenAI 전송과 예상 $0.08~$0.15 비용을 확인했어요.
+            샘플이며, 문제 사진과 문제·풀이 텍스트의 OpenAI 전송 및 승인된 시험 예산을 확인했어요.
             시험 예산은 $1이며 확정 과금 상한은 아닙니다.
           </label>
           <button
@@ -702,6 +819,48 @@ onBeforeUnmount(() => {
               <el-icon><FullScreen /></el-icon>
             </button>
           </div>
+          <div
+            v-if="!sampleVisible && (resultImage || directComposition)"
+            class="handwriting-style"
+          >
+            <div
+              v-if="compositionState === 'ready' && resultImage"
+              class="handwriting-choices"
+              role="group"
+              aria-label="해설 이미지 종류"
+            >
+              <button
+                type="button"
+                :aria-pressed="useComposedImage"
+                @click="useComposedImage = true"
+              >
+                수희쌤 필체
+              </button>
+              <button
+                type="button"
+                :aria-pressed="!useComposedImage"
+                @click="useComposedImage = false"
+              >
+                AI 이미지
+              </button>
+            </div>
+            <p v-if="showingComposed" class="composition-notice">
+              일반 글꼴 없이 선생님 필기와 수학 기호로 조합했어요.
+              <template v-if="resultImage">AI 이미지와 비교할 수 있어요.</template>
+            </p>
+            <p v-else-if="compositionState === 'preparing'" role="status">
+              수희쌤 필체를 적용하고 있어요.
+            </p>
+            <p v-else-if="compositionState === 'fallback'">
+              {{
+                compositionMissingGlyphs.length
+                  ? '선생님 필기 자료가 더 필요한 글자가 있어 풀이 텍스트를 먼저 보여드려요.'
+                  : directComposition
+                  ? '이 수식은 이미지로 옮기기 어려워 검증된 풀이 텍스트로 보여드려요.'
+                  : '이 풀이는 기존 AI 이미지로 보여드려요.'
+              }}
+            </p>
+          </div>
           <p v-if="sampleVisible" class="sample-disclaimer">
             아래 예제의 사전 제작 해설입니다. 새로 올린 사진을 분석한 결과가 아니에요.
           </p>
@@ -741,15 +900,15 @@ onBeforeUnmount(() => {
               </div></template
             >
             <template v-else-if="sampleVisible"
-              ><small>샘플 문제 · 유리함수</small>
-              <h3>그래프를 읽기 쉬운 꼴로!</h3>
-              <p><b>①</b>분자를 2(x−1)+3으로 바꿔요.</p>
-              <p><b>②</b>f(x)=2+3/(x−1)로 정리해요.</p>
+              ><small>샘플 문제 · 부등식</small>
+              <h3>필요한 조건부터 충분한지 확인까지</h3>
+              <p><b>①</b>식을 정리하면 0 ≤ x⁴+(8/3)x³+a예요. x=−2를 대입하면 a ≥ 16/3이 필요해요.</p>
+              <p><b>②</b>3x²−4x+4=3(x−2/3)²+8/3 > 0이므로 항상 양수예요.</p>
               <p>
-                <b>③</b>점근선은 x=1, y=2예요.<br />그래프의 두 절편은 (−1/2, 0), (0, −1)이에요.
+                <b>③</b>x⁴+(8/3)x³+a=(1/3)(x+2)²(3x²−4x+4)+a−16/3이므로 a ≥ 16/3이면 충분해요.
               </p>
               <div class="sample-answer">
-                ∴ 두 점근선의 교점은 <strong>(1, 2)</strong>
+                ∴ 정수 a의 최솟값은 <strong>6</strong>
               </div></template
             >
             <div v-else class="empty-text">
@@ -766,9 +925,11 @@ onBeforeUnmount(() => {
             <img
               :src="displayedImage"
               :alt="
-                resultMode === 'live'
-                  ? '문제 사진에서 생성한 AI 손글씨 해설'
-                  : '유리함수의 점근선과 그래프를 설명하는 사전 제작 손글씨 해설'
+                showingComposed
+                  ? '풀이 텍스트를 수희쌤 필체로 조합한 해설'
+                  : resultMode === 'live'
+                    ? '문제 사진에서 생성한 AI 손글씨 해설'
+                    : '정수 a의 최솟값을 구하는 사전 제작 손글씨 해설'
               "
             />
           </button>
@@ -783,17 +944,23 @@ onBeforeUnmount(() => {
           <div class="notebook-result-footer">
             <span>{{
               sampleVisible
-                ? '식 변형·점근선·절편을 사전 확인한 예제'
+                ? '식 변형·필요충분조건·최솟값을 사전 확인한 예제'
                 : resultSolution
                   ? resultMode === 'live'
                     ? 'AI 해설 · 오류가 있을 수 있어요'
                     : '모의 API · 예제용 사전 제작 이미지'
-                  : '별도 모델 훈련 없이 만든 해설 시안'
+                  : '해설 시안'
             }}</span
             ><a
               v-if="displayedImage"
               :href="displayedImage"
-              :download="resultMode === 'live' ? '김수학_AI해설.png' : '김수학_모의해설.png'"
+              :download="
+                showingComposed
+                  ? '김수학_수희쌤필체.png'
+                  : resultMode === 'live'
+                    ? '김수학_AI해설.png'
+                    : '김수학_모의해설.png'
+              "
               ><el-icon><Download /></el-icon>이미지 저장</a
             >
           </div>
@@ -801,10 +968,13 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <p class="notebook-privacy">
-      사진 선택만으로는 외부 전송하지 않습니다. 풀이 받기를 누르면 사진·문제·풀이와 필체 참고 2개를
-      OpenAI로 전송합니다. 사진 안의 개인정보도 포함될 수 있으니 이름·얼굴·연락처를 제외해주세요.
-      서비스는 사진·결과를 학습 기록으로 저장하지 않으며, 임시 결과는 요청 후 약 10분 안에
-      삭제합니다. 취소·화면 종료 시 삭제를 요청합니다. 새로고침하면 진행 상태를 다시 불러올 수
+      사진 선택만으로는 외부 전송하지 않습니다. 풀이 받기를 누르면 문제 사진과 문제·풀이 텍스트를
+      OpenAI로 전송해 판독·수학 검증을 합니다.
+      <template v-if="serviceConfig?.renderMode === 'SERVER_IMAGE'">검증된 풀이와 선생님 필체 참고 자료를 전송해 손글씨 이미지를 생성하고, 생성 이미지도 OpenAI로 전송해 수식을 다시 검토합니다.</template>
+      <template v-else>손글씨 이미지는 이 기기에서 조합합니다.</template>
+      사진 안의 개인정보도 포함될 수 있으니 이름·얼굴·연락처를
+      제외해주세요. 서비스는 사진·결과를 학습 기록으로 저장하지 않으며, 임시 결과는 요청 후 약 10분
+      안에 삭제합니다. 취소·화면 종료 시 삭제를 요청합니다. 새로고침하면 진행 상태를 다시 불러올 수
       없으므로 완성된 이미지는 저장해주세요. 사용 한도 기록은 최근 35일의 계정별 횟수와 이번
       달·지난달의 전체 횟수만 남기도록 다음 이용 요청 시 정리합니다. OpenAI는 API 자료를 기본적으로
       모델 훈련에 사용하지 않지만 악용 감시 기록을 통상 최대 30일 보관할 수 있습니다.

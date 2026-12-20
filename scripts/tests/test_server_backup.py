@@ -100,12 +100,21 @@ elif event == 'docker login':
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.events(), [
             'git pull', 'dump', 'docker login', 'compose pull',
-            'compose up -d', 'docker image',
+            'compose up -d', 'compose exec -T nginx nginx -t',
+            'compose exec -T nginx nginx -s reload', 'docker image',
         ])
         archive, = self.archives()
         self.assertEqual(gzip.decompress(archive.read_bytes()),
                          b'CREATE TABLE example (id INT);\nINSERT INTO example VALUES (42);\n')
         self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
+
+    def test_invalid_nginx_configuration_stops_before_reload_and_image_cleanup(self):
+        result = self.run_backup(deploy=True, failure='compose exec -T nginx nginx -t')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.events()[-1], 'compose exec -T nginx nginx -t')
+        self.assertNotIn('compose exec -T nginx nginx -s reload', self.events())
+        self.assertNotIn('docker image', self.events())
+        self.assertEqual(len(self.archives()), 1)
 
     def test_failed_or_empty_dump_stops_deployment_and_removes_partial_file(self):
         for failure in ('dump', 'empty'):

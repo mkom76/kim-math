@@ -8,14 +8,14 @@ import org.springframework.web.multipart.MultipartFile;
 import static com.example.service.homeworkpdf.ExamPdfTypes.*;
 
 @RestController @RequestMapping("/api/tests") @RequiredArgsConstructor
-@PreAuthorize("hasRole('TEACHER') and !hasRole('ASSISTANT')")
+@PreAuthorize("hasRole('TEACHER')")
 public class ExamPdfController {
     private final ExamPdfService service;
     @GetMapping("/pdf-config") public Config config(){return service.configuration();}
     @PostMapping(value="/pdf-imports",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     public View upload(@RequestParam MultipartFile file,@RequestParam Long classId,@RequestParam String subjectId,
                        @RequestParam String requestKey,@RequestParam boolean consent,@RequestParam String questionPages,@RequestParam String solutionPages) throws java.io.IOException {
-        if(file.getSize()>HomeworkPdfFiles.MAX_BYTES)throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST,"PDF는 8MB 이하로 올려 주세요.");
+        if(file.getSize()>HomeworkPdfFiles.EXAM_MAX_BYTES)throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST,"PDF는 8MB 이하로 올려 주세요.");
         byte[] original=file.getBytes();PdfPageSelection.ExamSelection selection=null;
         try{selection=PdfPageSelection.exam(original,questionPages,solutionPages);return service.start(selection.pdf(),file.getOriginalFilename(),classId,subjectId,requestKey,consent,selection.questionPageCount());}
         finally{java.util.Arrays.fill(original,(byte)0);if(selection!=null)java.util.Arrays.fill(selection.pdf(),(byte)0);}

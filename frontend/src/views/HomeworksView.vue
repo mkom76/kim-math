@@ -94,15 +94,48 @@ watch(() => currentHomework.value.academyId, () => {
   currentHomework.value.classId = undefined
 })
 
+const showArchived = ref(false)
+let requestId = 0
 const fetchHomeworks = async () => {
+  const current = ++requestId
   loading.value = true
   try {
-    const response = await homeworkAPI.getHomeworks({ size: 10000 })
+    const response = await homeworkAPI.getHomeworks({ size: 10000, archived: showArchived.value })
+    if (current !== requestId) return
     homeworks.value = response.data.content || response.data
   } catch (error) {
     ElMessage.error('숙제 목록을 불러오는데 실패했습니다.')
   } finally {
-    loading.value = false
+    if (current === requestId) loading.value = false
+  }
+}
+
+watch(showArchived, () => {
+  currentPage.value = 1
+  homeworks.value = []
+  fetchHomeworks()
+})
+watch(totalItems, total => {
+  currentPage.value = Math.min(currentPage.value, Math.max(1, Math.ceil(total / pageSize.value)))
+})
+
+const setArchived = async (row: Homework) => {
+  if (!row.id) return
+  const hide = !row.archived
+  try {
+    if (hide) {
+      await ElMessageBox.confirm(
+        `‘${row.title}’ 숙제를 기본 목록과 새 수업 배정 목록에서 숨깁니다. 기존 수업, 학생 기록과 PDF는 유지되며 숨긴 숙제에서 다시 표시할 수 있습니다.`,
+        '숙제 숨기기', { confirmButtonText: '숨기기', cancelButtonText: '취소' }
+      )
+    }
+    await homeworkAPI.setArchived(row.id, hide)
+    ElMessage.success(hide ? '숙제를 숨겼습니다.' : '기본 목록에 다시 표시했습니다.')
+    await fetchHomeworks()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error((error as any).response?.data?.message || '표시 상태를 변경하지 못했습니다.')
+    }
   }
 }
 
@@ -167,7 +200,9 @@ const handleDelete = async (homework: Homework) => {
 
   try {
     await ElMessageBox.confirm(
-      `${homework.title} 숙제를 삭제하시겠습니까?`,
+      homework.pdfImportId
+        ? `‘${homework.title}’ 숙제와 문항, 원본 PDF가 영구 삭제됩니다. 삭제하면 복구할 수 없습니다.`
+        : `${homework.title} 숙제를 삭제하시겠습니까?`,
       '삭제 확인',
       {
         confirmButtonText: '삭제',
@@ -180,8 +215,9 @@ const handleDelete = async (homework: Homework) => {
     ElMessage.success('숙제가 삭제되었습니다.')
     fetchHomeworks()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       ElMessage.error((error as any).response?.data?.message || '삭제에 실패했습니다.')
+      if (homework.pdfImportId) await fetchHomeworks()
     }
   }
 }
@@ -208,7 +244,7 @@ onMounted(() => {
           <p style="margin: 8px 0 0; color: #909399">숙제를 생성하고 관리합니다</p>
         </div>
         <div class="homework-actions">
-        <el-button v-if="!authStore.isAssistant" @click="openPdf()" :icon="Upload" size="large">PDF로 숙제 등록</el-button>
+        <el-button @click="openPdf()" :icon="Upload" size="large">PDF로 숙제 등록</el-button>
         <el-button type="primary" @click="openAddDialog" :icon="Plus" size="large">
           숙제 추가
         </el-button>
@@ -218,6 +254,10 @@ onMounted(() => {
 
     <!-- Search and Filters -->
     <el-card shadow="never" style="margin-bottom: 24px">
+      <el-radio-group v-model="showArchived" aria-label="숙제 표시 범위" style="margin-bottom: 14px">
+        <el-radio-button :value="false">기본 목록</el-radio-button>
+        <el-radio-button :value="true">숨긴 숙제</el-radio-button>
+      </el-radio-group>
       <el-row :gutter="16" align="middle">
         <el-col :span="8">
           <el-input
@@ -240,6 +280,7 @@ onMounted(() => {
     <el-card shadow="never">
       <el-table
         :data="tableData"
+        :empty-text="searchQuery ? '검색 결과가 없습니다.' : showArchived ? '숨긴 숙제가 없습니다.' : '등록된 숙제가 없습니다.'"
         v-loading="loading"
         style="width: 100%"
         stripe
@@ -314,9 +355,9 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="관리" width="270" fixed="right">
+        <el-table-column label="관리" width="307">
           <template #default="{ row }">
-            <el-button size="small" type="primary" plain @click="openAssignment(row)">수업 배정</el-button>
+            <el-button v-if="!row.archived" size="small" type="primary" plain @click="openAssignment(row)">수업 배정</el-button>
             <el-tooltip :content="row.pdfImportId ? 'PDF 문항과 유형 보기' : '문제 구성'" placement="top">
               <el-button
                 size="small"
@@ -328,7 +369,7 @@ onMounted(() => {
                 <el-icon><Collection /></el-icon>
               </el-button>
             </el-tooltip>
-            <el-tooltip content="수정" placement="top">
+            <el-tooltip v-if="!row.archived" content="수정" placement="top">
               <el-button
                 size="small"
                 type="primary"
@@ -338,16 +379,17 @@ onMounted(() => {
                 <el-icon><Edit /></el-icon>
               </el-button>
             </el-tooltip>
-            <el-tooltip content="삭제" placement="top">
-              <el-button
-                size="small"
-                type="danger"
-                circle
-                @click="handleDelete(row)"
-                :disabled="Boolean(row.pdfImportId)"
-              >
-                <el-icon><Delete /></el-icon>
-              </el-button>
+            <el-button v-if="row.pdfImportId && row.pdfManageable" size="small" @click="setArchived(row)">
+              {{ row.archived ? '다시 표시' : '숨기기' }}
+            </el-button>
+            <el-tooltip v-if="!row.archived && (!row.pdfImportId || row.pdfManageable)"
+              :content="row.pdfDeletionBlockedReason || '삭제'" placement="top">
+              <span style="margin-left: 10px">
+                <el-button size="small" type="danger" circle aria-label="삭제"
+                  :disabled="Boolean(row.pdfImportId && !row.pdfDeletable)" @click="handleDelete(row)">
+                  <el-icon><Delete /></el-icon>
+                </el-button>
+              </span>
             </el-tooltip>
           </template>
         </el-table-column>

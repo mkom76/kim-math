@@ -31,7 +31,7 @@ class NotebookPhotoTrialControllerTest {
     @MockitoBean NotebookPhotoAi ai;
     @MockitoBean com.example.service.ai.OpenAiApiClient feedback;
     @AfterAll static void cleanup() throws Exception {Files.deleteIfExists(marker);}
-    @Test void realEndpointRequiresConsentAndOwnerAndReturnsOnlyVerifiedPixels() throws Exception {
+    @Test void realEndpointRequiresConsentAndOwnerAndReturnsMathVerifiedTextForComposition() throws Exception {
         when(ai.ready()).thenReturn(true);
         var draft=new NotebookPhotoAi.Draft("1+1?",new Solution("더하기",List.of("1+1=2"),"2",""));
         var out=new ByteArrayOutputStream();javax.imageio.ImageIO.write(new BufferedImage(40,20,BufferedImage.TYPE_INT_RGB),"png",out);byte[] png=out.toByteArray();
@@ -45,12 +45,19 @@ class NotebookPhotoTrialControllerTest {
         String id=mapper.readTree(response.getResponse().getContentAsString()).path("id").asText();
         boolean done=false;for(int i=0;i<100;i++){var state=mvc.perform(get("/api/solution-notebook/photo-jobs/"+id).session(s)).andReturn();if(mapper.readTree(state.getResponse().getContentAsString()).path("state").asText().equals("SUCCEEDED")){done=true;break;}Thread.sleep(10);}assertThat(done).isTrue();
         mvc.perform(get("/api/solution-notebook/photo-jobs/"+id+"/image").session(session(1L))).andExpect(status().isNotFound());
-        mvc.perform(get("/api/solution-notebook/photo-jobs/"+id+"/image").session(s)).andExpect(status().isOk()).andExpect(content().contentType("image/png")).andExpect(header().string("Cache-Control","no-store")).andExpect(content().bytes(png));
+        mvc.perform(get("/api/solution-notebook/photo-jobs/"+id).session(s)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.renderMode").value("CLIENT_HANDWRITING"))
+                .andExpect(jsonPath("$.verification.stage").value("MATH"))
+                .andExpect(jsonPath("$.verification.verdict").value("PASSED"))
+                .andExpect(jsonPath("$.imageAvailable").value(false))
+                .andExpect(jsonPath("$.verified").value(false))
+                .andExpect(jsonPath("$.solution.answer").value("2"));
+        mvc.perform(get("/api/solution-notebook/photo-jobs/"+id+"/image").session(s)).andExpect(status().isConflict());
         mvc.perform(delete("/api/solution-notebook/photo-jobs/"+id).session(s).with(csrf())).andExpect(status().isNoContent());
         mvc.perform(get("/api/solution-notebook/photo-jobs/"+id).session(s)).andExpect(status().isNotFound());
         mvc.perform(get("/api/solution-notebook/trial-config").session(s)).andExpect(jsonPath("$.used").value(true));
         mvc.perform(post("/api/solution-notebook/photo-jobs").session(s).with(csrf()).header("X-Notebook-Consent","sample-v1").contentType("image/png").content(png)).andExpect(status().isTooManyRequests());
-        verify(ai,times(1)).solve(any());verify(ai,times(1)).render(any());verifyNoInteractions(feedback);
+        verify(ai,times(1)).solve(any());verify(ai,times(1)).verifyMathReport(any(),any());verify(ai,never()).render(any());verify(ai,never()).verifyImageReport(any(),any());verifyNoInteractions(feedback);
     }
     static MockHttpSession session(Long id){var s=new MockHttpSession();s.setAttribute("userId",id);s.setAttribute("userRole","STUDENT");s.setAttribute("studentAcademyId",1L);s.setAttribute("activeStudentClassId",1L);return s;}
 }

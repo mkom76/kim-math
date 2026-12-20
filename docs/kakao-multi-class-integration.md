@@ -9,6 +9,71 @@
 현재 가입 방식은 학원이 등록한 학생의 대표 ID+PIN으로 본인을 확인하고 카카오
 계정에 연결하는 방식이다. 학생 명부 없이 학생 프로필을 직접 만드는 자유 가입은 아니다.
 
+## main `fc401e3` 통합
+
+기존 계정 유지형 로그인 UI와 회귀 테스트를 `817ad9b`로 보존한 뒤, main 전용 78개 커밋을
+현재 브랜치에 통합했다. PDF 일괄 분석·보관 처리, HWPX 오답노트와 Windows 워커,
+PDF 영역 재사용·다중 해설 영역, 필체 렌더링, 배정된 조교의 PDF·OMR 접근, 유형 분류 변경을
+포함한다. 이전 절의 main 버전과 테스트 수량은 당시 결과다.
+
+설정 충돌 두 곳은 카카오·보호자 환경변수와 main의 `print-notebook` 설정을 모두 보존해
+해결했다. HWPX 비공개 볼륨, 필체 참고 자료의 읽기 전용 마운트, 메모리 예산과 배포·백업
+보호장치를 유지한다. 선택한 로그인 UI의 세 파일은 이번 main 병합으로 변경하지 않았다.
+
+`KakaoMainFeatureSecurityIntegrationTest`에 HWPX 목록·자료·워커 등록·PDF 영역·다운로드의
+미동의 학생 차단과 보호자 접근 거절을 추가했다. `PrintNotebookIntegrationTest`는 교사·학생·
+보호자 브라우저 세션만으로 워커 API를 인증할 수 없음을 확인한다. 실제 워커 토큰은 기존
+main의 별도 인증 경계를 따른다.
+
+### 로컬 검증 결과
+
+| 검증 | 결과 |
+| --- | --- |
+| 백엔드 전체·JAR, 기존 `verify-memory.gradle` 사용 | 113 suites, 789개 통과, 실패·오류 0, 전용 MySQL 환경 조건의 1개 미실행 |
+| 프런트 전체·타입검사·production 빌드 | 66 files, 451개 통과, 타입검사·빌드 성공 |
+| 배포·백업 보호장치 | 61개 통과 |
+| 필체 정규화 | 5개 통과 |
+| Windows 워커 Python 단위 테스트 | 7개 통과, Windows·비공개 승인 HWPX 자료가 필요한 4개 미실행 |
+| Compose | 예시 환경으로 구문·메모리 제한·양쪽 환경변수·비공개 볼륨 검증 통과, 컨테이너 기동 없음 |
+| 프런트 전체 린트 | 오류 121개·경고 2개로 실패. 지적된 모든 파일은 병합 전 브랜치 또는 main과 바이트 단위로 동일 |
+
+최초 기본 명령 `./gradlew test bootJar`는 OMR·사진 병렬 처리 테스트에서 힙 부족으로
+실패했다. 이를 테스트 생략이나 운영 힙 증가로 처리하지 않고, main에 이미 있는 아래
+설정으로 전체 테스트를 다시 실행했다. 실제 테스트 JVM의 최대 힙 384 MiB도 확인했다.
+
+```sh
+./gradlew -I scripts/diagnostics/verify-memory.gradle test bootJar --console=plain --max-workers=2
+```
+
+이 스크립트는 Spring 테스트 컨텍스트 캐시를 2개로 제한하고 테스트 DB를 분리한다.
+위 명령의 성공을 기본 명령의 OOM 해결이나 실제 운영 부하 검증으로 해석하지 않는다.
+실제 카카오 인증, Windows 한글 앱 제작·출력, 전용 MySQL 경쟁 검증은 별도다.
+
+### 배포 전 미완료: HWPX 학생 복사본의 파기 연동
+
+`PrintNotebookService.enqueue`는 학생 ID·이름·채점 결과를 `print_notebook_jobs.payload`에
+복사하며, 작업 만료일을 생성 후 30일로 설정한다. `PrintRetention`의 주기 작업이 만료된
+서버 결과 파일과 payload를 정리한다. 이 만료 처리는 학생의 명시적 삭제 요청과 별개다.
+
+현재 `StudentPrivacyPurgeService.STUDENT_REFERENCES`에는 이 JSON 복사본과 ZIP 결과가
+포함되지 않는다. 따라서 학생 파기 완료를 HWPX 복사본까지 삭제했다는 의미로 안내하면
+안 된다. 대상 학생이 포함된 여러 학생 공용 작업의 취소·파일 처리, 진행 중인 워커의
+반환 차단, 워커 PC와 이미 내려받은 파일의 처리 범위를 정한 뒤 파기·통합 경로와 연결해야
+한다. 이번 병합은 삭제 범위나 보유 정책을 임의로 바꾸지 않는다. 기능 테스트 통과와
+카카오 통합 배포 승인을 구분한다.
+
+### main에서 함께 들어온 DDL
+
+아래 파일은 main 기능의 DDL이며 이번에 새로 설계한 카카오 DDL이 아니다. 운영 적용
+여부는 이번 로컬 통합에서 조회하지 않았다. 이미 적용된 파일을 다시 실행하지 않는다.
+
+- `2026-11-29-01-expand-homework-pdf-limits.sql`
+- `20261203_print_notebook_jobs.sql`
+- `2026-12-18-01-archive-homework-pdf.sql`
+- `2026-12-18-02-archive-exam-pdf.sql`
+
+운영 서버 접속·DDL 실행·실제 카카오 인증·Windows 한글 앱 실행·원격 푸시·배포는 하지 않는다.
+
 ## 2026-11-27 최신 main 통합과 회귀 검증
 
 통합 전 `e6dbc0f`에 `origin/main`의 `a554849`를 머지했다. 당시 main 전용 47개 커밋은

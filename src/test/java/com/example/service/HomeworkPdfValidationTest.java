@@ -19,8 +19,10 @@ class HomeworkPdfValidationTest {
     @Test void page_limit_is_checked_on_the_actual_document()throws Exception{
         var files=new HomeworkPdfFiles(new MockEnvironment());
         try(var document=new PDDocument();var bytes=new ByteArrayOutputStream()){
-            for(int i=0;i<21;i++)document.addPage(new PDPage());document.save(bytes);
-            assertThatThrownBy(()->files.validate(bytes.toByteArray())).hasMessageContaining("20");
+            for(int i=0;i<100;i++)document.addPage(new PDPage());document.save(bytes);
+            assertThat(files.validate(bytes.toByteArray())).isEqualTo(100);
+            document.addPage(new PDPage());bytes.reset();document.save(bytes);
+            assertThatThrownBy(()->files.validate(bytes.toByteArray())).hasMessageContaining("100");
         }
     }
     @Test void server_and_frontend_share_the_same_catalog_and_fraction_paths()throws Exception{

@@ -13,6 +13,35 @@ import static org.assertj.core.api.Assertions.*;
 import static com.example.service.notebook.NotebookPhotoTrialServiceTest.photo;
 
 class HandwrittenSolutionServiceTest {
+    @Test void suhuiCanAskFourthQuestionWhileStudentsRemainLimitedAndRestartKeepsCounters() throws Exception {
+        var repository=org.mockito.Mockito.mock(com.example.repository.TeacherRepository.class);
+        org.mockito.Mockito.when(repository.findById(8L)).thenReturn(Optional.of(
+                com.example.entity.Teacher.builder().id(8L).username("suhui").build()));
+        var policy=new NotebookDailyLimitPolicy(repository);
+        var env=new org.springframework.mock.env.MockEnvironment()
+                .withProperty("app.solution-notebook.live.enabled","true")
+                .withProperty("app.solution-notebook.live.usage-dir",root.toString());
+        var ai=new NotebookPhotoTrialServiceTest.FakeAi();
+        var teacher=new Owner("TEACHER",8L,1L,null,"session","ACADEMY_ADMIN");
+        var s=new HandwrittenSolutionService(ai,new ObjectMapper(),env,policy);
+        try {
+            for(int i=0;i<4;i++) {
+                String id=s.start(teacher,photo(),0).id();
+                for(int k=0;k<300 && s.status(teacher,id).state()!=State.SUCCEEDED;k++) Thread.sleep(10);
+                assertThat(s.status(teacher,id).state()).isEqualTo(State.SUCCEEDED);
+                s.delete(teacher,id);
+            }
+            assertThat(s.configuration(teacher).ready()).isTrue();
+            assertThat(s.configuration(teacher).personalDailyLimitExempt()).isTrue();
+            assertThat(s.configuration(teacher).dailyLimitReached()).isFalse();
+            assertThat(s.configuration(OWNER).personalDailyLimitExempt()).isFalse();
+            assertThat(s.configuration(OWNER).remainingToday()).isEqualTo(3);
+        }finally{s.close();}
+        var restarted=new HandwrittenSolutionService(ai,new ObjectMapper(),env,policy);
+        try {assertThat(restarted.configuration(teacher).ready()).isTrue();
+            assertThat(restarted.configuration(teacher).personalDailyLimitExempt()).isTrue();
+        }finally{restarted.close();}
+    }
     @TempDir Path root;
     static final Owner OWNER = new Owner("STUDENT",1L,1L,1L,"session","null");
     HandwrittenSolutionService service(NotebookPhotoTrialServiceTest.FakeAi ai) {
@@ -42,16 +71,16 @@ class HandwrittenSolutionServiceTest {
                     e->{assertThat(e.getStatusCode().value()).isEqualTo(429);assertThat(e.getReason()).contains("밤 12시(한국 시간)");});
             assertThat(s.configuration(OWNER).notice()).contains("오늘 질문 3번", "밤 12시(한국 시간)");
             assertThat(Collections.frequency(ai.calls,"solve")).isEqualTo(3);
-            assertThat(Collections.frequency(ai.calls,"render")).isEqualTo(3);
+            assertThat(Collections.frequency(ai.calls,"render")).isZero();
         }finally{s.close();}
         var restarted=new HandwrittenSolutionService(ai,new ObjectMapper(),env);
         try{assertThat(restarted.configuration(OWNER).remainingToday()).isZero();assertThat(restarted.configuration(OWNER).ready()).isFalse();}finally{restarted.close();}
     }
-    @Test void verifiedImageIsBoundToExactOwnerAndDeletingDoesNotRefundQuota() throws Exception {
+    @Test void verifiedTextIsOwnerBoundAndDeletingDoesNotRefundQuota() throws Exception {
         var ai=new NotebookPhotoTrialServiceTest.FakeAi(); var s=service(ai);
         try {
             var j=complete(s,s.start(OWNER,photo(),90).id());
-            assertThat(j.state()).isEqualTo(State.SUCCEEDED); assertThat(s.image(OWNER,j.id())).isNotEmpty();
+            assertThat(j.state()).isEqualTo(State.SUCCEEDED); assertThat(j.renderMode()).isEqualTo(RenderMode.CLIENT_HANDWRITING); assertThat(j.imageAvailable()).isFalse(); assertThat(j.verified()).isFalse(); assertThat(j.solution()).isNotNull(); assertThatThrownBy(()->s.image(OWNER,j.id())).isInstanceOf(ResponseStatusException.class);
             for(var other:List.of(new Owner("STUDENT",2L,1L,1L,"session","null"),new Owner("STUDENT",1L,2L,1L,"session","null"),new Owner("STUDENT",1L,1L,2L,"session","null"),new Owner("STUDENT",1L,1L,1L,"other","null"),new Owner("TEACHER",1L,1L,null,"session","TEACHER"))) {
                 assertThatThrownBy(()->s.status(other,j.id())).isInstanceOf(ResponseStatusException.class);
                 assertThatThrownBy(()->s.image(other,j.id())).isInstanceOf(ResponseStatusException.class);
@@ -63,19 +92,19 @@ class HandwrittenSolutionServiceTest {
         } finally {s.close();}
         var restarted=service(ai);try{assertThat(restarted.configuration(OWNER).ready()).isFalse();}finally{restarted.close();}
     }
-    @Test void failedMathNeverRendersAndUnverifiedImageIsNeverServed() throws Exception {
+    @Test void onlyMathPassEnablesDirectCompositionAndServerImagesAreNeverServed() throws Exception {
         for(boolean math:List.of(false,true)) {
             var ai=new NotebookPhotoTrialServiceTest.FakeAi();ai.math=math;ai.image=false;
             var s=service(ai);try {
                 var j=complete(s,s.start(OWNER,photo(),0).id());
-                assertThat(j.state()).isEqualTo(math?State.REVIEW_REQUIRED:State.FAILED);
+                assertThat(j.state()).isEqualTo(math?State.SUCCEEDED:State.FAILED);
                 assertThat(j.imageAvailable()).isFalse();assertThat(j.solution()!=null).isEqualTo(math);
-                assertThat(ai.calls.size()).isEqualTo(math?4:2);
+                assertThat(ai.calls).containsExactly("solve","math"); assertThat(j.renderMode()).isEqualTo(math?RenderMode.CLIENT_HANDWRITING:RenderMode.NONE);
                 assertThatThrownBy(()->s.image(OWNER,j.id())).isInstanceOf(ResponseStatusException.class);
             } finally {s.close();}
         }
     }
-    @Test void detailedFailureRemainsBoundToJobOwnerAndDoesNotReleaseOrRegenerateImage() throws Exception {
+    @Test void mathDetailsRemainOwnerBoundAndLegacyImageVerdictsCannotBlockDirectComposition() throws Exception {
         for (var stage : NotebookVerification.Stage.values()) {
             var issue = new NotebookVerification.Issue(NotebookVerification.Category.SIGN,"두 번째 줄","-3","3","음수 부호가 없습니다.");
             var expected = new NotebookVerification.Report(stage,NotebookVerification.Verdict.MISMATCH,List.of(issue));
@@ -91,11 +120,12 @@ class HandwrittenSolutionServiceTest {
             var s = service(ai);
             try {
                 var job = complete(s,s.start(OWNER,photo(),0).id());
-                assertThat(job.verification()).isEqualTo(expected);
-                assertThat(job.state()).isEqualTo(stage == NotebookVerification.Stage.MATH ? State.FAILED : State.REVIEW_REQUIRED);
+                if (stage == NotebookVerification.Stage.MATH) assertThat(job.verification()).isEqualTo(expected);
+                else {assertThat(job.verification().stage()).isEqualTo(NotebookVerification.Stage.MATH);assertThat(job.verification().passed()).isTrue();}
+                assertThat(job.state()).isEqualTo(stage == NotebookVerification.Stage.MATH ? State.FAILED : State.SUCCEEDED);
                 assertThat(job.imageAvailable()).isFalse();
                 assertThat(job.verified()).isFalse();
-                assertThat(Collections.frequency(ai.calls,"render")).isEqualTo(stage == NotebookVerification.Stage.MATH ? 0 : 1);
+                assertThat(Collections.frequency(ai.calls,"render")).isZero();
                 assertThatThrownBy(() -> s.image(OWNER,job.id())).isInstanceOf(ResponseStatusException.class);
                 assertThatThrownBy(() -> s.status(new Owner("STUDENT",2L,1L,1L,"session","null"),job.id())).isInstanceOf(ResponseStatusException.class);
                 s.delete(OWNER,job.id());
@@ -127,8 +157,8 @@ class HandwrittenSolutionServiceTest {
         }finally{s.close();}
     }
     @Test void providerFailureIsNotRetriedAndNeverLeaksRawMessage() throws Exception {
-        var ai=new NotebookPhotoTrialServiceTest.FakeAi();ai.renderFail=true;var s=service(ai);
-        try{var j=complete(s,s.start(OWNER,photo(),0).id());assertThat(j.state()).isEqualTo(State.REVIEW_REQUIRED);assertThat(j.solution()).isNotNull();assertThat(j.message()).doesNotContain("private");assertThat(ai.calls).containsExactly("solve","math","render");}finally{s.close();}
+        var ai=new NotebookPhotoTrialServiceTest.FakeAi();ai.fail=true;var s=service(ai);
+        try{var j=complete(s,s.start(OWNER,photo(),0).id());assertThat(j.state()).isEqualTo(State.FAILED);assertThat(j.solution()).isNull();assertThat(j.message()).doesNotContain("private");assertThat(ai.calls).containsExactly("solve");}finally{s.close();}
     }
     @Test void productionCannotEnableLocalPreview() {
         var env=new org.springframework.mock.env.MockEnvironment().withProperty("app.solution-notebook.live.enabled","true").withProperty("app.solution-notebook.live.preview","true");env.setActiveProfiles("local","prod");

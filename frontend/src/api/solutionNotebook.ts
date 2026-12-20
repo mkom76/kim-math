@@ -30,6 +30,13 @@ export interface NotebookSolution {
   steps: string[]
   answer: string
   diagram: string
+  drawings?: NotebookDrawing[] | null
+}
+export interface NotebookDrawing {
+  afterStep: number
+  height: number
+  shapes: { kind: 'ellipse' | 'line' | 'arrow'; x1: number; y1: number; x2: number; y2: number }[]
+  labels: { text: string; x: number; y: number }[]
 }
 export interface NotebookJob {
   id: string
@@ -39,6 +46,7 @@ export interface NotebookJob {
   question: string
   uncertainties: string[]
   solution: NotebookSolution | null
+  renderMode?: 'SERVER_IMAGE' | 'CLIENT_HANDWRITING' | 'NONE'
   imageAvailable: boolean
   verified: boolean
   message: string
@@ -75,6 +83,8 @@ export interface NotebookLiveConfig {
   dailyLimit: number
   remainingToday: number
   dailyLimitReached: boolean
+  personalDailyLimitExempt?: boolean
+  renderMode?: 'SERVER_IMAGE' | 'CLIENT_HANDWRITING'
   retentionMinutes: number
   notice: string
 }

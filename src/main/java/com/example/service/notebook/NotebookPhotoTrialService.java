@@ -42,7 +42,7 @@ public class NotebookPhotoTrialService {
     public synchronized TrialConfig configuration(Owner owner) {
         purge(); boolean used = marker != null && Files.exists(marker);
         return new TrialConfig(allowed(owner) && ai.ready() && !used, allowed(owner) && used, "live",
-                "개인정보 없는 샘플 1건의 실제 API 시험입니다. 사진·풀이와 필체 참고 2개를 OpenAI로 전송합니다. 예상 $0.08~$0.15, 승인 시험 예산 $1이며 확정 과금 상한은 아닙니다. 실패도 사용 횟수에 포함되며 자동 재시도하지 않습니다.",
+                "개인정보 없는 샘플 1건의 실제 API 시험입니다. 문제 사진과 문제·풀이 텍스트를 OpenAI로 전송합니다. 이미지는 이 기기에서 조합하며, 승인 시험 예산 $1은 확정 과금 상한이 아닙니다. 실패도 사용 횟수에 포함되며 자동 재시도하지 않습니다.",
                 allowed(owner) && ai instanceof OpenAiNotebookPhotoAi provider ? provider.usage() : List.of(),
                 allowed(owner) && ai instanceof OpenAiNotebookPhotoAi provider ? provider.failures() : List.of());
     }
@@ -72,27 +72,25 @@ public class NotebookPhotoTrialService {
             synchronized (this) {if (!alive(current)) return; current.question = draft.question();}
             if (!stage(current, State.VERIFYING)) return;
             var mathReport = ai.verifyMathReport(photo, draft);
+            if (mathReport == null || mathReport.stage() != NotebookVerification.Stage.MATH)
+                mathReport = NotebookVerification.empty(NotebookVerification.Stage.MATH, NotebookVerification.Verdict.INVALID_RESPONSE);
             synchronized (this) {if (!alive(current)) return; current.verification = mathReport;}
             if (!mathReport.passed()) {fail(current, "문제와 풀이의 수학 검증을 통과하지 못했어요. 아래 검증 내용을 확인해주세요."); return;}
-            synchronized (this) {if (!alive(current)) return; current.solution = draft.solution();}
-            if (!stage(current, State.RENDERING)) return;
-            byte[] image = ai.render(draft);
-            if (!stage(current, State.CHECKING_IMAGE)) return;
-            var imageReport = ai.verifyImageReport(image, draft);
-            boolean passed = imageReport.passed();
+            // Only verified math is released. Handwriting is composed in the client;
+            // no image-generation or image-verification AI requests are made here.
             synchronized (this) {
                 if (!alive(current)) return;
-                current.verification = imageReport;
-                current.verified = passed; current.image = passed ? image : null;
-                current.state = passed ? State.SUCCEEDED : State.REVIEW_REQUIRED;
-                current.message = passed ? "실제 문제 사진으로 만든 시험용 AI 해설입니다. 오류가 있을 수 있으니 확인해주세요." : "검토한 수식과 이미지가 일치하지 않아 이미지 대신 풀이 텍스트만 제공합니다.";
+                current.solution = draft.solution();
+                current.verified = false; // Legacy flag refers only to a server-verified image.
+                current.state = State.SUCCEEDED;
+                current.message = "수학 검증을 통과한 풀이 텍스트입니다. AI 풀이에는 오류가 있을 수 있으니 확인해주세요.";
             }
         } catch (Exception e) {
             synchronized (this) {
                 if (alive(current)) {
                     current.state = current.solution == null ? State.FAILED : State.REVIEW_REQUIRED;
                     current.message = current.solution == null ? "문제 판독 또는 AI 처리에 실패해 중단했습니다. 자동으로 재시도하지 않습니다."
-                            : "이미지 생성·검토에 실패해 풀이 텍스트만 제공합니다. 자동으로 재시도하지 않습니다.";
+                            : "풀이 처리 중 문제가 발생했습니다. 자동으로 재시도하지 않습니다.";
                 }
             }
         }
@@ -110,7 +108,7 @@ public class NotebookPhotoTrialService {
     private synchronized void fail(Job j, String message) {if (alive(j)) {j.state = State.FAILED; j.message = message;}}
     private boolean alive(Job j) {return job == j && clock.instant().isBefore(j.expiresAt);}
     private Job find(Owner owner, String id) {purge(); if (job == null || !job.id.equals(id) || !job.owner.equals(owner)) throw error(HttpStatus.NOT_FOUND, "작업이 없거나 접근할 수 없습니다."); return job;}
-    private JobView view(Job j) {return new JobView(j.id, Kind.SOLUTION, j.state, "live", j.question, List.of(), j.solution, j.image != null && j.verified, j.verified, j.message, j.expiresAt, j.verification);}
+    private JobView view(Job j) {return new JobView(j.id, Kind.SOLUTION, j.state, "live", j.question, List.of(), j.solution, j.image != null && j.verified, j.verified, j.message, j.expiresAt, j.verification, j.state == State.SUCCEEDED ? RenderMode.CLIENT_HANDWRITING : RenderMode.NONE);}
     private synchronized void purge() {if (job != null && !clock.instant().isBefore(job.expiresAt)) clear();}
     private void clear() {if (job != null && job.image != null) Arrays.fill(job.image, (byte)0); job = null; if (task != null) task.cancel(true);}
     @PreDestroy public synchronized void close() {clear(); worker.shutdownNow(); cleaner.shutdownNow();}

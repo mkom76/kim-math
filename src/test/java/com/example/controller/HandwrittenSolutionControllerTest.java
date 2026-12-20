@@ -31,7 +31,7 @@ class HandwrittenSolutionControllerTest {
     @MockitoBean NotebookPhotoAi ai;
     @MockitoBean com.example.service.ai.OpenAiApiClient feedback;
     @AfterAll static void cleanup() throws Exception {if(Files.exists(marker)) {try(var paths=Files.walk(marker)){for(var path:paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);}}}
-    @Test void realEndpointRequiresConsentAndOwnerAndReturnsOnlyVerifiedPixels() throws Exception {
+    @Test void realEndpointRequiresConsentAndOwnerAndReturnsMathVerifiedTextForComposition() throws Exception {
         when(ai.ready()).thenReturn(true);
         var draft=new NotebookPhotoAi.Draft("1+1?",new Solution("더하기",List.of("1+1=2"),"2",""));
         var out=new ByteArrayOutputStream();javax.imageio.ImageIO.write(new BufferedImage(40,20,BufferedImage.TYPE_INT_RGB),"png",out);byte[] png=out.toByteArray();
@@ -49,22 +49,29 @@ class HandwrittenSolutionControllerTest {
         String id=mapper.readTree(response.getResponse().getContentAsString()).path("id").asText();
         boolean done=false;for(int i=0;i<100;i++){var state=mvc.perform(get("/api/solution-notebook/live-jobs/"+id).session(s)).andReturn();if(mapper.readTree(state.getResponse().getContentAsString()).path("state").asText().equals("SUCCEEDED")){done=true;break;}Thread.sleep(10);}assertThat(done).isTrue();
         mvc.perform(get("/api/solution-notebook/live-jobs/"+id+"/image").session(session(1L))).andExpect(status().isNotFound());
-        mvc.perform(get("/api/solution-notebook/live-jobs/"+id+"/image").session(s)).andExpect(status().isOk()).andExpect(content().contentType("image/png")).andExpect(header().string("Cache-Control","no-store")).andExpect(content().bytes(png));
+        mvc.perform(get("/api/solution-notebook/live-jobs/"+id).session(s)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.renderMode").value("CLIENT_HANDWRITING"))
+                .andExpect(jsonPath("$.verification.stage").value("MATH"))
+                .andExpect(jsonPath("$.verification.verdict").value("PASSED"))
+                .andExpect(jsonPath("$.imageAvailable").value(false))
+                .andExpect(jsonPath("$.verified").value(false))
+                .andExpect(jsonPath("$.solution.answer").value("2"));
+        mvc.perform(get("/api/solution-notebook/live-jobs/"+id+"/image").session(s)).andExpect(status().isConflict());
         mvc.perform(delete("/api/solution-notebook/live-jobs/"+id).session(s).with(csrf())).andExpect(status().isNoContent());
         mvc.perform(get("/api/solution-notebook/live-jobs/"+id).session(s)).andExpect(status().isNotFound());
         mvc.perform(get("/api/solution-notebook/live-config").session(s)).andExpect(jsonPath("$.dailyLimit").value(3)).andExpect(jsonPath("$.remainingToday").value(initialRemaining - 1)).andExpect(jsonPath("$.enabled").value(true));
-        verify(ai,times(1)).solve(any());verify(ai,times(1)).render(any());verifyNoInteractions(feedback);
+        verify(ai,times(1)).solve(any());verify(ai,times(1)).verifyMathReport(any(),any());verify(ai,never()).render(any());verify(ai,never()).verifyImageReport(any(),any());verifyNoInteractions(feedback);
     }
     @Test void ownerCanReadFailureDetailsButOtherSessionCannotAndImageRemainsBlocked() throws Exception {
         when(ai.ready()).thenReturn(true);
         var draft = new NotebookPhotoAi.Draft("가상 문제",new Solution("가상 풀이",List.of("y=-3"),"-3",""));
         when(ai.solve(any())).thenReturn(draft);
-        when(ai.verifyMathReport(any(),any())).thenReturn(NotebookVerification.legacy(NotebookVerification.Stage.MATH,true));
+
         var out = new ByteArrayOutputStream();
         javax.imageio.ImageIO.write(new BufferedImage(40,20,BufferedImage.TYPE_INT_RGB),"png",out);
         byte[] png = out.toByteArray();
         when(ai.render(any())).thenReturn(png);
-        when(ai.verifyImageReport(any(),any())).thenReturn(new NotebookVerification.Report(NotebookVerification.Stage.IMAGE,
+        when(ai.verifyMathReport(any(),any())).thenReturn(new NotebookVerification.Report(NotebookVerification.Stage.MATH,
                 NotebookVerification.Verdict.MISMATCH,List.of(new NotebookVerification.Issue(NotebookVerification.Category.SIGN,
                 "두 번째 줄","-3","3","음수 부호가 없습니다."))));
         var s = session(1L);
@@ -74,13 +81,13 @@ class HandwrittenSolutionControllerTest {
         boolean done = false;
         for (int i=0;i<100;i++) {
             var state = mvc.perform(get("/api/solution-notebook/live-jobs/"+id).session(s)).andReturn();
-            if (mapper.readTree(state.getResponse().getContentAsString()).path("state").asText().equals("REVIEW_REQUIRED")) {done=true;break;}
+            if (mapper.readTree(state.getResponse().getContentAsString()).path("state").asText().equals("FAILED")) {done=true;break;}
             Thread.sleep(10);
         }
         assertThat(done).isTrue();
         mvc.perform(get("/api/solution-notebook/live-jobs/"+id).session(s)).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control","no-store"))
-                .andExpect(jsonPath("$.verification.stage").value("IMAGE"))
+                .andExpect(jsonPath("$.verification.stage").value("MATH"))
                 .andExpect(jsonPath("$.verification.verdict").value("MISMATCH"))
                 .andExpect(jsonPath("$.verification.issues[0].location").value("두 번째 줄"))
                 .andExpect(jsonPath("$.verification.issues[0].expected").value("-3"))
@@ -90,7 +97,7 @@ class HandwrittenSolutionControllerTest {
         mvc.perform(get("/api/solution-notebook/live-jobs/"+id+"/image").session(s)).andExpect(status().isConflict());
         mvc.perform(delete("/api/solution-notebook/live-jobs/"+id).session(s).with(csrf())).andExpect(status().isNoContent());
         mvc.perform(get("/api/solution-notebook/live-jobs/"+id).session(s)).andExpect(status().isNotFound());
-        verify(ai,times(1)).render(any());verifyNoInteractions(feedback);
+        verify(ai,times(1)).verifyMathReport(any(),any());verify(ai,never()).render(any());verify(ai,never()).verifyImageReport(any(),any());verifyNoInteractions(feedback);
     }
     static MockHttpSession session(Long id){var s=new MockHttpSession();s.setAttribute("userId",id);s.setAttribute("userRole","STUDENT");s.setAttribute("studentAcademyId",1L);s.setAttribute("activeStudentClassId",1L);return s;}
 }

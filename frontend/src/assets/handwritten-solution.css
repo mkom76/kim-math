@@ -596,3 +596,38 @@
     animation: none;
   }
 }
+
+.handwriting-style {
+  padding: 14px 24px;
+  border-bottom: 1px solid #e1e7f0;
+}
+.handwriting-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.handwriting-choices button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid #dce4f0;
+  border-radius: 10px;
+  background: #fff;
+  color: #526780;
+  font: inherit;
+  cursor: pointer;
+}
+.handwriting-choices button[aria-pressed='true'] {
+  color: #2459dc;
+  background: #eef3ff;
+  border-color: #9db7f0;
+}
+.handwriting-choices button:focus-visible {
+  outline: 3px solid #8aaaf1;
+  outline-offset: 2px;
+}
+.handwriting-style p {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #64748b;
+}

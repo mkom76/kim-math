@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
+import com.example.service.printnotebook.NotebookLayout;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
@@ -29,6 +30,7 @@ public class ExamPdfService {
     private final AcademyClassRepository classes;
     private final AuthorizationService auth;
     private final HomeworkPdfFiles files;
+    private final NotebookLayout layouts;
     private final ExamPdfAi ai;
     private final HomeworkTypeCatalog catalog;
     private final ObjectMapper mapper;
@@ -43,7 +45,8 @@ public class ExamPdfService {
     public ExamPdfService(ExamPdfImportRepository imports, ExamPdfQuestionRepository questions,
             TestRepository exams, TestQuestionRepository problems, AcademyClassRepository classes,
             AuthorizationService auth, HomeworkPdfFiles files, ExamPdfAi ai, HomeworkTypeCatalog catalog,
-            ObjectMapper mapper, PlatformTransactionManager manager, Environment env, PdfImportQuota quota) {
+            ObjectMapper mapper, PlatformTransactionManager manager, Environment env, PdfImportQuota quota, NotebookLayout layouts) {
+        this.layouts=layouts;
         this.imports=imports;this.questions=questions;this.exams=exams;this.problems=problems;this.classes=classes;
         this.auth=auth;this.files=files;this.ai=ai;this.catalog=catalog;this.mapper=mapper;tx=new TransactionTemplate(manager);this.quota=quota;
         enabled=env.getProperty("app.homework-pdf.enabled",Boolean.class,false);
@@ -55,8 +58,8 @@ public class ExamPdfService {
     }
     public Config configuration() {
         teacher();
-        return new Config(enabled,enabled&&files.configured()&&(mock||ai.ready()),mock,HomeworkPdfFiles.MAX_BYTES,
-                HomeworkPdfFiles.MAX_PAGES,HomeworkPdfFiles.MAX_QUESTIONS,catalog.version(),
+        return new Config(enabled,enabled&&files.configured()&&(mock||ai.ready()),mock,HomeworkPdfFiles.EXAM_MAX_BYTES,
+                HomeworkPdfFiles.EXAM_MAX_PAGES,HomeworkPdfFiles.EXAM_MAX_QUESTIONS,catalog.version(),
                 mock?"로컬 검증용 가상 분석입니다. 실제 PDF 내용으로 분류한 결과가 아닙니다.":
                 "선택한 문제·해설의 내용과 페이지 이미지가 OpenAI로 전송됩니다. 이름·연락처가 포함된 파일은 제거 후 올려 주세요. 문항·유형·정답·배점을 확인한 뒤 등록해 주세요.");
     }
@@ -68,10 +71,13 @@ public class ExamPdfService {
         if(!catalog.hasSubject(subjectId)) throw bad("과목을 선택해 주세요.");
         uuid(requestKey);
         int pages=files.validate(pdf);
+        if(pdf.length>HomeworkPdfFiles.EXAM_MAX_BYTES||pages>HomeworkPdfFiles.EXAM_MAX_PAGES)throw bad("시험 PDF는 8MB·20쪽 이내로 올려 주세요.");
         if(questionPageCount<1||questionPageCount>=pages)throw bad("문제 페이지와 해설 페이지를 각각 선택해 주세요.");
         String hash=HomeworkPdfFiles.hash(pdf);
         var clazz=classes.findById(classId).orElseThrow(()->bad("반을 찾을 수 없습니다."));
-        auth.assertCanModifyClass(clazz); AcademyClassPolicy.assertActive(clazz);
+        auth.assertCanModifyClass(clazz);
+        auth.assertAssistantAssigned(classId);
+        AcademyClassPolicy.assertActive(clazz);
         View existing=tx.execute(status->{
             var prior=imports.findByTeacherIdAndRequestKey(ctx.teacherId(),requestKey);
             if(prior.isEmpty()) return null;
@@ -106,8 +112,9 @@ public class ExamPdfService {
             var candidates=catalog.candidates(job.getSubjectId());
             Analysis result=mock?new Analysis(true,List.of(new DetectedQuestion("1","로컬 검증용 가상 문항입니다. 실제 PDF를 판독하지 않았습니다.",
                     List.of(new Region(1,0.05,0.1,0.9,0.3)),(String)candidates.getFirst().get("id"),"가상 유형 제안",true,"2",5.0,"SUBJECTIVE",false))):ai.analyze(pdf,candidates,job.getQuestionPageCount());
-            if(result==null||result.questions()==null||result.questions().isEmpty()||result.questions().size()>HomeworkPdfFiles.MAX_QUESTIONS)
+            if(result==null||result.questions()==null||result.questions().isEmpty()||result.questions().size()>HomeworkPdfFiles.EXAM_MAX_QUESTIONS)
                 throw new IllegalArgumentException("Invalid question count");
+            layouts.analyze(pdf,job.getQuestionPageCount());
             var rows=new ArrayList<ExamPdfQuestion>();var numbers=new HashSet<String>();
             for(var detected:result.questions()) {
                 String number=required(detected.number(),40,"문항 번호");
@@ -158,7 +165,7 @@ public class ExamPdfService {
                     ||!catalog.version().equals(job.getCatalogVersion())) throw conflict("분석 결과가 바뀌었습니다. 다시 열어 확인해 주세요.");
             if(!request.contentsReviewed()) throw bad("문항 누락·번호·유형·정답·배점을 확인해 주세요.");
             String title=required(request.title(),255,"시험명");
-            if(request.questions()==null||request.questions().isEmpty()||request.questions().size()>HomeworkPdfFiles.MAX_QUESTIONS) throw bad("문항은 1~60개까지 등록해 주세요.");
+            if(request.questions()==null||request.questions().isEmpty()||request.questions().size()>HomeworkPdfFiles.EXAM_MAX_QUESTIONS) throw bad("문항은 1~60개까지 등록해 주세요.");
             var clazz=classes.findById(job.getClassId()).orElseThrow(()->bad("반을 찾을 수 없습니다."));
             auth.assertCanModifyClass(clazz);AcademyClassPolicy.assertActive(clazz);
             var original=questions.findByImportIdOrderByPositionAsc(id);var byId=new HashMap<String,ExamPdfQuestion>();original.forEach(q->byId.put(q.getId(),q));
@@ -205,6 +212,7 @@ public class ExamPdfService {
             auth.assertCanAccessTest(exams.findById(job.getTestId()).orElseThrow());
         } else if(!ctx.teacherId().equals(job.getTeacherId())) throw error(HttpStatus.NOT_FOUND,"PDF 작업을 찾을 수 없습니다.");
         else auth.assertCanModifyClass(classes.findById(job.getClassId()).orElseThrow());
+        auth.assertAssistantAssigned(job.getClassId());
         if(!"REGISTERED".equals(job.getState())&&job.getExpiresAt().isBefore(now())) throw error(HttpStatus.GONE,"PDF 분석 초안이 만료됐습니다. 다시 올려 주세요.");
         return job;
     }
@@ -235,7 +243,7 @@ public class ExamPdfService {
     }
     private TenantContext.Context teacher() {
         var ctx=TenantContext.current();
-        if(ctx==null||ctx.role()==null||ctx.role()==TeacherAcademyRole.ASSISTANT) throw error(HttpStatus.FORBIDDEN,"시험 PDF 등록은 담당 교사만 이용할 수 있습니다.");
+        if(ctx==null||ctx.role()==null) throw error(HttpStatus.FORBIDDEN,"시험 PDF 등록은 담당 교사와 조교만 이용할 수 있습니다.");
         return ctx;
     }
     public static void validateRegions(List<Region> regions,int pages) {

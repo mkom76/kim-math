@@ -14,7 +14,7 @@ public final class PdfTypes {
                            String reason, boolean needsReview) {}
     public record View(String id, String state, Long version, Long homeworkId, Long classId, String subjectId,
                        String fileName, int pageCount, String catalogVersion, boolean reviewRequired,
-                       LocalDateTime expiresAt, String message, List<Question> questions) {}
+                       LocalDateTime expiresAt, String message, List<Question> questions, int completedPages) {}
     public record ConfirmQuestion(String id, String sourceNumber, String text, List<Region> regions, String typeId) {}
     public record Register(Long expectedVersion, String catalogVersion, String title, String memo, LocalDate dueDate,
                            boolean contentsReviewed, List<ConfirmQuestion> questions) {}

@@ -28,10 +28,12 @@ final class NotebookUsageLedger {
         this.root = root; this.mapper = mapper; this.clock = clock;
         this.personal = personal; this.daily = daily; this.monthly = monthly;
     }
-    Quota quota(String account) {return transaction(account, false);}
-    void reserve(String account) {transaction(account, true);}
+    Quota quota(String account) {return quota(account, false);}
+    void reserve(String account) {reserve(account, false);}
+    Quota quota(String account, boolean personalExempt) {return transaction(account, false, personalExempt);}
+    void reserve(String account, boolean personalExempt) {transaction(account, true, personalExempt);}
 
-    private Quota transaction(String account, boolean reserve) {
+    private Quota transaction(String account, boolean reserve, boolean personalExempt) {
         if (root == null || !root.isAbsolute()) throw unavailable();
         synchronized (JVM_LOCK) {
             try {
@@ -67,10 +69,10 @@ final class NotebookUsageLedger {
                         if (sum != dayUsed || monthUsed < dayUsed) throw unavailable();
                     }
                     int remaining = Math.max(0, personal - used);
-                    boolean available = remaining > 0 && dayUsed < daily && monthUsed < monthly;
+                    boolean available = (personalExempt || remaining > 0) && dayUsed < daily && monthUsed < monthly;
                     if (!reserve) return new Quota(remaining, available);
                     if (!available) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
-                            remaining == 0 ? "오늘 질문 " + personal + "번을 모두 사용했어요. 밤 12시(한국 시간)에 횟수가 초기화되면 다시 질문할 수 있어요." : "현재 풀이 서비스의 이용 한도에 도달했어요. 잠시 후 또는 다음 이용 기간에 다시 시도해주세요.");
+                            !personalExempt && remaining == 0 ? "오늘 질문 " + personal + "번을 모두 사용했어요. 밤 12시(한국 시간)에 횟수가 초기화되면 다시 질문할 수 있어요." : "현재 풀이 서비스의 이용 한도에 도달했어요. 잠시 후 또는 다음 이용 기간에 다시 시도해주세요.");
                     ObjectNode d = today.isMissingNode() ? days.putObject(date) : (ObjectNode)today;
                     ObjectNode accounts = d.has("accounts") ? (ObjectNode)d.get("accounts") : d.putObject("accounts");
                     accounts.put(key, used + 1); d.put("total", dayUsed + 1);
@@ -82,7 +84,7 @@ final class NotebookUsageLedger {
                     var monthNames = new ArrayList<String>(); months.fieldNames().forEachRemaining(monthNames::add);
                     for (String name : monthNames) if (YearMonth.parse(name).isBefore(YearMonth.from(day).minusMonths(1))) months.remove(name);
                     atomicWrite(file, mapper.writeValueAsBytes(state));
-                    return new Quota(remaining - 1, remaining > 1 && dayUsed + 1 < daily && monthUsed + 1 < monthly);
+                    return new Quota(Math.max(0, remaining - 1), (personalExempt || remaining > 1) && dayUsed + 1 < daily && monthUsed + 1 < monthly);
                 }
             } catch (ResponseStatusException e) {throw e;}
             catch (Exception e) {throw unavailable();}

@@ -34,8 +34,8 @@ spring:
   
   servlet:
     multipart:
-      max-file-size: 10MB
-      max-request-size: 10MB
+      max-file-size: 50MB
+      max-request-size: 51MB
 
 server:
   port: 8080
@@ -72,6 +72,9 @@ app:
   privacy:
     guardian:
       operator-teacher-ids: ${GUARDIAN_PRIVACY_OPERATOR_TEACHER_IDS:}
+  print-notebook:
+    enabled: ${PRINT_NOTEBOOK_ENABLED:false}
+    storage-dir: ${PRINT_NOTEBOOK_STORAGE_DIR:}
   homework-pdf:
     enabled: ${HOMEWORK_PDF_ENABLED:false}
     storage-dir: ${HOMEWORK_PDF_STORAGE_DIR:}
@@ -82,6 +85,7 @@ app:
     references-dir: ${SOLUTION_NOTEBOOK_REFERENCE_DIR:}
     live:
       enabled: ${SOLUTION_NOTEBOOK_ENABLED:false}
+      render-mode: ${SOLUTION_NOTEBOOK_RENDER_MODE:code-handwriting}
       usage-dir: ${SOLUTION_NOTEBOOK_USAGE_DIR:}
       daily-limit: ${SOLUTION_NOTEBOOK_DAILY_LIMIT:3}
       global-daily-limit: ${SOLUTION_NOTEBOOK_GLOBAL_DAILY_LIMIT:20}

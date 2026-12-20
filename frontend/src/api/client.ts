@@ -333,7 +333,11 @@ export interface ConsentInfo {
 }
 
 interface Test {
-  pdfImportId?: string;
+  pdfImportId?: string | null;
+  archived?: boolean;
+  pdfManageable?: boolean;
+  pdfDeletable?: boolean;
+  pdfDeletionBlockedReason?: string | null;
   id?: number;
   title: string;
   academyId?: number;
@@ -450,6 +454,10 @@ interface TestSubmissionRoster {
 
 interface Homework {
   pdfImportId?: string | null;
+  archived?: boolean;
+  pdfManageable?: boolean;
+  pdfDeletable?: boolean;
+  pdfDeletionBlockedReason?: string | null;
   id?: number;
   title: string;
   questionCount: number;
@@ -710,12 +718,14 @@ export const studentUiFeedbackAPI = {
 
 // Tests API
 export const testAPI = {
-  getTests: (params?: ListQueryParams) => client.get('/tests', { params }),
+  getTests: (params?: ListQueryParams & { archived?: boolean }) => client.get('/tests', { params }),
   getTest: (id: number) => client.get(`/tests/${id}`),
   createTest: (data: Test) => client.post('/tests', data),
   copyTest: (sourceTestId: number, data: { targetClassId: number; title: string }) =>
     client.post<Test>(`/tests/${sourceTestId}/copy`, data),
   updateTest: (id: number, data: Test) => client.put(`/tests/${id}`, data),
+  setArchived: (id: number, archived: boolean) =>
+    client.put(`/tests/${id}/archive`, null, { params: { archived } }),
   deleteTest: (id: number) => client.delete(`/tests/${id}`),
   getTestStats: (id: number) => client.get(`/tests/${id}/stats`),
   getSubmissionRoster: (id: number) =>
@@ -762,9 +772,11 @@ export const homeworkAPI = {
   getAssignedLessons: (id: number) => client.get<Lesson[]>(`/homeworks/${id}/lessons`),
   assignToLessons: (id: number, lessonIds: number[], assignStudents: boolean) =>
     client.post<Lesson[]>(`/homeworks/${id}/lessons`, { lessonIds, assignStudents }),
-  getHomeworks: (params?: ListQueryParams) => client.get('/homeworks', { params }),
+  getHomeworks: (params?: ListQueryParams & { archived?: boolean }) => client.get('/homeworks', { params }),
   createHomework: (data: Homework) => client.post('/homeworks', data),
   updateHomework: (id: number, data: Homework) => client.put(`/homeworks/${id}`, data),
+  setArchived: (id: number, archived: boolean) =>
+    client.put(`/homeworks/${id}/archive`, null, { params: { archived } }),
   deleteHomework: (id: number) => client.delete(`/homeworks/${id}`),
   getUnattachedHomeworks: (academyId: number, classId: number) =>
     client.get('/homeworks/unattached', { params: { academyId, classId } }),

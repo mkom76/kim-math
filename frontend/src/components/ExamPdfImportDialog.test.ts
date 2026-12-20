@@ -40,6 +40,20 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.unstubAllGlobals() })
 
 describe('PDF 시험 등록 검토', () => {
+  it('유형을 직접 수정해도 인식한 정답·배점을 유지하고 선택한 유형을 제출한다', async () => {
+    const chosen = homeworkQuestionTypes.find(item => item.path[0] === '대수' && item.id !== type.id)!
+    const wrapper = await open(); await chooseAndAnalyze(wrapper)
+    wrapper.findAllComponents(ElCheckbox).at(-1)!.vm.$emit('update:modelValue', true)
+    await flushPromises()
+    wrapper.findComponent({ name: 'HomeworkQuestionTypePicker' }).vm.$emit('update:modelValue', chosen.id)
+    await flushPromises()
+    expect(button(wrapper, '문항 시험 등록').attributes('disabled')).toBeDefined()
+    wrapper.findAllComponents(ElCheckbox).at(-1)!.vm.$emit('update:modelValue', true)
+    await flushPromises()
+    vi.mocked(examPdfAPI.register).mockResolvedValue({ data: { ...result, state: 'REGISTERED', testId: 202 } } as never)
+    await button(wrapper, '문항 시험 등록').trigger('click'); await flushPromises()
+    expect(vi.mocked(examPdfAPI.register).mock.calls[0]![1].questions[0]).toEqual(expect.objectContaining({ typeId: chosen.id, answer: '2', points: 5 }))
+  }, 15000)
   // Element Plus widgets need extra rendering time when the full UI suite runs in parallel.
   it('교사 확인 전에는 등록을 막고 원본 번호와 유형 ID를 그대로 제출한다', async () => {
     const wrapper = await open(); await chooseAndAnalyze(wrapper)

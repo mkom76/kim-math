@@ -13,6 +13,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import org.springframework.transaction.annotation.Isolation;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -37,13 +40,29 @@ public class TestService {
     private final StudentClassEnrollmentService studentClassEnrollmentService;
     private final ExamPdfImportRepository examPdfImportRepository;
 
-    public Page<TestDto> getTests(Pageable pageable) {
-        var page = testRepository.findAll(pageable);
+    private final ExamPdfQuestionRepository pdfQuestions;
+    private static final String IN_USE = "수업 연결, 학생 답안 또는 오답노트 제작 기록이 있어 삭제할 수 없습니다. 숨기기를 이용해 주세요.";
+
+    public Page<TestDto> getTests(Pageable pageable, boolean archived) {
+        var ctx = TenantContext.current();
+        if (ctx == null || ctx.academyId() == null) throw new ForbiddenException("학원을 먼저 선택해 주세요.");
+        var page = testRepository.findForManagement(archived, pageable);
+        if (page.isEmpty()) return page.map(TestDto::from);
         var pdfs = examPdfImportRepository.findByTestIdIn(page.getContent().stream().map(Test::getId).toList())
-                .stream().collect(Collectors.toMap(ExamPdfImport::getTestId, ExamPdfImport::getId));
+                .stream().collect(Collectors.toMap(ExamPdfImport::getTestId, pdf -> pdf));
+        var unused = pdfs.isEmpty() ? Set.<Long>of() : Set.copyOf(testRepository.findUnusedIds(pdfs.keySet()));
         return page.map(test -> {
             var dto = TestDto.from(test);
-            dto.setPdfImportId(pdfs.get(test.getId()));
+            var pdf = pdfs.get(test.getId());
+            if (pdf == null) return dto;
+            dto.setPdfImportId(pdf.getId());
+            dto.setArchived(pdf.getArchivedAt() != null);
+            dto.setPdfManageable(ctx.role() != TeacherAcademyRole.ASSISTANT
+                    && authorizationService.canAccessClass(test.getAcademyClass()));
+            if (dto.isPdfManageable() && !dto.isArchived()) {
+                dto.setPdfDeletable(unused.contains(test.getId()));
+                if (!dto.isPdfDeletable()) dto.setPdfDeletionBlockedReason(IN_USE);
+            }
             return dto;
         });
     }
@@ -174,12 +193,53 @@ public class TestService {
         return TestDto.from(test);
     }
 
-    public void deleteTest(Long id) {
-        Test test = testRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Test not found"));
+    private Test lockForModification(Long id) {
+        var test = testRepository.findByIdForQuestionWrite(id)
+                .orElseThrow(() -> new ForbiddenException("접근 가능한 시험을 찾을 수 없습니다."));
         authorizationService.assertCanAccessTest(test);
-        assertNotPdfStructure(id);
-        testRepository.delete(test);
+        return test;
+    }
+
+    private void checkRegistered(Test test, ExamPdfImport pdf) {
+        authorizationService.assertNotAssistant();
+        authorizationService.assertCanModifyClass(test.getAcademyClass());
+        if (!"REGISTERED".equals(pdf.getState())) throw new IllegalArgumentException("등록된 PDF 시험이 아닙니다.");
+    }
+
+    public void setArchived(Long id, boolean archived) {
+        var test = lockForModification(id);
+        var pdf = examPdfImportRepository.findLockedByTestId(id)
+                .orElseThrow(() -> new IllegalArgumentException("PDF 시험만 숨길 수 있습니다."));
+        checkRegistered(test, pdf);
+        if ((pdf.getArchivedAt() != null) == archived) return;
+        var now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
+        pdf.setArchivedAt(archived ? now : null);
+        pdf.setUpdatedAt(now);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void deleteTest(Long id) {
+        var test = lockForModification(id);
+        var registered = examPdfImportRepository.findLockedByTestId(id);
+        if (registered.isEmpty()) {
+            testRepository.delete(test);
+            return;
+        }
+        var pdf = registered.get();
+        checkRegistered(test, pdf);
+        if (pdf.getArchivedAt() != null) throw new IllegalArgumentException("다시 표시한 뒤 삭제해 주세요.");
+        if (testRepository.findUnusedIds(List.of(id)).isEmpty()) throw new IllegalArgumentException(IN_USE);
+
+        // The existing cleanup worker can only see the cancellation after commit.
+        var now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
+        pdf.setTestId(null);
+        pdf.setState("CANCELLED");
+        pdf.setExpiresAt(now);
+        pdf.setUpdatedAt(now);
+        examPdfImportRepository.flush();
+        pdfQuestions.deleteDraftRows(pdf.getId());
+        testQuestionRepository.deleteUnusedPdfQuestions(id);
+        if (testRepository.deleteUnlinked(id) != 1) throw new IllegalArgumentException(IN_USE);
     }
 
     public void saveTestAnswers(TestAnswersDto dto) {

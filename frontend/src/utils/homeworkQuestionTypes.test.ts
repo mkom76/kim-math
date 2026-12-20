@@ -9,12 +9,22 @@ import {
 } from './homeworkQuestionTypes'
 
 describe('PDF 숙제 문항의 유형 기준', () => {
-  it('검토한 529개 유형의 고유 ID와 네 단계 경로를 보존한다', () => {
-    expect(homeworkQuestionTypes).toHaveLength(529)
-    expect(new Set(homeworkQuestionTypes.map(type => type.id)).size).toBe(529)
-    expect(new Set(homeworkQuestionTypes.map(type => type.code)).size).toBe(529)
+  it('검토한 538개 유형의 고유 ID와 네 단계 경로를 보존한다', () => {
+    expect(homeworkQuestionTypes).toHaveLength(538)
+    expect(new Set(homeworkQuestionTypes.map(type => type.id)).size).toBe(538)
+    expect(new Set(homeworkQuestionTypes.map(type => type.code)).size).toBe(538)
     expect(homeworkQuestionTypes.every(type => type.path.length === 4)).toBe(true)
-    expect(homeworkTypeCatalogVersion).toMatch(/^2026-11-13-[a-f0-9]{16}$/)
+    expect(homeworkTypeCatalogVersion).toMatch(/^2026-12-19-[a-f0-9]{16}$/)
+    const counting = homeworkQuestionTypes.filter(type => type.path[1] === '경우의 수')
+    expect(counting).toHaveLength(12)
+    expect(counting.every(type => type.path[0] === '공통수학1')).toBe(true)
+    const geometry = homeworkQuestionTypes.filter(type => type.path[1] === '도형의 방정식')
+    expect(geometry).toHaveLength(40)
+    expect(geometry.every(type => type.path[0] === '공통수학2')).toBe(true)
+    expect(getHomeworkQuestionType('type-a5be9c77-f2ce-572e-9ac4-2b2065247836')?.path).toEqual(['공통수학2', '도형의 방정식', '평면좌표', '두 점 사이의 거리'])
+    const matrices = homeworkQuestionTypes.filter(type => type.path[1] === '행렬')
+    expect(matrices).toHaveLength(9)
+    expect(matrices.every(type => type.path[0] === '공통수학1')).toBe(true)
     expect(homeworkTypeOptions.map(option => option.label)).toEqual(['공통수학1', '공통수학2', '대수', '미적분1'])
   })
 

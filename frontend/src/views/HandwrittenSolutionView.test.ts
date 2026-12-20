@@ -23,6 +23,8 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('@/api/solutionNotebook', () => ({ solutionNotebookAPI: api }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+const composer = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/handwritingComposer', () => ({ composeNotebookSolution: composer }))
 const revoke = vi.fn()
 function mountView() {
   return mount(HandwrittenSolutionView, {
@@ -50,6 +52,7 @@ async function choose(wrapper: ReturnType<typeof mountView>, file: File) {
 describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    composer.mockReset().mockResolvedValue({ ok: false })
     api.config.mockResolvedValue({
       enabled: false,
       mode: 'mock',
@@ -89,6 +92,23 @@ describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
     expect(view.get('.question-quota').text()).toContain('오늘 남은 질문 3 / 3회')
     expect(view.find('.daily-limit-notice').exists()).toBe(false)
     expect(api.livePhoto).not.toHaveBeenCalled()
+    view.unmount()
+  })
+  it('개인 한도 면제 계정에는 남은 3회와 자정 초기화 대신 면제 안내를 표시한다', async () => {
+    api.liveConfig.mockResolvedValue({
+      enabled: true,
+      ready: true,
+      dailyLimit: 3,
+      remainingToday: 0,
+      dailyLimitReached: false,
+      personalDailyLimitExempt: true,
+    })
+    const view = mountView()
+    await flushPromises()
+    expect(view.get('.question-quota').text()).toContain('하루 질문 횟수 제한 없이')
+    expect(view.get('.question-quota').text()).not.toContain('오늘 남은 질문')
+    expect(view.get('.question-quota').text()).not.toContain('밤 12시')
+    expect(view.find('.daily-limit-notice').exists()).toBe(false)
     view.unmount()
   })
   it('3회 소진 후 추가 사진에는 자정 안내를 표시하고 새 AI 요청을 막는다', async () => {
@@ -495,7 +515,7 @@ describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
     }
     expect(api.photoRemove).toHaveBeenCalledWith('real-1')
   })
-  it('사이트에서는 명시적인 전송 확인 후 전용 API로 사진과 회전값만 보내고 이미지를 받는다', async () => {
+  it('사이트에서는 명시적인 전송 확인 후 전용 API로 사진과 회전값만 보내고 수학 검증 후 바로 필체로 조합한다', async () => {
     api.liveConfig.mockResolvedValue({
       enabled: true,
       ready: true,
@@ -526,12 +546,19 @@ describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
       state: 'SUCCEEDED',
       question: '새 문제',
       solution: { title: '실제 풀이', steps: ['단계'], answer: '2' },
-      imageAvailable: true,
-      verified: true,
+      renderMode: 'CLIENT_HANDWRITING',
+      imageAvailable: false,
+      verified: false,
+      verification: { stage: 'MATH', verdict: 'PASSED', issues: [] },
       message: '사진으로 만든 해설',
       expiresAt: new Date(Date.now() + 600000).toISOString(),
     })
     api.liveImage.mockResolvedValue(new Blob(['png'], { type: 'image/png' }))
+    composer.mockResolvedValue({
+      ok: true,
+      blob: new Blob(['composed'], { type: 'image/png' }),
+      usedFallbackFont: true,
+    })
     const view = mountView()
     try {
       await flushPromises()
@@ -552,8 +579,10 @@ describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
       expect(view.find('.mock-read-button').exists()).toBe(false)
       expect(api.photo).not.toHaveBeenCalled()
       expect(view.get('.read-question').text()).toContain('새 문제')
-      expect(view.get('a[download]').attributes('download')).toBe('김수학_AI해설.png')
-      expect(api.liveImage).toHaveBeenCalledWith('real-1')
+      expect(view.get('a[download]').attributes('download')).toBe('김수학_수희쌤필체.png')
+      expect(api.liveImage).not.toHaveBeenCalled()
+      expect(composer).toHaveBeenCalledOnce()
+      expect(view.find('.handwriting-choices').exists()).toBe(false)
     } finally {
       view.unmount()
       context.mockRestore()
@@ -562,5 +591,202 @@ describe('손글씨 풀이 시제품의 샘플 구분과 사진 수명', () => {
       else Reflect.deleteProperty(HTMLImageElement.prototype, 'decode')
     }
     expect(api.liveRemove).toHaveBeenCalledWith('real-1')
+  })
+  async function compositionResult(
+    state = 'SUCCEEDED',
+    verified = true,
+    direct = false,
+    directReport: unknown = { stage: 'MATH', verdict: 'PASSED', issues: [] },
+    server = false,
+  ) {
+    api.config.mockResolvedValue({ enabled: true, mode: 'mock', fixture: 'rational-asymptote' })
+    api.read.mockResolvedValue({
+      id: 'read-compose',
+      mode: 'mock',
+      state: 'SUCCEEDED',
+      question: '가상 문제',
+    })
+    api.solve.mockResolvedValue({
+      id: 'compose',
+      mode: 'mock',
+      state,
+      question: '가상 문제',
+      solution: {
+        title: '계산',
+        steps: ['a=2, b=3이므로', 'a+b=5이다.'],
+        answer: '5',
+        diagram: '',
+      },
+      renderMode: server ? 'SERVER_IMAGE' : direct ? 'CLIENT_HANDWRITING' : undefined,
+      verification: direct ? directReport : undefined,
+      imageAvailable: direct ? false : verified,
+      verified: direct ? false : verified,
+      message: '가상 결과',
+      expiresAt: new Date(Date.now() + 600000).toISOString(),
+    })
+    api.image.mockResolvedValue(new Blob(['server-original'], { type: 'image/png' }))
+    URL.createObjectURL = vi.fn((blob: Blob) =>
+      blob.size === 8 ? 'blob:composed' : 'blob:original',
+    )
+    const view = mountView()
+    await flushPromises()
+    await view.get('.mock-read-button').trigger('click')
+    await flushPromises()
+    return view
+  }
+  it('검토된 서버 손글씨 이미지는 조각 조합으로 덮어쓰지 않는다', async () => {
+    composer.mockResolvedValue({
+      ok: true,
+      blob: new Blob(['composed'], { type: 'image/png' }),
+      usedFallbackFont: false,
+    })
+    const view = await compositionResult('SUCCEEDED', true, false, undefined, true)
+    expect(view.get('.sample-image-button img').attributes('src')).toBe('blob:original')
+    expect(composer).not.toHaveBeenCalled()
+    expect(view.find('.handwriting-choices').exists()).toBe(false)
+    expect(api.image).toHaveBeenCalledOnce()
+    view.unmount()
+  })
+  it('검토가 끝난 풀이를 실제 필체로 조합하고 기존 AI 이미지와 전환·저장할 수 있다', async () => {
+    composer.mockResolvedValue({
+      ok: true,
+      blob: new Blob(['composed'], { type: 'image/png' }),
+      usedFallbackFont: true,
+    })
+    const view = await compositionResult()
+    expect(composer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ answer: '5' }))
+    expect(view.get('.sample-image-button img').attributes('src')).toBe('blob:composed')
+    expect(view.get('.composition-notice').text()).toContain('일반 글꼴 없이 선생님 필기')
+    expect(view.get('a[download]').attributes('download')).toBe('김수학_수희쌤필체.png')
+    await view.get('.handwriting-choices button:last-child').trigger('click')
+    expect(view.get('.sample-image-button img').attributes('src')).toBe('blob:original')
+    expect(view.get('a[download]').attributes('download')).toBe('김수학_모의해설.png')
+    expect(api.image).toHaveBeenCalledTimes(1)
+    expect(fetch).not.toHaveBeenCalled()
+    view.unmount()
+    expect(revoke).toHaveBeenCalledWith('blob:composed')
+    expect(revoke).toHaveBeenCalledWith('blob:original')
+  })
+  it('복잡한 수식의 조합 실패에는 기존 AI 이미지를 유지한다', async () => {
+    const view = await compositionResult()
+    expect(view.get('.sample-image-button img').attributes('src')).toBe('blob:original')
+    expect(view.text()).toContain('기존 AI 이미지로 보여드려요')
+    expect(view.find('.handwriting-choices').exists()).toBe(false)
+    view.unmount()
+  })
+  it('검증에 실패한 풀이를 필체로 조합해 우회 노출하지 않는다', async () => {
+    const view = await compositionResult('REVIEW_REQUIRED', false)
+    expect(composer).not.toHaveBeenCalled()
+    expect(view.find('a[download]').exists()).toBe(false)
+    expect(api.image).not.toHaveBeenCalled()
+    view.unmount()
+  })
+  it('새 사진 선택 후 늦게 끝난 필체 조합 결과는 표시하지 않는다', async () => {
+    let resolve!: (value: { ok: true; blob: Blob; usedFallbackFont: boolean }) => void
+    composer.mockImplementation(
+      () =>
+        new Promise((r) => {
+          resolve = r
+        }),
+    )
+    const view = await compositionResult()
+    await choose(view, new File(['new'], 'new.png', { type: 'image/png' }))
+    resolve({
+      ok: true,
+      blob: new Blob(['composed'], { type: 'image/png' }),
+      usedFallbackFont: false,
+    })
+    await flushPromises()
+    expect(view.find('.sample-image-button').exists()).toBe(false)
+    expect(URL.createObjectURL).not.toHaveBeenCalledWith(expect.objectContaining({ size: 8 }))
+    view.unmount()
+  })
+  it('서버 이미지가 없어도 수학 검증을 통과하면 바로 필체를 조합한다', async () => {
+    composer.mockResolvedValue({
+      ok: true,
+      blob: new Blob(['composed'], { type: 'image/png' }),
+      usedFallbackFont: true,
+    })
+    const view = await compositionResult('SUCCEEDED', false, true)
+    expect(composer).toHaveBeenCalledOnce()
+    expect(api.image).not.toHaveBeenCalled()
+    expect(api.liveImage).not.toHaveBeenCalled()
+    expect(api.photoImage).not.toHaveBeenCalled()
+    expect(view.get('.sample-image-button img').attributes('src')).toBe('blob:composed')
+    expect(view.get('a[download]').attributes('download')).toBe('김수학_수희쌤필체.png')
+    expect(view.find('.handwriting-choices').exists()).toBe(false)
+    expect(view.text()).not.toContain('AI 이미지와 비교')
+    view.unmount()
+    expect(revoke).toHaveBeenCalledWith('blob:composed')
+  })
+  it('직접 조합할 수 없는 수식도 수학 검증을 마친 텍스트는 제공한다', async () => {
+    const view = await compositionResult('SUCCEEDED', false, true)
+    expect(view.get('.solution-text').text()).toContain('a+b=5이다.')
+    expect(view.text()).toContain('검증된 풀이 텍스트로 보여드려요')
+    expect(view.find('a[download]').exists()).toBe(false)
+    expect(view.find('[role="alert"]').exists()).toBe(false)
+    expect(api.image).not.toHaveBeenCalled()
+    view.unmount()
+  })
+  it('필기 글자가 부족하면 일반 글꼴이나 기존 AI 이미지로 몰래 대체하지 않는다', async () => {
+    composer.mockResolvedValue({ ok: false, missingGlyphs: ['꿍', '쨩'] })
+    const view = await compositionResult('SUCCEEDED', false, true)
+    expect(view.get('.solution-text').text()).toContain('a+b=5이다.')
+    expect(view.text()).toContain('선생님 필기 자료가 더 필요한 글자')
+    expect(view.find('a[download]').exists()).toBe(false)
+    expect(api.image).not.toHaveBeenCalled()
+    expect(api.liveImage).not.toHaveBeenCalled()
+    view.unmount()
+  })
+  it('검증 단계가 없거나 이미지 단계이거나 실패한 응답은 조합하지 않고 후보 풀이도 숨긴다', async () => {
+    for (const report of [
+      null,
+      { stage: 'IMAGE', verdict: 'PASSED', issues: [] },
+      { stage: 'MATH', verdict: 'MISMATCH', issues: [] },
+    ]) {
+      composer.mockClear()
+      const view = await compositionResult('SUCCEEDED', false, true, report)
+      expect(composer).not.toHaveBeenCalled()
+      expect(view.text()).toContain('수학 검증 결과를 확인하지 못했어요')
+      expect(view.find('.solution-text').text()).not.toContain('a+b=5이다.')
+      expect(view.find('a[download]').exists()).toBe(false)
+      view.unmount()
+    }
+  })
+  it('직접 조합 중 취소하면 늦게 도착한 이미지가 나타나지 않는다', async () => {
+    let resolve!: (value: { ok: true; blob: Blob; usedFallbackFont: boolean }) => void
+    composer.mockImplementation(
+      () =>
+        new Promise((r) => {
+          resolve = r
+        }),
+    )
+    const view = await compositionResult('SUCCEEDED', false, true)
+    await view.get('.cancel-job').trigger('click')
+    resolve({
+      ok: true,
+      blob: new Blob(['composed'], { type: 'image/png' }),
+      usedFallbackFont: false,
+    })
+    await flushPromises()
+    expect(view.find('.sample-image-button').exists()).toBe(false)
+    expect(view.find('a[download]').exists()).toBe(false)
+    expect(api.image).not.toHaveBeenCalled()
+    view.unmount()
+  })
+  it('조합이 지연되면 추가 AI 요청 없이 검증된 텍스트로 전환한다', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    composer.mockImplementation(() => new Promise(() => {}))
+    try {
+      const view = await compositionResult('SUCCEEDED', false, true)
+      await vi.advanceTimersByTimeAsync(8001)
+      await flushPromises()
+      expect(view.get('.solution-text').text()).toContain('a+b=5이다.')
+      expect(view.find('.mock-progress').exists()).toBe(false)
+      expect(api.image).not.toHaveBeenCalled()
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

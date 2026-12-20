@@ -147,13 +147,18 @@ public class LessonService {
     /**
      * Attach a test to a lesson
      */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public LessonDto attachTest(Long lessonId, Long testId) {
         Lesson lesson = lessonRepository.findById(lessonId)
                 .orElseThrow(() -> new RuntimeException("Lesson not found"));
         authorizationService.assertCanAccessLesson(lesson);
-        Test test = testRepository.findById(testId)
+        Test test = testRepository.findByIdForQuestionWrite(testId)
                 .orElseThrow(() -> new RuntimeException("Test not found"));
         authorizationService.assertCanAccessTest(test);
+
+        if (test.getLesson() == null && testRepository.isArchived(testId)) {
+            throw new IllegalArgumentException("숨긴 시험은 다시 표시한 뒤 연결해 주세요.");
+        }
 
         // Validate: test must not already be attached to another lesson
         if (test.getLesson() != null && !test.getLesson().getId().equals(lessonId)) {
@@ -180,7 +185,7 @@ public class LessonService {
         Lesson lesson = lessonRepository.findLockedById(lessonId)
                 .orElseThrow(() -> new RuntimeException("Lesson not found"));
         authorizationService.assertCanAccessLesson(lesson);
-        Homework homework = homeworkRepository.findById(homeworkId)
+        Homework homework = homeworkRepository.findLockedById(homeworkId)
                 .orElseThrow(() -> new RuntimeException("Homework not found"));
         authorizationService.assertCanAccessHomework(homework);
 
@@ -189,6 +194,9 @@ public class LessonService {
             throw new ForbiddenException("같은 학원의 수업에만 숙제를 배정할 수 있습니다");
         }
         if (lesson.getSharedHomeworks().stream().noneMatch(item -> item.getId().equals(homeworkId))) {
+            if (homeworkRepository.isArchived(homeworkId)) {
+                throw new IllegalArgumentException("숨긴 숙제는 다시 표시한 뒤 배정해 주세요.");
+            }
             lesson.getSharedHomeworks().add(homework);
             homework.getSharedLessons().add(lesson);
         }

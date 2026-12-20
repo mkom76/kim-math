@@ -87,7 +87,9 @@ class KakaoMainFeatureSecurityIntegrationTest {
             "/api/solution-notebook/live-jobs",
             "/api/homeworks/pdf-imports",
             "/api/tests/pdf-imports",
-            "/api/tests/1/omr/scan"
+            "/api/tests/1/omr/scan",
+            "/api/tests/1/print-notebooks",
+            "/api/tests/1/print-notebooks/workers"
     })
     void student_without_current_self_consent_cannot_submit_new_feature_requests(String path) throws Exception {
         mvc.perform(post(path).session(studentSession()).with(csrf())
@@ -115,7 +117,8 @@ class KakaoMainFeatureSecurityIntegrationTest {
         mvc.perform(get("/api/solution-notebook/config").session(session))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.mode").value("mock"));
         for (String path : new String[]{"/api/homeworks/pdf-config", "/api/tests/pdf-config",
-                "/api/tests/1/omr/submissions/1/review"}) {
+                "/api/tests/1/omr/submissions/1/review", "/api/tests/1/print-notebooks",
+                "/api/tests/1/print-notebooks/pdf/areas"}) {
             mvc.perform(get(path).session(session)).andExpect(status().isForbidden());
         }
     }
@@ -123,7 +126,11 @@ class KakaoMainFeatureSecurityIntegrationTest {
     private static Stream<String> featureReadPaths() {
         return Stream.of("/api/solution-notebook/config", "/api/solution-notebook/live-config",
                 "/api/solution-notebook/trial-config", "/api/homeworks/pdf-config", "/api/homeworks/pdf-types",
-                "/api/tests/pdf-config", "/api/tests/1/omr/submissions/1/review");
+                "/api/tests/pdf-config", "/api/tests/1/omr/submissions/1/review",
+                "/api/tests/1/print-notebooks", "/api/tests/1/print-notebooks/materials",
+                "/api/tests/1/print-notebooks/workers", "/api/tests/1/print-notebooks/pdf",
+                "/api/tests/1/print-notebooks/pdf/areas", "/api/tests/1/print-notebooks/pdf/question/1",
+                "/api/tests/1/print-notebooks/example-job/download");
     }
 
     private MockHttpSession studentSession() {

@@ -13,6 +13,8 @@ public interface HomeworkPdfImportRepository extends JpaRepository<HomeworkPdfIm
     Optional<HomeworkPdfImport> findLocked(@Param("id") String id);
     Optional<HomeworkPdfImport> findByTeacherIdAndRequestKey(Long teacherId, String requestKey);
     List<HomeworkPdfImport> findByHomeworkIdIn(Collection<Long> ids);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<HomeworkPdfImport> findLockedByHomeworkId(Long homeworkId);
     boolean existsByHomeworkId(Long homeworkId);
     long countByTeacherIdAndCreatedAtAfter(Long teacherId, LocalDateTime after);
     long countByCreatedAtAfter(LocalDateTime after);

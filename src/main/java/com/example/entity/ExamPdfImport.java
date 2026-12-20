@@ -30,6 +30,7 @@ public class ExamPdfImport {
     @Column(nullable = false) private LocalDateTime expiresAt;
     @Column(nullable = false) private LocalDateTime createdAt;
     @Column(nullable = false) private LocalDateTime updatedAt;
+    @Column(name = "archived_at") private LocalDateTime archivedAt;
     @Version private Long version;
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name="academy_id",insertable=false,updatable=false,foreignKey=@ForeignKey(name="fk_exam_pdf_import_academy"))
     private Academy academyReference;

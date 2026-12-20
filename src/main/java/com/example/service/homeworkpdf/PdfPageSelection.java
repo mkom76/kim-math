@@ -18,7 +18,7 @@ public final class PdfPageSelection {
             if(original.isEncrypted())throw bad();
             var questions=parse(questionPages,original.getNumberOfPages());
             var solutions=parse(solutionPages,original.getNumberOfPages());
-            if(questions.stream().anyMatch(solutions::contains)||questions.size()+solutions.size()>HomeworkPdfFiles.MAX_PAGES)throw bad();
+            if(questions.stream().anyMatch(solutions::contains)||questions.size()+solutions.size()>HomeworkPdfFiles.EXAM_MAX_PAGES)throw bad();
             var combined=new java.util.ArrayList<Integer>(questions);combined.addAll(solutions);
             for(int number:combined) copyPage(selected,original.getPage(number-1));
             stableId(selected,source,combined.toString());
@@ -26,7 +26,7 @@ public final class PdfPageSelection {
         }catch(IOException e){throw bad();}
     }
     private static TreeSet<Integer> parse(String expression,int total) {
-        if(expression==null||expression.isBlank()||expression.length()>200)throw bad();
+        if(expression==null||expression.isBlank()||expression.length()>1000)throw bad();
         var result=new TreeSet<Integer>();
         try {
             for(String token:expression.split(",",-1)) {
@@ -40,7 +40,7 @@ public final class PdfPageSelection {
     }
     public static byte[] select(byte[] source, String expression) {
         if (expression == null || expression.isBlank()) return source;
-        if (source.length > HomeworkPdfFiles.MAX_BYTES || expression.length() > 200) throw bad();
+        if (source.length > HomeworkPdfFiles.MAX_BYTES || expression.length() > 1000) throw bad();
         try (var original = Loader.loadPDF(source); var selected = new PDDocument(); var output = new ByteArrayOutputStream()) {
             if (original.isEncrypted()) throw bad();
             var pages = parse(expression,original.getNumberOfPages());
@@ -52,7 +52,7 @@ public final class PdfPageSelection {
             return output.toByteArray();
         } catch (IOException | NumberFormatException exception) { throw bad(); }
     }
-    private static void copyPage(PDDocument selected,org.apache.pdfbox.pdmodel.PDPage source) throws IOException {
+    static void copyPage(PDDocument selected,org.apache.pdfbox.pdmodel.PDPage source) throws IOException {
         // Copy visible page content, not links/actions or page-tree references
         // that could pull excluded pages into the uploaded document.
         var page=new org.apache.pdfbox.pdmodel.PDPage(source.getMediaBox());
@@ -71,6 +71,6 @@ public final class PdfPageSelection {
         document.getDocument().getTrailer().setItem(COSName.ID,ids);
     }
     private static ResponseStatusException bad() {
-        return new ResponseStatusException(HttpStatus.BAD_REQUEST, "PDF의 실제 페이지 번호를 1-3,5 형식으로 입력해 주세요. 선택은 20쪽 이내여야 합니다.");
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, "PDF의 실제 페이지 번호를 1-3,5 형식으로 입력해 주세요. 숙제는 최대 100쪽, 시험은 최대 20쪽까지 선택할 수 있습니다.");
     }
 }

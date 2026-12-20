@@ -5,6 +5,7 @@ import com.example.service.notebook.NotebookTypes.Solution;
 public interface NotebookPhotoAi {
     record Draft(String question, Solution solution) {}
     boolean ready();
+    default boolean imageReady() {return ready();}
     Draft solve(byte[] photo);
     boolean verifyMath(byte[] photo, Draft draft);
     byte[] render(Draft draft);
