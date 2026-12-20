@@ -243,6 +243,29 @@ export interface StudentPrivacyPurgeRequest {
   reason: StudentPrivacyReason;
   identityVerified: boolean;
   confirmationStudentId: number;
+  printNotebookRevision: string;
+  printNotebookAcknowledged: boolean;
+}
+
+export interface StudentPrivacyPrintNotebooks {
+  readonly revision: string;
+  readonly jobs: number;
+  readonly studentCopies: number;
+  readonly files: number;
+  readonly sharedJobs: number;
+  readonly otherStudentCopies: number;
+}
+
+export type PrintNotebookCleanup =
+  | { readonly status: 'COMPLETED'; readonly pendingFiles: 0 }
+  | { readonly status: 'PENDING'; readonly pendingFiles: number }
+  | { readonly status: 'UNKNOWN'; readonly pendingFiles: null };
+
+export interface PrintNotebookFileDeletion {
+  readonly id: number;
+  readonly createdAt: string;
+  readonly attempts: number;
+  readonly lastFailure: string | null;
 }
 
 export interface StudentPrivacyImpact {
@@ -263,6 +286,7 @@ export interface StudentPrivacyPreview {
   accountWillBeDeleted: boolean;
   accountRetentionReason?: string;
   kakaoUnlinkRequired: boolean;
+  printNotebooks: StudentPrivacyPrintNotebooks;
 }
 
 export interface StudentPrivacyPurgeResult {
@@ -270,6 +294,9 @@ export interface StudentPrivacyPurgeResult {
   impacts: StudentPrivacyImpact[];
   accountDeleted: boolean;
   kakaoUnlinkRequests: number;
+  printNotebooks: StudentPrivacyPrintNotebooks;
+  printNotebookDeletionBatchId: string | null;
+  printNotebookCleanup: PrintNotebookCleanup;
 }
 
 export interface KakaoUnlinkJob {
@@ -621,6 +648,10 @@ export const studentPrivacyAPI = {
     client.post<StudentPrivacyPreview>(`/admin/student-privacy/${id}/preview`, data),
   purge: (id: number, data: StudentPrivacyPurgeRequest) =>
     client.post<StudentPrivacyPurgeResult>(`/admin/student-privacy/${id}/purge`, data),
+  getPrintNotebookFiles: () =>
+    client.get<PrintNotebookFileDeletion[]>('/admin/student-privacy/print-notebook-files'),
+  retryPrintNotebookFile: (id: number, confirmationJobId: number) =>
+    client.post<PrintNotebookCleanup>(`/admin/student-privacy/print-notebook-files/${id}/retry`, { confirmationJobId }),
 };
 
 export const kakaoUnlinkAPI = {

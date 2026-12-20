@@ -16,9 +16,11 @@ public class PrintFiles {
         catch(Exception e) {throw new IllegalStateException(e);}
     }
     public boolean configured(){return root!=null;}
+    public static boolean validKey(String key) {
+        return key != null && key.matches("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\\.zip");
+    }
     private Path path(String key) throws IOException {
-        if(root==null || !key.matches("[a-f0-9-]{36}\\.zip"))throw new IOException("Invalid artifact key");
-        Files.createDirectories(root);
+        if(root==null || !validKey(key))throw new IOException("Invalid artifact key");
         if(Files.isSymbolicLink(root))throw new IOException("Invalid storage directory");
         Path p=root.resolve(key);
         if(Files.isSymbolicLink(p))throw new IOException("Invalid artifact path");
@@ -49,7 +51,11 @@ public class PrintFiles {
         }
         if(names.size()!=count)throw new IOException("Student file count mismatch");
     }
-    public String write(byte[] data)throws IOException {String key=UUID.randomUUID()+".zip";Files.write(path(key),data,StandardOpenOption.CREATE_NEW);return key;}
+    public String write(byte[] data)throws IOException {String key=UUID.randomUUID()+".zip";if(root!=null)Files.createDirectories(root);Files.write(path(key),data,StandardOpenOption.CREATE_NEW);return key;}
     public byte[] read(String key)throws IOException {Path p=path(key);if(Files.size(p)>MAX_BYTES)throw new IOException("Artifact too large");return Files.readAllBytes(p);}
-    public void delete(String key)throws IOException {if(key!=null)Files.deleteIfExists(path(key));}
+    public void delete(String key)throws IOException {
+        if(key==null)return;
+        if(root==null || !Files.isDirectory(root))throw new IOException("Storage directory unavailable");
+        Files.deleteIfExists(path(key));
+    }
 }

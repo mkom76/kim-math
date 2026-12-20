@@ -7,10 +7,12 @@ import com.example.dto.StudentPrivacyPurgePreviewDto;
 import com.example.dto.StudentPrivacyPurgeReason;
 import com.example.dto.StudentPrivacyPurgeRequest;
 import com.example.dto.StudentPrivacyPurgeResultDto;
+import com.example.dto.PrintNotebookCleanupDto;
 import com.example.entity.Student;
 import com.example.exception.ForbiddenException;
 import com.example.repository.StudentRepository;
 import com.example.service.kakao.KakaoUnlinkService;
+import com.example.service.printnotebook.PrintNotebookPrivacyService;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -34,6 +36,7 @@ public class StudentPrivacyPurgeService {
     // Child-first fixed inventory shared by the preview and the transaction.
     // Add every new student-owned table here, including scalar-ID and ON DELETE CASCADE tables.
     // Unknown RESTRICT/NO ACTION FKs fail closed; they do not replace inventory maintenance.
+    // JSON snapshots and server ZIPs have their separate inventory in PrintNotebookPrivacyService.
     private static final List<Reference> STUDENT_REFERENCES = List.of(
             new Reference("submissionDetails", "시험 답안·문항별 평가", "student_submission_details",
                     "submission_id IN (SELECT id FROM student_submissions WHERE " + STUDENT_ROWS + ")"),
@@ -77,6 +80,7 @@ public class StudentPrivacyPurgeService {
     private final EntityManager entityManager;
     private final KakaoUnlinkService kakaoUnlinkService;
     private final GuardianLifecycleService guardianLifecycleService;
+    private final PrintNotebookPrivacyService printNotebookPrivacyService;
 
     @Transactional(readOnly = true)
     public List<StudentDto> getExpiredStudents() {
@@ -102,7 +106,7 @@ public class StudentPrivacyPurgeService {
     @Transactional(readOnly = true)
     public StudentPrivacyPurgePreviewDto preview(Long studentId, StudentPrivacyPurgeRequest request) {
         Selection selection = load(studentId, request, false);
-        return snapshot(selection, request.reason(), LocalDateTime.now()).preview();
+        return snapshot(selection, request.reason(), LocalDateTime.now(), false).preview();
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
@@ -119,10 +123,13 @@ public class StudentPrivacyPurgeService {
         guardianLifecycleService.lockAccounts(guardianAccounts);
         entityManager.flush();
         // Do not trust a previous browser preview: rebuild eligibility and impact under the locks.
-        Snapshot snapshot = snapshot(selection, request.reason(), LocalDateTime.now());
+        Snapshot snapshot = snapshot(selection, request.reason(), LocalDateTime.now(), true);
         if (!snapshot.preview().eligible()) {
             throw new IllegalArgumentException(String.join(" / ", snapshot.preview().blockers()));
         }
+        printNotebookPrivacyService.assertConfirmation(snapshot.printNotebooks(), request);
+        String printNotebookBatchId = printNotebookPrivacyService.erase(selection.student().getAcademy().getId(),
+                snapshot.printNotebooks());
         List<String> kakaoSubjects = snapshot.preview().accountWillBeDeleted()
                 ? jdbc.queryForList("SELECT provider_subject FROM oauth_identities "
                         + "WHERE account_id = :accountId AND provider = 'KAKAO'",
@@ -144,7 +151,8 @@ public class StudentPrivacyPurgeService {
         entityManager.flush();
         entityManager.clear();
         return new StudentPrivacyPurgeResultDto(studentId, snapshot.preview().impacts(),
-                snapshot.preview().accountWillBeDeleted(), kakaoSubjects.size());
+                snapshot.preview().accountWillBeDeleted(), kakaoSubjects.size(), snapshot.preview().printNotebooks(),
+                printNotebookBatchId, PrintNotebookCleanupDto.pending(snapshot.preview().printNotebooks().files()));
     }
 
     private Selection load(Long studentId, StudentPrivacyPurgeRequest request, boolean lock) {
@@ -177,13 +185,15 @@ public class StudentPrivacyPurgeService {
             frontier = sources.stream().filter(studentIds::add).toList();
         }
         parameters.addValue("studentIds", List.copyOf(studentIds));
-        return new Selection(student, parameters);
+        return new Selection(student, parameters, List.copyOf(studentIds));
     }
 
-    private Snapshot snapshot(Selection selection, StudentPrivacyPurgeReason reason, LocalDateTime now) {
+    private Snapshot snapshot(Selection selection, StudentPrivacyPurgeReason reason, LocalDateTime now, boolean lock) {
         Student student = selection.student();
         MapSqlParameterSource parameters = selection.parameters();
         List<String> blockers = new ArrayList<>();
+        var notebooks = printNotebookPrivacyService.plan(student.getAcademy().getId(), selection.studentIds(), lock);
+        blockers.addAll(notebooks.blockers());
         if (reason == StudentPrivacyPurgeReason.RETENTION_EXPIRED) {
             if (student.getWithdrawnAt() == null) {
                 blockers.add("관리자가 확정한 최종 퇴원일이 없습니다");
@@ -232,8 +242,8 @@ public class StudentPrivacyPurgeService {
                 deleteAccount, accountExists && !deleteAccount
                 ? "교사·보호자 역할 또는 다른 학생의 기록이 연결된 공통 로그인 계정은 유지됩니다." : null,
                 deleteAccount && count("oauth_identities", "account_id = :accountId AND provider = 'KAKAO'",
-                        parameters) > 0);
-        return new Snapshot(preview, deletions);
+                        parameters) > 0, notebooks.impact());
+        return new Snapshot(preview, deletions, notebooks);
     }
 
     private boolean accountHasOtherReferences(MapSqlParameterSource parameters) {
@@ -268,6 +278,7 @@ public class StudentPrivacyPurgeService {
 
     private record Reference(String key, String label, String table, String where) {}
     private record Deletion(Reference reference, long count) {}
-    private record Selection(Student student, MapSqlParameterSource parameters) {}
-    private record Snapshot(StudentPrivacyPurgePreviewDto preview, List<Deletion> deletions) {}
+    private record Selection(Student student, MapSqlParameterSource parameters, List<Long> studentIds) {}
+    private record Snapshot(StudentPrivacyPurgePreviewDto preview, List<Deletion> deletions,
+                            PrintNotebookPrivacyService.Plan printNotebooks) {}
 }

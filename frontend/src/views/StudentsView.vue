@@ -318,7 +318,7 @@ onMounted(() => {
           <el-button
             v-if="authStore.isAdmin" link type="info" data-test="expired-students"
             @click="openPrivacyDialog()"
-          >보유기간 만료 대상</el-button>
+          >파기·파일 정리</el-button>
           <el-button
             v-if="authStore.isAdmin" link type="info" data-test="kakao-unlink-jobs"
             @click="kakaoUnlinkDialogVisible = true"

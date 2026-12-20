@@ -5,5 +5,7 @@ import jakarta.validation.constraints.NotNull;
 public record StudentPrivacyPurgeRequest(
         @NotNull StudentPrivacyPurgeReason reason,
         boolean identityVerified,
-        Long confirmationStudentId) {
+        Long confirmationStudentId,
+        String printNotebookRevision,
+        boolean printNotebookAcknowledged) {
 }

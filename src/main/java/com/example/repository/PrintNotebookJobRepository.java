@@ -10,5 +10,6 @@ public interface PrintNotebookJobRepository extends JpaRepository<PrintNotebookJ
     Optional<PrintNotebookJob> locked(String id);
     @Query("select j.id from PrintNotebookJob j where j.academyId=:academy and j.classId=:classId and j.status in ('QUEUED','RUNNING') order by j.createdAt")
     List<String> candidates(Long academy,Long classId,org.springframework.data.domain.Pageable page);
-    List<PrintNotebookJob> findTop100ByExpiresAtBeforeAndStatusNot(java.time.Instant time,String status);
+    @Query("select j.id from PrintNotebookJob j where j.expiresAt<:now and j.status<>'EXPIRED' order by j.expiresAt,j.id")
+    List<String> findExpiredIds(java.time.Instant now,org.springframework.data.domain.Pageable page);
 }

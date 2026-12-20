@@ -14,5 +14,6 @@ public record StudentPrivacyPurgePreviewDto(
         boolean eligible,
         boolean accountWillBeDeleted,
         String accountRetentionReason,
-        boolean kakaoUnlinkRequired) {
+        boolean kakaoUnlinkRequired,
+        PrintNotebookPurgeImpactDto printNotebooks) {
 }

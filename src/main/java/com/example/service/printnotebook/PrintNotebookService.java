@@ -24,6 +24,7 @@ public class PrintNotebookService {
     private final PrintNotebookJobRepository jobs;
     private final PrintNotebookWorkerRepository workers;
     private final TestRepository tests;
+    private final StudentRepository students;
     private final TeacherAcademyRepository memberships;
     private final StudentSubmissionRepository submissions;
     private final StudentSubmissionDetailRepository details;
@@ -72,12 +73,21 @@ public class PrintNotebookService {
     @Transactional
     public JobView create(Long testId,CreateRequest request){
         var t=teacherTest(testId);
-        tests.findByIdForQuestionWrite(testId).orElseThrow(); // serializes duplicate clicks per test
         if(request==null||request.requestKey()==null||!request.requestKey().matches("[a-f0-9-]{36}")||request.students()==null||request.students().isEmpty()||request.students().size()>100)throw error(HttpStatus.BAD_REQUEST,"제작 대상 오류");
+        Set<Long> active=new HashSet<>();testService.getSubmissionRoster(testId).forEach(r->active.add(r.getStudentId()));
+        Set<Long> selectedIds=new TreeSet<>();
+        for(var choice:request.students()) {
+            if(choice==null||choice.studentId()==null||!selectedIds.add(choice.studentId())||!active.contains(choice.studentId()))throw error(HttpStatus.BAD_REQUEST,"제작 대상 학생이 일치하지 않습니다.");
+        }
+        // Same student-first lock order as erasure: a stale roster must never recreate a purged snapshot.
+        for(Long id:selectedIds) {
+            var student=students.findLockedById(id).orElseThrow(()->error(HttpStatus.CONFLICT,"학생 정보가 변경되었습니다. 대상을 다시 선택해주세요."));
+            if(student.getAcademy()==null||!t.getAcademy().getId().equals(student.getAcademy().getId()))throw error(HttpStatus.FORBIDDEN,"다른 학원의 학생입니다.");
+        }
+        tests.findByIdForQuestionWrite(testId).orElseThrow(); // serializes duplicate clicks per test
         var old=jobs.findByTestIdAndRequestKey(testId,request.requestKey());if(old.isPresent())return view(old.get());
         if(jobs.findTop50ByTestIdOrderByCreatedAtDesc(testId).stream().filter(j->!expired(j)&&Set.of("QUEUED","RUNNING").contains(j.status)).count()>=5)throw error(HttpStatus.CONFLICT,"진행 중인 제작이 많습니다.");
         if(request.pdf()!=null) return enqueue(t,request,pdfLink.prepare(t,request));
-        Set<Long> active=new HashSet<>();testService.getSubmissionRoster(testId).forEach(r->active.add(r.getStudentId()));
         Map<Long,StudentSubmission> byStudent=new HashMap<>();for(var s:submissions.findByTestId(testId))byStudent.put(s.getStudent().getId(),s);
         List<Material> available=materials(testId);List<PrintTypes.Student> selected=new ArrayList<>();Set<Long> seen=new HashSet<>();
         var qs=questions.findByTestIdOrderByNumber(testId);
@@ -107,8 +117,8 @@ public class PrintNotebookService {
     public static Double score(TestQuestion q,StudentSubmissionDetail d){if(d==null)return null;if(q.getQuestionType()==QuestionType.ESSAY)return d.getEarnedPoints();return d.getIsCorrect()==null?null:(d.getIsCorrect()?q.getPoints():0d);}
     @Transactional(readOnly=true)
     public List<JobView> list(Long testId){teacherTest(testId);return jobs.findTop50ByTestIdOrderByCreatedAtDesc(testId).stream().map(this::view).toList();}
-    @Transactional(readOnly=true)
-    public byte[] download(Long testId,String id)throws IOException{teacherTest(testId);var j=jobs.findById(id).orElseThrow(()->error(HttpStatus.NOT_FOUND,"제작 없음"));if(!j.testId.equals(testId)||!view(j).downloadable())throw error(HttpStatus.NOT_FOUND,"다운로드할 파일이 없습니다.");var current=snapshot(j);if(current.schema_version()==2)pdfLink.verify(teacherTest(testId),current);byte[] data=files.read(j.artifactKey);if(!PrintFiles.hash(data).equals(j.artifactHash))throw new IOException("Artifact hash mismatch");return data;}
+    @Transactional
+    public byte[] download(Long testId,String id)throws IOException{teacherTest(testId);var j=jobs.locked(id).orElseThrow(()->error(HttpStatus.NOT_FOUND,"제작 없음"));if(!j.testId.equals(testId)||!view(j).downloadable())throw error(HttpStatus.NOT_FOUND,"다운로드할 파일이 없습니다.");var current=snapshot(j);if(current.schema_version()==2)pdfLink.verify(teacherTest(testId),current);byte[] data=files.read(j.artifactKey);if(!PrintFiles.hash(data).equals(j.artifactHash))throw new IOException("Artifact hash mismatch");return data;}
 
     private PrintNotebookWorker worker(String token){
         ready();if(token==null||token.length()>150)throw error(HttpStatus.UNAUTHORIZED,"PC 인증 필요");String[] s=token.split("\\.",2);if(s.length!=2)throw error(HttpStatus.UNAUTHORIZED,"PC 인증 필요");
@@ -183,7 +193,7 @@ public class PrintNotebookService {
     public Claim claim(String token,boolean supportsPdf){
         var w=worker(token);
         for(String id:jobs.candidates(w.academyId,w.classId,org.springframework.data.domain.PageRequest.of(0,100))){
-            var j=jobs.locked(id).orElseThrow();
+            var found=jobs.locked(id);if(found.isEmpty())continue;var j=found.get();
             if(expired(j)||!Set.of("QUEUED","RUNNING").contains(j.status)||j.status.equals("RUNNING")&&j.leaseUntil.isAfter(Instant.now()))continue;
             var data=snapshot(j);
             if(data.schema_version()==2) {
@@ -216,8 +226,9 @@ public class PrintNotebookService {
     @Transactional(rollbackFor=Exception.class)
     public void expire()throws IOException{
         if(!enabled)return;
-        for(var entry:jobs.findTop100ByExpiresAtBeforeAndStatusNot(Instant.now(),"EXPIRED")){
-            var j=jobs.locked(entry.id).orElseThrow();files.delete(j.artifactKey);j.artifactKey=null;j.payload=json(new Snapshot(1,j.testId,List.of()));j.status="EXPIRED";
+        // IDs only: preloading managed entities before waiting for upload's lock can retain a stale artifact key.
+        for(String id:jobs.findExpiredIds(Instant.now(),org.springframework.data.domain.PageRequest.of(0,100))){
+            var found=jobs.locked(id);if(found.isEmpty())continue;var j=found.get();if(!expired(j)||j.status.equals("EXPIRED"))continue;files.delete(j.artifactKey);j.artifactKey=null;j.payload=json(new Snapshot(1,j.testId,List.of()));j.status="EXPIRED";
         }
     }
 }
