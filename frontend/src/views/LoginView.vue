@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
+import { isAxiosError } from 'axios'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { authAPI } from '@/api/client'
@@ -7,13 +8,25 @@ import { useAuthStore } from '@/stores/auth'
 import { isNativeApp } from '@/utils/platform'
 import { clearCredential } from '@/utils/credentialStore'
 import appIconUrl from '@/assets/app-icon.png'
+import kakaoLoginButtonUrl from '@/assets/kakao-login.svg'
 
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
 const nativeApp = isNativeApp()
-const activeTab = ref('student')
+const loginRoles = [
+  { value: 'student', label: '학생' },
+  { value: 'guardian', label: '학부모' },
+  { value: 'teacher', label: '선생님' },
+] as const
+const activeTab = ref<'student' | 'guardian' | 'teacher'>('student')
 const loading = ref(false)
+const kakaoLoginUrl = computed(() => authAPI.kakaoLoginUrl(activeTab.value))
+const kakaoHint = computed(() => ({
+  student: '처음 연결할 때는 학생 ID와 PIN이 필요해요.',
+  guardian: '처음이신가요? 학생이 보낸 초대 링크에서 시작해 주세요.',
+  teacher: '처음에는 아이디·PIN으로 로그인한 후 설정에서 카카오를 연결해 주세요.',
+}[activeTab.value]))
 
 // Student login form
 const studentForm = ref({
@@ -30,6 +43,7 @@ const teacherForm = ref({
 })
 
 const handleStudentLogin = async () => {
+  if (loading.value) return
   if (!studentForm.value.studentId) {
     ElMessage.error('학생 ID를 입력해주세요')
     return
@@ -62,9 +76,9 @@ async function doStudentLogin(
 
     router.push(authStore.studentConsentRequired ? '/student/consent' : '/student/dashboard')
     return true
-  } catch (error: any) {
-    const message = error.response?.data?.message || '로그인에 실패했습니다'
-    ElMessage.error(message)
+  } catch (error: unknown) {
+    const message: unknown = isAxiosError(error) ? error.response?.data?.message : undefined
+    ElMessage.error(typeof message === 'string' && message ? message : '로그인에 실패했습니다')
     return false
   } finally {
     loading.value = false
@@ -78,6 +92,7 @@ async function clearLegacyQuickLogin(): Promise<void> {
 
 onMounted(() => {
   clearLegacyQuickLogin()
+  if (nativeApp) return
   const kakao = String(route.query.kakao || '')
   const reason = String(route.query.reason || '')
   if (kakao === 'cancelled') {
@@ -95,11 +110,8 @@ onMounted(() => {
   }
 })
 
-const handleKakaoLogin = () => window.location.assign(authAPI.kakaoLoginUrl('teacher'))
-const handleStudentKakaoLogin = () => window.location.assign(authAPI.kakaoLoginUrl('student'))
-const handleGuardianKakaoLogin = () => window.location.assign(authAPI.kakaoLoginUrl('guardian'))
-
 const handleTeacherLogin = async () => {
+  if (loading.value) return
   if (!teacherForm.value.username) {
     ElMessage.error('아이디를 입력해주세요')
     return
@@ -126,9 +138,9 @@ const handleTeacherLogin = async () => {
       // Redirect to teacher home
       router.push('/')
     }
-  } catch (error: any) {
-    const message = error.response?.data?.message || '로그인에 실패했습니다'
-    ElMessage.error(message)
+  } catch (error: unknown) {
+    const message: unknown = isAxiosError(error) ? error.response?.data?.message : undefined
+    ElMessage.error(typeof message === 'string' && message ? message : '로그인에 실패했습니다')
   } finally {
     loading.value = false
   }
@@ -136,148 +148,373 @@ const handleTeacherLogin = async () => {
 </script>
 
 <template>
-  <div
-    style="
-      min-height: 80vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: linear-gradient(135deg, #f5f7fa, #ffffff);
-    "
-  >
-    <div style="max-width: 500px; width: 100%; padding: 16px">
-      <el-card shadow="always" style="border-radius: 16px">
-        <template #header>
-          <div style="text-align: center; padding: 16px 0">
-            <img
-              :src="appIconUrl"
-              alt="킴매스"
-              style="
-                display: block;
-                width: 80px;
-                height: 80px;
-                margin: 0 auto 16px;
-                border-radius: 20px;
-              "
-            />
-            <h2 style="font-size: 28px; font-weight: 700; margin: 0; color: #303133">로그인</h2>
-            <p style="color: #909399; margin-top: 8px; font-size: 14px">학원 관리 시스템</p>
-          </div>
-        </template>
+  <div class="login-page">
+    <section class="login-card" aria-label="로그인">
+      <header class="login-header">
+        <div class="login-brand">
+          <img :src="appIconUrl" alt="" width="32" height="32" />
+          <h1>킴매스</h1>
+        </div>
+        <p>수업과 학습을 이어가세요.</p>
+      </header>
 
-        <el-tabs v-model="activeTab" style="margin-top: 16px">
-          <!-- Student Login Tab -->
-          <el-tab-pane label="학생 로그인" name="student">
-            <template v-if="!nativeApp">
-              <el-button class="kakao-login-button" style="width: 100%; margin-top: 24px" @click="handleStudentKakaoLogin">
-                카카오로 가입·로그인
-              </el-button>
-              <el-divider>또는 기존 학생 계정</el-divider>
-            </template>
-            <el-form
-              :model="studentForm"
-              label-position="left"
-              label-width="60px"
-              style="margin-top: 24px"
-            >
-              <el-form-item label="학생 ID">
-                <el-input
-                  v-model="studentForm.studentId"
-                  :controls="false"
-                  placeholder="학생 ID를 입력하세요"
-                  style="width: 100%"
-                  :min="1"
-                />
-              </el-form-item>
-              <el-form-item label="PIN">
-                <el-input
-                  v-model="studentForm.pin"
-                  type="password"
-                  placeholder="4자리 PIN을 입력하세요"
-                  maxlength="4"
-                  show-password
-                  @keyup.enter="handleStudentLogin"
-                />
-              </el-form-item>
-              <el-form-item>
-                <el-checkbox v-model="studentForm.rememberMe"> 로그인 유지 </el-checkbox>
-              </el-form-item>
-              <el-form-item>
-                <el-button
-                  type="primary"
-                  style="width: 100%"
-                  :loading="loading"
-                  @click="handleStudentLogin"
-                >
-                  로그인
-                </el-button>
-              </el-form-item>
-            </el-form>
-          </el-tab-pane>
+      <div v-if="!nativeApp" class="login-roles" role="group" aria-label="로그인할 사용자 유형">
+        <button
+          v-for="role in loginRoles"
+          :key="role.value"
+          type="button"
+          class="login-role"
+          :aria-pressed="activeTab === role.value"
+          :disabled="loading"
+          @click="activeTab = role.value"
+        >
+          {{ role.label }}
+        </button>
+      </div>
 
-          <!-- Teacher Login Tab -->
-          <el-tab-pane v-if="!nativeApp" label="선생님 로그인" name="teacher">
-            <el-button class="kakao-login-button" style="width: 100%; margin-top: 24px" @click="handleKakaoLogin">
-              카카오로 로그인
-            </el-button>
-            <el-divider>또는 기존 선생님 계정</el-divider>
-            <el-form
-              :model="teacherForm"
-              label-position="left"
-              label-width="60px"
-              style="margin-top: 24px"
-            >
-              <el-form-item label="아이디">
-                <el-input v-model="teacherForm.username" placeholder="아이디를 입력하세요" />
-              </el-form-item>
-              <el-form-item label="PIN">
-                <el-input
-                  v-model="teacherForm.pin"
-                  type="password"
-                  placeholder="6자리 PIN을 입력하세요"
-                  maxlength="6"
-                  show-password
-                  @keyup.enter="handleTeacherLogin"
-                />
-              </el-form-item>
-              <el-form-item>
-                <el-checkbox v-model="teacherForm.rememberMe"> 로그인 유지 </el-checkbox>
-              </el-form-item>
-              <el-form-item>
-                <el-button
-                  type="success"
-                  style="width: 100%"
-                  :loading="loading"
-                  @click="handleTeacherLogin"
-                >
-                  로그인
-                </el-button>
-              </el-form-item>
-            </el-form>
-          </el-tab-pane>
+      <el-form
+        v-if="activeTab === 'student'"
+        class="login-form"
+        :model="studentForm"
+        :disabled="loading"
+        label-position="top"
+        @submit.prevent="handleStudentLogin"
+      >
+        <el-form-item label="학생 ID" for="student-id">
+          <el-input
+            id="student-id"
+            v-model.number="studentForm.studentId"
+            inputmode="numeric"
+            autocomplete="username"
+            placeholder="학원에서 받은 학생 ID"
+          />
+        </el-form-item>
+        <el-form-item label="PIN" for="student-pin">
+          <el-input
+            id="student-pin"
+            v-model="studentForm.pin"
+            type="password"
+            inputmode="numeric"
+            autocomplete="current-password"
+            placeholder="4자리 PIN"
+            maxlength="4"
+            show-password
+          />
+        </el-form-item>
+        <el-checkbox v-model="studentForm.rememberMe" class="login-remember">
+          로그인 유지
+        </el-checkbox>
+        <el-button class="login-submit" type="primary" native-type="submit" :loading="loading">
+          로그인
+        </el-button>
+      </el-form>
 
-          <el-tab-pane v-if="!nativeApp" label="보호자 로그인" name="guardian">
-            <div style="margin-top: 24px">
-              <el-button class="kakao-login-button" style="width: 100%" @click="handleGuardianKakaoLogin">
-                카카오로 로그인
-              </el-button>
-              <el-alert title="처음 가입하는 보호자는 학생이 보낸 초대 링크가 필요합니다." type="info" :closable="false" style="margin-top: 16px" />
-            </div>
-          </el-tab-pane>
-        </el-tabs>
-      </el-card>
-      <p style="margin: 14px 0 0; text-align: center; font-size: 13px; color: #909399">
-        <el-link type="primary" @click="router.push('/privacy')">개인정보처리방침</el-link>
-      </p>
-    </div>
+      <el-form
+        v-else-if="!nativeApp && activeTab === 'teacher'"
+        class="login-form"
+        :model="teacherForm"
+        :disabled="loading"
+        label-position="top"
+        @submit.prevent="handleTeacherLogin"
+      >
+        <el-form-item label="아이디" for="teacher-id">
+          <el-input
+            id="teacher-id"
+            v-model="teacherForm.username"
+            autocomplete="username"
+            placeholder="선생님 아이디"
+          />
+        </el-form-item>
+        <el-form-item label="PIN" for="teacher-pin">
+          <el-input
+            id="teacher-pin"
+            v-model="teacherForm.pin"
+            type="password"
+            inputmode="numeric"
+            autocomplete="current-password"
+            placeholder="6자리 PIN"
+            maxlength="6"
+            show-password
+          />
+        </el-form-item>
+        <el-checkbox v-model="teacherForm.rememberMe" class="login-remember">
+          로그인 유지
+        </el-checkbox>
+        <el-button class="login-submit" type="primary" native-type="submit" :loading="loading">
+          로그인
+        </el-button>
+      </el-form>
+
+      <template v-if="!nativeApp">
+        <div v-if="activeTab !== 'guardian'" class="login-divider" aria-hidden="true">또는</div>
+        <div class="login-social">
+          <a
+            class="kakao-login-button"
+            :href="kakaoLoginUrl"
+            aria-label="카카오 로그인"
+            aria-describedby="kakao-login-hint"
+            :aria-disabled="loading || undefined"
+            :tabindex="loading ? -1 : undefined"
+            @click="loading && $event.preventDefault()"
+          >
+            <img :src="kakaoLoginButtonUrl" alt="" width="224" height="46" aria-hidden="true" />
+          </a>
+          <p id="kakao-login-hint" class="login-hint">{{ kakaoHint }}</p>
+        </div>
+      </template>
+
+      <footer class="login-footer">
+        <button type="button" class="login-policy" @click="router.push('/privacy')">
+          개인정보처리방침
+        </button>
+      </footer>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.kakao-login-button {
-  border-color: #fee500;
-  background: #fee500;
-  color: #191919;
+:global(#app:has(.login-page)) {
+  padding: 0;
+}
+
+.login-page {
+  --login-ink: #202b40;
+  --login-muted: #68758a;
+  --login-line: #e5e9f1;
+  --el-color-primary: #315adb;
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 32px 16px;
+  color: var(--login-ink);
+  background: #f5f7fa;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 372px;
+  padding: 26px;
+  border: 1px solid var(--login-line);
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 8px 30px #24345c0d;
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.login-brand img {
+  border-radius: 9px;
+}
+
+.login-brand h1 {
+  font-size: 21px;
   font-weight: 700;
+  letter-spacing: -0.6px;
+  line-height: 1.55;
+}
+
+.login-header > p {
+  color: var(--login-muted);
+  font-size: 13px;
+}
+
+.login-roles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 23px 0;
+  padding: 4px;
+  border-radius: 12px;
+  background: #f1f4f9;
+}
+
+.login-role,
+.login-policy {
+  border: 0;
+  background: transparent;
+  color: var(--login-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.login-role {
+  min-height: 40px;
+  padding: 7px 4px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.login-role[aria-pressed='true'] {
+  color: var(--login-ink);
+  background: #fff;
+  box-shadow: 0 1px 4px #202b4014;
+}
+
+.login-form {
+  display: grid;
+  gap: 14px;
+}
+
+.login-form :deep(.el-form-item) {
+  margin: 0;
+}
+
+.login-form :deep(.el-form-item__label) {
+  height: auto;
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--login-ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.login-form :deep(.el-input__wrapper) {
+  min-height: 44px;
+  padding: 0 13px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--login-line) inset;
+}
+
+.login-form :deep(.el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 2px var(--el-color-primary) inset;
+}
+
+.login-form :deep(.el-input__inner) {
+  color: var(--login-ink);
+  font-size: 14px;
+}
+
+.login-form :deep(.el-input__inner::placeholder) {
+  color: var(--login-muted);
+}
+
+.login-remember {
+  height: auto;
+  min-height: 24px;
+}
+
+.login-remember :deep(.el-checkbox__label) {
+  color: var(--login-muted);
+  font-size: 12px;
+}
+
+.login-submit {
+  width: 100%;
+  height: 46px;
+  margin: 0;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.login-submit :deep(span) {
+  font-weight: 600;
+}
+
+.login-header + .login-form {
+  margin-top: 23px;
+}
+
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 17px 0;
+  color: var(--login-muted);
+  font-size: 12px;
+}
+
+.login-divider::before,
+.login-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--login-line);
+}
+
+.login-social {
+  display: grid;
+  gap: 10px;
+}
+
+.kakao-login-button,
+.kakao-login-button:hover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 48px;
+  padding: 0;
+  border-radius: 12px;
+  background: #fee500;
+}
+
+.kakao-login-button img {
+  display: block;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.login-hint {
+  color: var(--login-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.login-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 24px;
+}
+
+.login-policy {
+  min-height: 32px;
+  padding: 5px 0;
+  font-size: 12px;
+}
+
+.login-role:focus-visible,
+.login-policy:focus-visible,
+.kakao-login-button:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 3px;
+}
+
+.login-role:disabled,
+.kakao-login-button[aria-disabled='true'] {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+@media (pointer: coarse) {
+  .login-role,
+  .login-policy {
+    min-height: 44px;
+  }
+
+  .login-remember {
+    min-height: 38px;
+  }
+
+  .login-form :deep(.el-input__inner) {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 370px) {
+  .login-card {
+    padding: 22px;
+  }
 }
 </style>
