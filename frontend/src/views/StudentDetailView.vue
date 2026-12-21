@@ -20,7 +20,7 @@ import {
 } from '../api/client'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useTouchGestures } from '@/composables/useTouchGestures'
-import ErrorCauseTrends from '@/components/ErrorCauseTrends.vue'
+import ExamStatisticsPanel from '@/components/ExamStatisticsPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -40,6 +40,7 @@ const studentHomeworks = ref<StudentHomework[]>([])
 const videoProgress = ref<VideoProgress[]>([])
 const attendanceStats = ref<AttendanceStats | null>(null)
 const activeTab = ref('test')
+const videoProgressVisible = ref(false)
 const selectedTestClassId = ref('')
 const testClasses = computed(() => {
   const choices = new Map<string, {
@@ -96,6 +97,8 @@ const filteredSubmissions = computed(() =>
   submissions.value.filter(item => String(item.classId ?? 'unknown') === selectedTestClassId.value),
 )
 
+const selectedScoreSubmissions = ref<Submission[]>([])
+watch(filteredSubmissions, records => { selectedScoreSubmissions.value = records }, { immediate: true })
 // 선생님인지 확인
 const isTeacher = computed(() => currentUser.value.role === 'TEACHER')
 
@@ -158,16 +161,16 @@ const dialogWidth = computed(() => isMobile.value ? '95%' : '90%')
 
 // 차트 포인트 계산 (모든 좌표 사전 계산, 반응형)
 const chartPoints = computed(() => {
-  if (filteredSubmissions.value.length === 0) return []
+  if (selectedScoreSubmissions.value.length === 0) return []
 
-  const points = filteredSubmissions.value.map((s, index) => {
+  const points = selectedScoreSubmissions.value.map((s, index) => {
     const testId = s.testId
     const stats = testId == null ? undefined : testStats.value[testId]
     const studentScore = s.totalScore
     const academyAverage = stats?.averageScore || 0
 
     // X 좌표 계산
-    const totalPoints = filteredSubmissions.value.length
+    const totalPoints = selectedScoreSubmissions.value.length
     const divisor = totalPoints > 1 ? totalPoints - 1 : 1
     const { left, right } = chartFrame.value
     const x = totalPoints === 1 ? (left + right) / 2 : left + (index * (right - left) / divisor)
@@ -438,6 +441,10 @@ onMounted(() => {
             <el-icon :style="{ marginRight: isMobile ? '4px' : '8px' }"><ChatLineSquare /></el-icon>
             수업 피드백
           </el-button>
+          <el-button @click="videoProgressVisible = true" :size="isMobile ? 'small' : 'default'" style="margin: 0">
+            <el-icon :style="{ marginRight: isMobile ? '4px' : '8px' }"><VideoPlay /></el-icon>
+            영상 시청 현황
+          </el-button>
           <el-button @click="goBack" :icon="ArrowLeft" :size="isMobile ? 'small' : 'default'" style="margin: 0">
             {{ isTeacher ? '목록으로' : '대시보드로' }}
           </el-button>
@@ -599,6 +606,8 @@ onMounted(() => {
                 </el-col>
               </el-row>
 
+<ExamStatisticsPanel :submissions="filteredSubmissions" @score-selection="selectedScoreSubmissions = $event">
+<template #score-chart>
           <!-- 꺾은선 그래프 -->
           <div v-if="chartPoints && chartPoints.length > 0" class="score-chart" @click="openChartModal">
             <div class="score-chart__heading">
@@ -694,7 +703,101 @@ onMounted(() => {
           </div>
 
           <el-empty v-else description="선택한 반에서 응시한 시험이 없습니다" />
-              <ErrorCauseTrends :submissions="filteredSubmissions" />
+
+</template>
+<template #score-records>
+    <!-- 시험 목록 -->
+    <el-card shadow="never" style="margin-bottom: 24px">
+      <template #header>
+        <div style="display: flex; align-items: center; gap: 8px">
+          <el-icon color="#67c23a">
+            <Document />
+          </el-icon>
+          <span style="font-weight: 600">응시한 시험{{ selectedTestClass ? ` · ${selectedTestClass.label}` : '' }}</span>
+        </div>
+      </template>
+
+      <!-- Desktop: Table View -->
+      <el-table v-if="!isMobile" :data="selectedScoreSubmissions" style="width: 100%" stripe>
+        <el-table-column label="시험명" min-width="200">
+          <template #default="{ row }">
+            <div
+              style="cursor: pointer; color: #409eff; font-weight: 500"
+              @click="navigateToTest(row.testId)"
+            >
+              <el-icon style="margin-right: 4px"><Document /></el-icon>
+              {{ row.testTitle || '시험명 없음' }}
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="점수" width="120" align="center">
+          <template #default="{ row }">
+            <el-tag
+              :type="row.totalScore >= 80 ? 'success' : row.totalScore >= 60 ? 'warning' : 'danger'"
+              size="large"
+            >
+              {{ row.totalScore }}점
+            </el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="응시일" width="180">
+          <template #default="{ row }">
+            <div style="display: flex; align-items: center; gap: 8px">
+              <el-icon color="#909399">
+                <Calendar />
+              </el-icon>
+              {{ row.submittedAt ? new Date(row.submittedAt).toLocaleString('ko-KR') : '-' }}
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <!-- Mobile: Card View -->
+      <div v-else>
+        <el-card
+          v-for="submission in selectedScoreSubmissions"
+          :key="submission.id"
+          shadow="hover"
+          style="margin-bottom: 16px; cursor: pointer"
+          @click="navigateToTest(submission.testId)"
+        >
+          <div style="display: flex; flex-direction: column; gap: 12px">
+            <!-- Title and Score -->
+            <div style="display: flex; justify-content: space-between; align-items: start; gap: 12px">
+              <div style="flex: 1">
+                <h3 :style="{ margin: 0, fontSize: h3FontSize, fontWeight: 600, color: '#409eff' }">
+                  {{ submission.testTitle || '시험명 없음' }}
+                </h3>
+              </div>
+              <el-tag
+                :type="submission.totalScore >= 80 ? 'success' : submission.totalScore >= 60 ? 'warning' : 'danger'"
+                size="large"
+              >
+                {{ submission.totalScore }}점
+              </el-tag>
+            </div>
+
+            <!-- Date Info -->
+            <div :style="{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: bodyFontSize, color: '#606266' }">
+              <el-icon color="#909399">
+                <Calendar />
+              </el-icon>
+              <span>{{ submission.submittedAt ? new Date(submission.submittedAt).toLocaleString('ko-KR', {
+                year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'
+              }) : '-' }}</span>
+            </div>
+          </div>
+        </el-card>
+      </div>
+
+      <el-empty v-if="selectedScoreSubmissions.length === 0" description="선택한 반에서 응시한 시험이 없습니다" />
+    </el-card>
+
+
+</template>
+</ExamStatisticsPanel>
             </el-tab-pane>
 
             <!-- 숙제 통계 탭 -->
@@ -788,107 +891,16 @@ onMounted(() => {
       </el-col>
     </el-row>
 
-    <!-- 시험 목록 -->
-    <el-card shadow="never" style="margin-bottom: 24px">
-      <template #header>
-        <div style="display: flex; align-items: center; gap: 8px">
-          <el-icon color="#67c23a">
-            <Document />
-          </el-icon>
-          <span style="font-weight: 600">응시한 시험{{ selectedTestClass ? ` · ${selectedTestClass.label}` : '' }}</span>
-        </div>
-      </template>
-
-      <!-- Desktop: Table View -->
-      <el-table v-if="!isMobile" :data="filteredSubmissions" style="width: 100%" stripe>
-        <el-table-column label="시험명" min-width="200">
-          <template #default="{ row }">
-            <div
-              style="cursor: pointer; color: #409eff; font-weight: 500"
-              @click="navigateToTest(row.testId)"
-            >
-              <el-icon style="margin-right: 4px"><Document /></el-icon>
-              {{ row.testTitle || '시험명 없음' }}
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="점수" width="120" align="center">
-          <template #default="{ row }">
-            <el-tag
-              :type="row.totalScore >= 80 ? 'success' : row.totalScore >= 60 ? 'warning' : 'danger'"
-              size="large"
-            >
-              {{ row.totalScore }}점
-            </el-tag>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="응시일" width="180">
-          <template #default="{ row }">
-            <div style="display: flex; align-items: center; gap: 8px">
-              <el-icon color="#909399">
-                <Calendar />
-              </el-icon>
-              {{ row.submittedAt ? new Date(row.submittedAt).toLocaleString('ko-KR') : '-' }}
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <!-- Mobile: Card View -->
-      <div v-else>
-        <el-card
-          v-for="submission in filteredSubmissions"
-          :key="submission.id"
-          shadow="hover"
-          style="margin-bottom: 16px; cursor: pointer"
-          @click="navigateToTest(submission.testId)"
-        >
-          <div style="display: flex; flex-direction: column; gap: 12px">
-            <!-- Title and Score -->
-            <div style="display: flex; justify-content: space-between; align-items: start; gap: 12px">
-              <div style="flex: 1">
-                <h3 :style="{ margin: 0, fontSize: h3FontSize, fontWeight: 600, color: '#409eff' }">
-                  {{ submission.testTitle || '시험명 없음' }}
-                </h3>
-              </div>
-              <el-tag
-                :type="submission.totalScore >= 80 ? 'success' : submission.totalScore >= 60 ? 'warning' : 'danger'"
-                size="large"
-              >
-                {{ submission.totalScore }}점
-              </el-tag>
-            </div>
-
-            <!-- Date Info -->
-            <div :style="{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: bodyFontSize, color: '#606266' }">
-              <el-icon color="#909399">
-                <Calendar />
-              </el-icon>
-              <span>{{ submission.submittedAt ? new Date(submission.submittedAt).toLocaleString('ko-KR', {
-                year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'
-              }) : '-' }}</span>
-            </div>
-          </div>
-        </el-card>
-      </div>
-
-      <el-empty v-if="filteredSubmissions.length === 0" description="선택한 반에서 응시한 시험이 없습니다" />
-    </el-card>
-
     <!-- 영상 시청 현황 -->
-    <el-card v-if="videoProgress.length > 0" shadow="never" style="margin-bottom: 24px">
-      <template #header>
-        <div style="display: flex; align-items: center; gap: 8px">
-          <el-icon color="#e6a23c">
-            <VideoPlay />
-          </el-icon>
-          <span style="font-weight: 600">영상 시청 현황</span>
-        </div>
-      </template>
+    <el-dialog
+      v-model="videoProgressVisible"
+      title="영상 시청 현황"
+      :width="isMobile ? 'calc(100% - 24px)' : 'min(900px, calc(100% - 48px))'"
+      destroy-on-close
+    >
+      <el-empty v-if="videoProgress.length === 0" description="아직 시청한 영상이 없습니다" />
 
-      <el-table v-if="!isMobile" :data="videoProgress" style="width: 100%" stripe>
+      <el-table v-if="!isMobile && videoProgress.length > 0" :data="videoProgress" style="width: 100%" stripe>
         <el-table-column label="영상 제목" min-width="200">
           <template #default="{ row }">
             <div style="display: flex; align-items: center; gap: 8px">
@@ -955,7 +967,7 @@ onMounted(() => {
           </div>
         </el-card>
       </div>
-    </el-card>
+    </el-dialog>
 
     <!-- 차트 확대 모달 -->
     <el-dialog
