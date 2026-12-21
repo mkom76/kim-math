@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HomeworkStatisticsPanel from '@/components/HomeworkStatisticsPanel.vue'
 import {computed, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'
@@ -365,7 +366,7 @@ const fetchStudentDetail = async () => {
     const [studentRes, submissionsRes, homeworksRes, videoProgressRes] = await Promise.all([
       studentAPI.getStudent(Number(studentId.value)),
       submissionAPI.getStudentSubmissions(Number(studentId.value)),
-      studentHomeworkAPI.getByStudentId(Number(studentId.value)),
+      studentHomeworkAPI.getByStudentId(Number(studentId.value), true),
       videoProgressAPI.getStudentProgress(Number(studentId.value)).catch(() => ({ data: [] }))
     ])
 
@@ -802,6 +803,9 @@ onMounted(() => {
 
             <!-- 숙제 통계 탭 -->
             <el-tab-pane label="숙제 통계" name="homework">
+              <HomeworkStatisticsPanel :records="studentHomeworks" />
+              <details :open="!studentHomeworks.some(h => h.unitRound)" style="margin: 18px 0">
+                <summary style="cursor: pointer; padding: 12px 0">전체 숙제 요약</summary>
               <el-row :gutter="16" style="margin-bottom: 16px">
                 <el-col :xs="12" :sm="12" :md="12">
                   <div style="text-align: center; padding: 20px; background: #fef2f2; border-radius: 8px; position: relative">
@@ -855,6 +859,7 @@ onMounted(() => {
                 </el-col>
               </el-row>
 
+              </details>
               <!-- 숙제 목록 -->
               <div v-if="studentHomeworks.length > 0" style="margin-top: 24px">
                 <el-table :data="studentHomeworks" style="width: 100%">

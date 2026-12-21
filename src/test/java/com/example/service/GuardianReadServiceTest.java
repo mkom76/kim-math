@@ -37,7 +37,7 @@ class GuardianReadServiceTest {
     @BeforeEach
     void setUp() {
         service = new GuardianReadService(accountRepository, linkRepository, studentRepository,
-                lessonRepository, homeworkRepository, submissionRepository, enrollmentService, lifecycleService);
+                lessonRepository, homeworkRepository, submissionRepository, enrollmentService, lifecycleService, mock(HomeworkUnitHistory.class));
     }
 
     @Test

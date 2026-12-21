@@ -499,7 +499,14 @@ interface Homework {
   updatedAt?: string;
 }
 
+export interface HomeworkRound {
+  subject: string
+  date?: string | null
+  parts: Array<{ unit: string; middle: string; type: string; attempted: number; skipped: number; wrong: string[] }>
+}
+
 interface StudentHomework {
+  unitRound?: HomeworkRound | null
   lessonId?: number;
   lessonDate?: string;
   id?: number;
@@ -826,7 +833,7 @@ export interface HomeworkProblemRow {
 
 // Student Homeworks API
 export const studentHomeworkAPI = {
-  getByStudentId: (studentId: number) => client.get(`/student-homeworks/student/${studentId}`),
+  getByStudentId: (studentId: number, units = false) => client.get(`/student-homeworks/student/${studentId}`, { params: units ? { units } : undefined }),
   updateIncorrectCount: (studentId: number, homeworkId: number, incorrectCount: number, unsolvedCount: number, incorrectQuestions?: string, unsolvedQuestions?: string, studentHomeworkId?: number) =>
     client.put(`/student-homeworks/student/${studentId}/homework/${homeworkId}`, { incorrectCount, unsolvedCount, incorrectQuestions, unsolvedQuestions }, { params: { studentHomeworkId } }),
   setFollowUp: (studentId: number, homeworkId: number, followUp: boolean, studentHomeworkId?: number) =>
@@ -1109,6 +1116,7 @@ export interface GuardianStudentOverview {
     announcement?: string
   }>
   homeworks: Array<{
+    unitRound?: HomeworkRound | null
     title: string
     dueDate?: string
     completion?: number

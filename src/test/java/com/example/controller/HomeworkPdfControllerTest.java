@@ -200,6 +200,11 @@ class HomeworkPdfControllerTest {
             em.flush();
             return keys;
         });
+        mvc.perform(get("/api/student-homeworks/student/{id}", ids.get(0)).param("units", "true")
+                        .session(owner.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].unitRound.subject").value(org.hamcrest.Matchers.hasSize(2)))
+                .andExpect(jsonPath("$[*].unitRound.parts[*].wrong[*]").value(
+                        org.hamcrest.Matchers.containsInAnyOrder("101", "102")));
         String url = "/api/daily-feedback/student/{studentId}/lesson/{lessonId}";
         mvc.perform(get(url,ids.get(0),ids.get(1)).session(owner.session())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.todayHomework.analysis.types[0].numbers[0]").value("101"))
