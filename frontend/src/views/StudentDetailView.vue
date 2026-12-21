@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import HomeworkStatisticsPanel from '@/components/HomeworkStatisticsPanel.vue'
+import HomeworkRecordList from '@/components/HomeworkRecordList.vue'
 import {computed, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'
@@ -860,36 +861,7 @@ onMounted(() => {
               </el-row>
 
               </details>
-              <!-- 숙제 목록 -->
-              <div v-if="studentHomeworks.length > 0" style="margin-top: 24px">
-                <el-table :data="studentHomeworks" style="width: 100%">
-                  <el-table-column prop="homeworkTitle" label="숙제명" min-width="200" />
-                  <el-table-column prop="lessonDate" label="수업일" width="120" />
-                  <el-table-column label="오답 개수" width="120" align="center">
-                    <template #default="{ row }">
-                      <el-tag :type="(row.incorrectCount || 0) === 0 ? 'success' : 'warning'">
-                        {{ row.incorrectCount || 0 }}개
-                      </el-tag>
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="완성도" width="150" align="center">
-                    <template #default="{ row }">
-                      <el-progress
-                        :percentage="row.completion || 0"
-                        :color="row.completion >= 80 ? '#67c23a' : row.completion >= 60 ? '#e6a23c' : '#f56c6c'"
-                      />
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="제출 기한" width="150">
-                    <template #default="{ row }">
-                      <span v-if="row.dueDate">{{ new Date(row.dueDate).toLocaleDateString('ko-KR') }}</span>
-                      <span v-else style="color: #909399">-</span>
-                    </template>
-                  </el-table-column>
-                </el-table>
-              </div>
-
-              <el-empty v-else description="아직 완성한 숙제가 없습니다" />
+              <HomeworkRecordList :records="studentHomeworks" />
             </el-tab-pane>
           </el-tabs>
         </el-card>
