@@ -110,6 +110,7 @@ class StudentAccountMergeControllerTest {
                 .createdAt(LocalDateTime.now())
                 .expiresAt(LocalDateTime.now().plusDays(1))
                 .build());
+        var sms = SmsHistoryFixture.record(em, admin.getId(), academy.getId(), source);
         var keptContacts = em.find(Student.class, target.getId()).getGuardianContacts();
         keptContacts.set(0, new GuardianContact(keptContacts.getFirst().getId(), "보호자", "010-1111-2222", true, true));
         em.find(Student.class, source.getId()).getGuardianContacts()
@@ -174,6 +175,7 @@ class StudentAccountMergeControllerTest {
                 .containsExactly("010-1111-2222");
         assertThat(contacts).filteredOn(GuardianContact::isSmsEnabled).extracting(GuardianContact::getPhone)
                 .containsExactly("010-2222-1111");
+        assertThat(em.find(com.example.entity.SmsRecipient.class, sms.getId()).getStudentId()).isEqualTo(target.getId());
         assertThat(em.find(GuardianContactChange.class, change.getId()).getStudentId()).isEqualTo(target.getId());
         StudentConsent movedConsent = em.find(StudentConsent.class, unusedConsent.getId());
         assertThat(movedConsent.getStudentId()).isEqualTo(target.getId());

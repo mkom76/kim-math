@@ -69,6 +69,7 @@ class StudentPrivacyControllerTest {
         accountConsent(account, AccountPersona.STUDENT);
         OAuthIdentity identity = identity(account, "123456789");
         SharedRecords shared = learningRecords(student);
+        SmsHistoryFixture.record(em, admin.getId(), academy.getId(), student);
         Account guardian = account();
         persona(guardian, AccountPersona.GUARDIAN);
         AccountConsent guardianConsent = accountConsent(guardian, AccountPersona.GUARDIAN);
@@ -126,7 +127,7 @@ class StudentPrivacyControllerTest {
         for (String table : List.of("student_submissions", "student_homeworks", "student_lessons",
                 "student_video_progress", "clinic_registrations", "clinic_homework_progress", "student_consents",
                 "device_tokens", "student_notifications", "student_ui_feedback", "student_guardian_links",
-                "guardian_invitations", "student_guardian_contacts", "guardian_contact_changes", "student_class_enrollments")) {
+                "sms_recipients", "guardian_invitations", "student_guardian_contacts", "guardian_contact_changes", "student_class_enrollments")) {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE student_id = ?",
                     Long.class, student.getId())).as(table).isZero();
         }

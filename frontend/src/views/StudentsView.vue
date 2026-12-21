@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { isAxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Search, User, UserFilled } from '@element-plus/icons-vue'
 import {
@@ -15,6 +16,9 @@ import {
 } from '../api/client'
 import { usePagination } from '../composables/usePagination'
 import { useAuthStore } from '@/stores/auth'
+import SmsComposerDialog from '@/components/SmsComposerDialog.vue'
+import SmsHistoryDialog from '@/components/SmsHistoryDialog.vue'
+import type { SmsBatch } from '@/api/sms'
 import GuardianContactsDialog from '../components/GuardianContactsDialog.vue'
 import { maskContact } from '../components/guardianContacts'
 import StudentBulkImportDialog from '../components/StudentBulkImportDialog.vue'
@@ -68,6 +72,13 @@ const origin = window.location.origin
 const contactDialogOpen = ref(false)
 const contactStudent = ref<Student | null>(null)
 const onlyMissing = ref(false)
+const selectedClassId = ref<number>()
+const selectedStudentIds = ref<number[]>([])
+const smsVisible = ref(false)
+const smsHistoryVisible = ref(false)
+const smsStudentIds = ref<number[]>([])
+const initialSms = ref<SmsBatch | null>(null)
+let rosterGeneration = 0
 const canEditContacts = computed(() => authStore.role === 'TEACHER' &&
   (authStore.isAdmin || authStore.activeRole === 'TEACHER'))
 
@@ -92,12 +103,31 @@ watch(() => [authStore.activeAcademyId, authStore.activeRole, authStore.userId],
   inviteStudent.value = null
   closeContacts()
   replacementLinks.value = []
+  rosterGeneration++
+  students.value = []
+  allClasses.value = []
+  selectedClassId.value = undefined
+  selectedStudentIds.value = []
+  smsStudentIds.value = []
+  initialSms.value = null
+  smsVisible.value = false
+  smsHistoryVisible.value = false
+  if (authStore.activeAcademyId) {
+    void fetchStudents()
+    void fetchClasses()
+  }
 })
-watch([searchQuery, onlyMissing], () => { currentPage.value = 1 })
+watch([searchQuery, onlyMissing, selectedClassId], () => {
+  currentPage.value = 1
+  selectedStudentIds.value = []
+})
 
 const searchResults = computed(() => {
-  if (!searchQuery.value) return students.value
-  return students.value.filter(student =>
+  const rows = selectedClassId.value == null ? students.value : students.value.filter(student =>
+    student.enrollments?.some(e => e.classId === selectedClassId.value && e.status === 'ACTIVE')
+  )
+  if (!searchQuery.value) return rows
+  return rows.filter(student =>
     (student.name || '').toLowerCase().includes(searchQuery.value.toLowerCase()) ||
     (student.grade || '').toLowerCase().includes(searchQuery.value.toLowerCase()) ||
     (student.school || '').toLowerCase().includes(searchQuery.value.toLowerCase()) ||
@@ -110,6 +140,41 @@ const searchResults = computed(() => {
 const missingContacts = computed(() => searchResults.value.filter(s => s.guardianContactVersion != null && !s.parentPhone))
 const filteredData = computed(() => canEditContacts.value && onlyMissing.value ? missingContacts.value : searchResults.value)
 const contactRows = computed(() => filteredData.value.filter(s => s.guardianContactVersion != null))
+
+function canSelectForSms(student: Student): student is Student & { id: number } {
+  return student.id != null && student.guardianContactVersion != null && !!canInviteGuardian(student) &&
+    (authStore.isAdmin || selectedClassId.value == null ||
+      !!student.enrollments?.some(e => e.classId === selectedClassId.value && e.canInviteGuardian))
+}
+
+const selectableRows = computed(() => filteredData.value.filter(canSelectForSms))
+const smsReady = (s: Student) => s.guardianContacts?.some(c => c.primary && c.phone && c.smsEnabled)
+const readyCount = computed(() => {
+  const ids = new Set(selectedStudentIds.value)
+  return new Set(selectableRows.value.filter(s => ids.has(s.id) && smsReady(s))
+    .map(s => s.parentPhone?.replace(/\D/g, '')).filter(Boolean)).size
+})
+
+function toggleSmsStudent(id: number) {
+  if (selectedStudentIds.value.includes(id)) {
+    selectedStudentIds.value = selectedStudentIds.value.filter(value => value !== id)
+  } else if (selectedStudentIds.value.length < 500) {
+    selectedStudentIds.value.push(id)
+  }
+}
+
+function selectForSms() {
+  selectedStudentIds.value = selectableRows.value.map(s => s.id)
+}
+
+function openSms(batch: SmsBatch | null = null) {
+  smsHistoryVisible.value = false
+  initialSms.value = batch
+  smsStudentIds.value = batch
+    ? [...batch.recipients, ...batch.skipped].map(item => item.studentId)
+    : [...selectedStudentIds.value]
+  smsVisible.value = true
+}
 
 const tableData = computed(() => {
   const start = (currentPage.value - 1) * pageSize.value
@@ -154,14 +219,17 @@ watch(() => currentStudent.value.academyId, () => {
 })
 
 const fetchStudents = async () => {
+  const generation = rosterGeneration
+  selectedStudentIds.value = []
   loading.value = true
   try {
     const response = await studentAPI.getStudents({ size: 10000 })
+    if (generation !== rosterGeneration) return
     students.value = response.data.content || response.data
-  } catch (error) {
+  } catch {
     ElMessage.error('학생 목록을 불러오는데 실패했습니다.')
   } finally {
-    loading.value = false
+    if (generation === rosterGeneration) loading.value = false
   }
 }
 
@@ -169,16 +237,18 @@ const fetchAcademies = async () => {
   try {
     const response = await academyAPI.getAcademies({ size: 10000 })
     academies.value = response.data.content || response.data
-  } catch (error) {
+  } catch {
     ElMessage.error('학원 목록을 불러오는데 실패했습니다.')
   }
 }
 
 const fetchClasses = async () => {
+  const generation = rosterGeneration
   try {
     const response = await academyClassAPI.getAcademyClasses({ size: 10000 })
+    if (generation !== rosterGeneration) return
     allClasses.value = response.data.content || response.data
-  } catch (error) {
+  } catch {
     ElMessage.error('반 목록을 불러오는데 실패했습니다.')
   }
 }
@@ -255,8 +325,9 @@ const handleSubmit = async () => {
     }
     dialogVisible.value = false
     fetchStudents()
-  } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || '작업을 완료할 수 없습니다.')
+  } catch (error) {
+    const message = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : null
+    ElMessage.error(message || '작업을 완료할 수 없습니다.')
   }
 }
 
@@ -320,6 +391,10 @@ onMounted(() => {
         </div>
       </div>
     </el-card>
+
+    <SmsComposerDialog v-if="canEditContacts" v-model:visible="smsVisible"
+      :student-ids="smsStudentIds" :initial-batch="initialSms" />
+    <SmsHistoryDialog v-if="canEditContacts" v-model:visible="smsHistoryVisible" @resume="openSms" />
 
     <GuardianContactsDialog
       v-if="contactDialogOpen && canEditContacts"
@@ -404,6 +479,25 @@ onMounted(() => {
           >카카오 해제 대기</el-button>
         </el-col>
       </el-row>
+      <div v-if="canEditContacts" class="sms-toolbar">
+        <el-select v-model="selectedClassId" clearable placeholder="전체 반" aria-label="수강 중인 반"
+          data-test="student-class-filter" style="width: 160px">
+          <el-option v-for="cls in bulkCandidateClasses" :key="cls.id" :label="cls.name" :value="cls.id" />
+        </el-select>
+        <el-button data-test="select-for-sms" :disabled="loading || !selectableRows.length || selectableRows.length > 500"
+          @click="selectForSms">조회 결과 전체 선택 ({{ selectableRows.length }}명)</el-button>
+        <el-button v-if="selectedStudentIds.length" link @click="selectedStudentIds = []">선택 해제</el-button>
+        <span class="sms-count" aria-live="polite">
+          {{ selectedStudentIds.length }}명 선택 · 수신 가능한 대표번호 {{ readyCount }}개
+        </span>
+        <el-button type="primary" :disabled="loading || !selectedStudentIds.length || selectedStudentIds.length > 500"
+          data-test="open-parent-sms" @click="openSms()">대표번호 문자</el-button>
+        <el-button data-test="sms-history" @click="smsHistoryVisible = true">문자 내역</el-button>
+        <span v-if="selectableRows.length > 500" class="sms-hint">한 번에 최대 500명까지 선택할 수 있습니다.</span>
+        <span v-if="selectedStudentIds.length && !readyCount" class="sms-hint">
+          보호자 연락처에서 대표 보호자의 문자 수신을 켜 주세요.
+        </span>
+      </div>
     </el-card>
 
     <!-- Students Table -->
@@ -414,6 +508,13 @@ onMounted(() => {
         style="width: 100%"
         stripe
       >
+        <el-table-column v-if="canEditContacts" label="선택" width="58" align="center">
+          <template #default="{ row }">
+            <el-checkbox v-if="canSelectForSms(row)" :model-value="selectedStudentIds.includes(row.id)"
+              :aria-label="row.name + ' 보호자 문자 선택'" :disabled="selectedStudentIds.length >= 500 && !selectedStudentIds.includes(row.id)"
+              data-test="sms-row" @change="toggleSmsStudent(row.id)" />
+          </template>
+        </el-table-column>
         <el-table-column prop="id" label="ID" width="80" align="center">
           <template #default="{ row }">
             <el-tag type="info" size="small">{{ row.id }}</el-tag>
@@ -703,6 +804,18 @@ onMounted(() => {
   overflow: hidden;
 }
 
+.sms-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  border-top: 1px solid var(--el-border-color-lighter);
+  margin-top: 16px;
+  padding-top: 16px;
+}
+.sms-toolbar .el-button { margin-left: 0; }
+.sms-count { font-size: 13px; color: var(--el-text-color-regular); margin-right: auto; }
+.sms-hint { width: 100%; color: var(--el-text-color-secondary); font-size: 13px; }
 .student-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .student-actions .el-button { margin-left: 0; }
 .student-classes { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }

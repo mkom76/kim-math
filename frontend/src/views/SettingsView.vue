@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { authAPI } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { usePinChange } from '@/composables/usePinChange'
+import SmsAccountSettings from '@/components/SmsAccountSettings.vue'
 import GuardianInviteCard from '@/components/GuardianInviteCard.vue'
 import OperatorGuardianPrivacyDialog from '@/components/OperatorGuardianPrivacyDialog.vue'
 
@@ -107,6 +108,8 @@ onMounted(() => {
         <el-button v-else class="kakao-link-button" @click="linkKakao">카카오 계정 연결</el-button>
       </div>
     </el-card>
+
+    <SmsAccountSettings v-if="authStore.role === 'TEACHER' && (authStore.isAdmin || authStore.activeRole === 'TEACHER')" />
 
     <!-- AI Feedback Prompt Settings -->
     <el-card

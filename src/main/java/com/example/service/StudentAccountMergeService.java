@@ -60,6 +60,7 @@ public class StudentAccountMergeService {
             new StudentReference("clinicRegistrations", "클리닉 신청", "clinic_registrations", "clinic_id", null),
             new StudentReference("clinicHomeworkProgress", "클리닉 숙제 기록", "clinic_homework_progress",
                     "clinic_id, homework_id, student_homework_id", null),
+            new StudentReference("smsRecipients", "보호자 문자 발송 기록", "sms_recipients", null, null),
             new StudentReference("guardianContactChanges", "보호자 연락처 변경 이력", "guardian_contact_changes", null, null),
             new StudentReference("consents", "개인정보 동의 이력", "student_consents", null, null),
             new StudentReference("deviceTokens", "푸시 기기", "device_tokens", null, null),

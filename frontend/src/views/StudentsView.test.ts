@@ -53,6 +53,8 @@ async function mountView(role: 'TEACHER' | 'ACADEMY_ADMIN' | 'ASSISTANT' = 'TEAC
       plugins: [pinia],
       directives: { loading: () => {} },
       stubs: {
+        SmsComposerDialog: true,
+        SmsHistoryDialog: true,
         StudentBulkImportDialog: true,
         StudentEnrollmentDialog: true,
         StudentAccountMergeDialog: true,
@@ -81,6 +83,30 @@ describe('StudentsView enrollment management', () => {
     vi.mocked(studentAPI.updateStudent).mockResolvedValue({ data: student } as never)
     vi.mocked(academyAPI.getAcademies).mockResolvedValue({ data: [{ id: 1, name: '학원' }] } as never)
     vi.mocked(academyClassAPI.getAcademyClasses).mockResolvedValue({ data: [{ id: 11, name: '기본반', academyId: 1 }] } as never)
+  })
+
+  it('selects active students in the filtered class, counts distinct primary numbers and clears on filter changes', async () => {
+    const active: Student = { ...student, status: 'ACTIVE',
+      enrollments: [{ classId: 11, className: '기본반', status: 'ACTIVE', canManage: true, canInviteGuardian: true }] }
+    const rows = [active, { ...active, id: 4 }, { ...active, id: 5, parentPhone: '010-1111-9988',
+      guardianContacts: [{ ...guardian, smsEnabled: false }, { ...guardian, primary: false }] },
+      { ...active, id: 6, withdrawnAt: '2026-11-15' },
+      { ...active, id: 7, enrollments: [{ classId: 12, className: '다른반', status: 'ACTIVE', canInviteGuardian: true }] }]
+    vi.mocked(studentAPI.getStudents).mockResolvedValue({ data: { content: rows } } as never)
+    const wrapper = await mountView('TEACHER', active)
+    await wrapper.get('[data-test="sms-row"]').trigger('change')
+    expect(wrapper.text()).toContain('1명 선택')
+    await wrapper.get('[data-test="student-class-filter"]').setValue('11')
+    expect(wrapper.get('[data-test="open-parent-sms"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="select-for-sms"]').trigger('click')
+    expect(wrapper.text()).toContain('3명 선택 · 수신 가능한 대표번호 1개')
+    await wrapper.get('[data-test="open-parent-sms"]').trigger('click')
+    const composer = wrapper.findComponent({ name: 'SmsComposerDialog' })
+    expect(composer.props('visible')).toBe(true)
+    expect(composer.props('studentIds')).toEqual([3, 4, 5])
+    const assistant = await mountView('ASSISTANT', active)
+    expect(assistant.find('[data-test="open-parent-sms"]').exists()).toBe(false)
+    expect(assistant.find('[data-test="sms-row"]').exists()).toBe(false)
   })
 
   it('issues only for a managed student and copies the invitation without the PIN', async () => {

@@ -25,6 +25,7 @@ function mountAs(role: 'STUDENT' | 'TEACHER' | 'GUARDIAN', operator = false) {
   const pinia = createPinia()
   const authStore = useAuthStore(pinia)
   authStore.role = role
+  if (role === 'TEACHER') authStore.activeRole = 'TEACHER'
   authStore.guardianPrivacyOperator = operator
 
   return mount(SettingsView, {
@@ -39,6 +40,7 @@ function mountAs(role: 'STUDENT' | 'TEACHER' | 'GUARDIAN', operator = false) {
         ElButton: slotStub,
         ElAlert: slotStub,
         ElTag: true,
+        SmsAccountSettings: true,
         GuardianInviteCard: true,
         OperatorGuardianPrivacyDialog: true,
         Setting: true,
@@ -53,6 +55,12 @@ function mountAs(role: 'STUDENT' | 'TEACHER' | 'GUARDIAN', operator = false) {
 
 describe('SettingsView', () => {
   beforeEach(() => push.mockClear())
+
+  it('shows the personal SMS connection only in teacher settings', () => {
+    expect(mountAs('TEACHER').findComponent({ name: 'SmsAccountSettings' }).exists()).toBe(true)
+    expect(mountAs('STUDENT').findComponent({ name: 'SmsAccountSettings' }).exists()).toBe(false)
+    expect(mountAs('GUARDIAN').findComponent({ name: 'SmsAccountSettings' }).exists()).toBe(false)
+  })
 
   it('hides AI feedback prompt settings from students', () => {
     const wrapper = mountAs('STUDENT')

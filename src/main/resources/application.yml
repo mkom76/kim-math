@@ -69,6 +69,9 @@ youtube:
 # 켜려면 PUSH_ENABLED=true + FCM_CREDENTIALS_PATH(서비스계정 JSON 경로) 지정.
 # 경로를 비워두면 GOOGLE_APPLICATION_CREDENTIALS(ADC)로 폴백.
 app:
+  sms:
+    encryption-key: ${SMS_ENCRYPTION_KEY:}
+    test-mode: ${SMS_TEST_MODE:true}
   privacy:
     guardian:
       operator-teacher-ids: ${GUARDIAN_PRIVACY_OPERATOR_TEACHER_IDS:}

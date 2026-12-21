@@ -22,6 +22,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * Central authorization assertions used by services that load entities by
@@ -220,28 +221,37 @@ public class AuthorizationService {
     }
 
     // A role cached in a login session may have been revoked since login.
-    boolean hasGuardianManagementRole() {
+    public boolean hasGuardianManagementRole() {
         var ctx = TenantContext.current();
         return ctx != null && (ctx.role() == TeacherAcademyRole.ACADEMY_ADMIN || ctx.role() == TeacherAcademyRole.TEACHER)
                 && teacherAcademyRepository.existsByTeacherIdAndAcademyIdAndRole(
                         ctx.teacherId(), ctx.academyId(), ctx.role());
     }
 
-    // Access to historical records or assisting a class does not grant invitation rights.
     public void assertCanInviteGuardian(Student student) {
+        assertCanContactGuardians(List.of(student));
+    }
+
+    // Completed enrollments and assistant assignments give no right to contact guardians.
+    public void assertCanContactGuardians(List<Student> students) {
         var ctx = TenantContext.current();
-        if (!hasGuardianManagementRole() || student.getAcademy() == null
-                || !student.getAcademy().getId().equals(ctx.academyId())) {
-            throw new ForbiddenException("보호자를 초대할 권한이 없습니다");
+        if (!hasGuardianManagementRole() || students.stream().anyMatch(student -> student.getAcademy() == null
+                || !student.getAcademy().getId().equals(ctx.academyId()))) {
+            throw new ForbiddenException("보호자에게 연락할 권한이 없습니다");
         }
         if (ctx.role() == TeacherAcademyRole.ACADEMY_ADMIN) return;
-        var enrollments = enrollmentRepository.findByStudentIdOrderByStartedAtDescIdDesc(student.getId());
-        boolean assigned = enrollments.isEmpty()
-                ? isCurrentOwner(student.getAcademyClass(), ctx)
-                : enrollments.stream().anyMatch(enrollment ->
-                        enrollment.getStatus() == StudentClassEnrollmentStatus.ACTIVE
-                                && isCurrentOwner(enrollment.getAcademyClass(), ctx));
-        if (!assigned) throw new ForbiddenException("현재 담당하는 반의 학생만 보호자를 초대할 수 있습니다");
+        var byStudent = enrollmentRepository.findByStudentIdInOrderByStartedAtDescIdDesc(
+                        students.stream().map(Student::getId).toList())
+                .stream().collect(Collectors.groupingBy(e -> e.getStudent().getId()));
+        for (Student student : students) {
+            var enrollments = byStudent.getOrDefault(student.getId(), List.of());
+            boolean assigned = enrollments.isEmpty()
+                    ? isCurrentOwner(student.getAcademyClass(), ctx)
+                    : enrollments.stream().anyMatch(enrollment ->
+                            enrollment.getStatus() == StudentClassEnrollmentStatus.ACTIVE
+                                    && isCurrentOwner(enrollment.getAcademyClass(), ctx));
+            if (!assigned) throw new ForbiddenException("현재 담당하는 반의 학생에게만 보호자 연락이 가능합니다");
+        }
     }
 
     boolean isCurrentOwner(AcademyClass clazz, TenantContext.Context ctx) {
