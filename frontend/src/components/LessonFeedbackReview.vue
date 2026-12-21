@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HomeworkAnalysis from '@/components/HomeworkAnalysis.vue'
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { dailyFeedbackAPI, type DailyFeedback, type LessonStudentFeedback } from '@/api/client'
@@ -171,9 +172,12 @@ async function save(next = false) {
               <h4>숙제 결과</h4>
               <template v-if="detail.todayHomework">
                 <p>{{ detail.todayHomework.homeworkTitle }}</p>
-                <p>완성도 {{ detail.todayHomework.completion == null ? '미제출' : `${detail.todayHomework.completion}%` }}</p>
-                <p>오답: {{ detail.todayHomework.incorrectCount == null ? '미입력' : `${detail.todayHomework.incorrectCount}개` }}<span v-if="detail.todayHomework.incorrectQuestions"> · {{ detail.todayHomework.incorrectQuestions }}번</span></p>
-                <p>미풀이: {{ detail.todayHomework.unsolvedCount == null ? '미입력' : `${detail.todayHomework.unsolvedCount}개` }}<span v-if="detail.todayHomework.unsolvedQuestions"> · {{ detail.todayHomework.unsolvedQuestions }}번</span></p>
+                <HomeworkAnalysis v-if="detail.todayHomework.analysis" :homework="detail.todayHomework" />
+                <template v-else>
+                  <p>완성도 {{ detail.todayHomework.completion == null ? '미제출' : `${detail.todayHomework.completion}%` }}</p>
+                  <p>오답: {{ detail.todayHomework.incorrectCount == null ? '미입력' : `${detail.todayHomework.incorrectCount}개` }}<span v-if="detail.todayHomework.incorrectQuestions"> · {{ detail.todayHomework.incorrectQuestions }}번</span></p>
+                  <p>미풀이: {{ detail.todayHomework.unsolvedCount == null ? '미입력' : `${detail.todayHomework.unsolvedCount}개` }}<span v-if="detail.todayHomework.unsolvedQuestions"> · {{ detail.todayHomework.unsolvedQuestions }}번</span></p>
+                </template>
                 <p>질문: {{ detail.todayHomework.questionedQuestions || '없음' }}</p>
               </template>
               <p v-else>배정된 숙제가 없습니다.</p>

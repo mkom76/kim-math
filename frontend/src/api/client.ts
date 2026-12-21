@@ -1153,6 +1153,14 @@ export interface DailyFeedback {
 }
 
 export interface HomeworkSummary {
+  analysis?: {
+    attempted: number | null;
+    correct: number | null;
+    incomplete: boolean;
+    unmatched: string[];
+    unclassified: string[];
+    types: Array<{ type: string; numbers: string[]; attempted: number | null; correct: number | null }>;
+  } | null;
   lessonId?: number;
   studentHomeworkId?: number;
   homeworkId: number;

@@ -172,6 +172,42 @@ class HomeworkPdfControllerTest {
         assertThat(view.path("state").asText()).isEqualTo("FAILED");assertThat(view.path("questions").isEmpty()).isTrue();
         assertThat(calls.get()).isBetween(2,3);assertThat(homeworks.count()).isEqualTo(before);
     }
+    @Test void feedbackUsesPrintedNumbersAndOnlyTheSelectedLesson() throws Exception {
+        var view = ready(upload(owner, UUID.randomUUID().toString()).path("id").asText());
+        long id = register(view, registration(view)).path("homeworkId").asLong();
+        var ids = tx.execute(status -> {
+            var clazz = em.find(AcademyClass.class, owner.clazz());
+            var student = Student.builder().name("가상 학생").grade("고1").school("가상 학교")
+                    .academy(clazz.getAcademy()).academyClass(clazz).build();
+            em.persist(student);
+            var hw = em.find(Homework.class, id);
+            var keys = new java.util.ArrayList<Long>();
+            keys.add(student.getId());
+            for (int day : List.of(1, 2)) {
+                var lesson = Lesson.builder().academy(clazz.getAcademy()).academyClass(clazz)
+                        .lessonDate(java.time.LocalDate.of(2026, 12, day)).build();
+                lesson.getSharedHomeworks().add(hw);
+                em.persist(lesson);
+                em.persist(StudentLesson.builder().student(student).lesson(lesson)
+                        .assignedHomework(hw).homeworkAssignmentSet(true).build());
+                em.persist(StudentHomework.builder().student(student).homework(hw).lesson(lesson)
+                        .incorrectCount(1).incorrectQuestions(day == 1 ? "101" : "102").unsolvedCount(0).build());
+                keys.add(lesson.getId());
+            }
+            em.flush();
+            return keys;
+        });
+        String url = "/api/daily-feedback/student/{studentId}/lesson/{lessonId}";
+        mvc.perform(get(url,ids.get(0),ids.get(1)).session(owner.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.todayHomework.analysis.types[0].numbers[0]").value("101"))
+                .andExpect(jsonPath("$.todayHomework.analysis.types[0].correct").value(0))
+                .andExpect(jsonPath("$.todayHomework.analysis.correct").value(1))
+                .andExpect(jsonPath("$.nextHomework.analysis").doesNotExist());
+        mvc.perform(get(url,ids.get(0),ids.get(2)).session(owner.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.todayHomework.analysis.types").isEmpty())
+                .andExpect(jsonPath("$.todayHomework.analysis.unclassified[0]").value("102"));
+    }
+
     @Test void archive_preserves_progress_and_excludes_new_assignments() throws Exception {
         var view = ready(upload(owner, UUID.randomUUID().toString()).path("id").asText());
         var saved = register(view, registration(view));
