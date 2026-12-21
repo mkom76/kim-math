@@ -174,7 +174,10 @@ class HomeworkPdfControllerTest {
     }
     @Test void feedbackUsesPrintedNumbersAndOnlyTheSelectedLesson() throws Exception {
         var view = ready(upload(owner, UUID.randomUUID().toString()).path("id").asText());
-        long id = register(view, registration(view)).path("homeworkId").asLong();
+        var request = registration(view);
+        ((ObjectNode) request.path("questions").get(0)).put("sourceNumber", "0101");
+        ((ObjectNode) request.path("questions").get(1)).put("sourceNumber", "0102");
+        long id = register(view, request).path("homeworkId").asLong();
         var ids = tx.execute(status -> {
             var clazz = em.find(AcademyClass.class, owner.clazz());
             var student = Student.builder().name("가상 학생").grade("고1").school("가상 학교")
