@@ -4,6 +4,7 @@ import com.example.entity.Academy;
 import com.example.entity.AcademyClass;
 import com.example.entity.Account;
 import com.example.entity.AccountStatus;
+import com.example.entity.GuardianContactChange;
 import com.example.entity.GuardianInvitation;
 import com.example.entity.GuardianLinkStatus;
 import com.example.entity.Homework;
@@ -108,6 +109,8 @@ class StudentAccountMergeControllerTest {
                 .createdAt(LocalDateTime.now())
                 .expiresAt(LocalDateTime.now().plusDays(1))
                 .build());
+        var change = new GuardianContactChange(source.getId(), admin.getId(), "추가 번호", LocalDateTime.now());
+        em.persist(change);
         StudentConsent unusedConsent = StudentConsent.builder()
                 .studentId(source.getId())
                 .consentVersion("v1")
@@ -157,6 +160,7 @@ class StudentAccountMergeControllerTest {
                 .hasSize(2);
         assertThat(homeworkRepository.findByStudentId(target.getId())).hasSize(1);
         assertThat(homeworkRepository.findByStudentId(source.getId())).isEmpty();
+        assertThat(em.find(GuardianContactChange.class, change.getId()).getStudentId()).isEqualTo(target.getId());
         StudentConsent movedConsent = em.find(StudentConsent.class, unusedConsent.getId());
         assertThat(movedConsent.getStudentId()).isEqualTo(target.getId());
         assertThat(movedConsent.getToken()).isNull();

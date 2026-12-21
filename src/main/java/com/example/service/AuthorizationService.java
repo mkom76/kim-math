@@ -219,13 +219,19 @@ public class AuthorizationService {
         }
     }
 
+    // A role cached in a login session may have been revoked since login.
+    boolean hasGuardianManagementRole() {
+        var ctx = TenantContext.current();
+        return ctx != null && (ctx.role() == TeacherAcademyRole.ACADEMY_ADMIN || ctx.role() == TeacherAcademyRole.TEACHER)
+                && teacherAcademyRepository.existsByTeacherIdAndAcademyIdAndRole(
+                        ctx.teacherId(), ctx.academyId(), ctx.role());
+    }
+
     // Access to historical records or assisting a class does not grant invitation rights.
     public void assertCanInviteGuardian(Student student) {
         var ctx = TenantContext.current();
-        if (ctx == null || ctx.role() == null || ctx.role() == TeacherAcademyRole.ASSISTANT
-                || student.getAcademy() == null || !student.getAcademy().getId().equals(ctx.academyId())
-                || !teacherAcademyRepository.existsByTeacherIdAndAcademyIdAndRole(
-                        ctx.teacherId(), ctx.academyId(), ctx.role())) {
+        if (!hasGuardianManagementRole() || student.getAcademy() == null
+                || !student.getAcademy().getId().equals(ctx.academyId())) {
             throw new ForbiddenException("보호자를 초대할 권한이 없습니다");
         }
         if (ctx.role() == TeacherAcademyRole.ACADEMY_ADMIN) return;

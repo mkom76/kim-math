@@ -29,6 +29,9 @@ public class StudentDto {
     private String pin;
     private String parentName;
     private String parentPhone;
+    private String secondaryParentName;
+    private String secondaryParentPhone;
+    private Long guardianContactVersion;
     private String contactPhone;
     private StudentStatus status;
     private Boolean hideScoresFromStudent;
@@ -47,8 +50,6 @@ public class StudentDto {
                 .academyName(student.getAcademy() != null ? student.getAcademy().getName() : null)
                 .classId(student.getAcademyClass() != null ? student.getAcademyClass().getId() : null)
                 .className(student.getAcademyClass() != null ? student.getAcademyClass().getName() : null)
-                .parentName(student.getParentName())
-                .parentPhone(student.getParentPhone())
                 .contactPhone(student.getContactPhone())
                 .status(student.getStatus())
                 .hideScoresFromStudent(Boolean.TRUE.equals(student.getHideScoresFromStudent()))

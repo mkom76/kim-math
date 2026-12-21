@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -50,14 +51,15 @@ class GuardianKakaoSignupServiceTest {
                 new AuthSessionService(studentClassContextService), kakaoUnlinkService, guardianLifecycleService);
     }
 
-    @Test
-    void invitationAndPhoneVerificationCreateReadOnlyLink() {
+    @ParameterizedTest
+    @ValueSource(strings = {"5678", "4321"})
+    void invitationAndPhoneVerificationCreateReadOnlyLink(String last4) {
         MockHttpServletRequest http = new MockHttpServletRequest();
         http.getSession();
         String token = "invitation-token";
         GuardianInvitation invitation = GuardianInvitation.builder().id(1L).studentId(4L)
                 .tokenHash(GuardianInvitationService.hash(token)).expiresAt(LocalDateTime.now().plusDays(1)).build();
-        Student student = Student.builder().id(4L).name("학생").parentName("보호자")
+        Student student = Student.builder().id(4L).name("학생").parentName("대표").secondaryParentName("추가").secondaryParentPhone("010-5555-4321")
                 .parentPhone("010-1234-5678").status(StudentStatus.ACTIVE).build();
         when(kakaoAuthService.requirePendingGuardianSignup(any()))
                 .thenReturn(new KakaoAuthService.PendingGuardianSignup("subject", token));
@@ -73,8 +75,9 @@ class GuardianKakaoSignupServiceTest {
         when(guardianLifecycleService.registerUse(any(Account.class), any())).thenReturn(
                 GuardianAccountLifecycle.builder().id(19L).accountId(9L).build());
 
-        AuthResponse response = service.signup(new GuardianSignupRequest("5678", "guardian-v1", true), http);
+        AuthResponse response = service.signup(new GuardianSignupRequest(last4, "guardian-v1", true), http);
 
+        assertThat(response.getName()).isEqualTo("보호자");
         assertThat(response.getRole()).isEqualTo("GUARDIAN");
         assertThat(http.getSession().getAttribute("userRole")).isEqualTo("GUARDIAN");
         assertThat(invitation.getUsedAt()).isNotNull();

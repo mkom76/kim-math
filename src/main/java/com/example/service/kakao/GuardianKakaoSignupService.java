@@ -87,8 +87,9 @@ public class GuardianKakaoSignupService {
                 || !studentId.equals(invitation.getStudentId())) {
             throw invalidInvitation();
         }
-        String expected = StudentBulkService.last4Digits(student.getParentPhone());
-        if (expected == null || !expected.equals(request.parentPhoneLast4())) {
+        String last4 = request.parentPhoneLast4();
+        if (last4 == null || (!last4.equals(StudentBulkService.last4Digits(student.getParentPhone()))
+                && !last4.equals(StudentBulkService.last4Digits(student.getSecondaryParentPhone())))) {
             kakaoAuthService.recordGuardianSignupFailure(session);
             throw new KakaoAuthException("GUARDIAN_PHONE_INVALID", "보호자 휴대폰 뒤 4자리가 일치하지 않습니다.");
         }
@@ -133,9 +134,9 @@ public class GuardianKakaoSignupService {
 
         var lifecycle = guardianLifecycleService.registerUse(account, now);
         kakaoAuthService.clearPendingGuardianSignup(session);
-        authSessionService.bindGuardian(authSessionService.startAuthenticatedSession(http), account.getId(), student.getParentName(),
+        authSessionService.bindGuardian(authSessionService.startAuthenticatedSession(http), account.getId(), "보호자",
                 lifecycle.getId());
-        return AuthResponse.builder().userId(account.getId()).name(student.getParentName())
+        return AuthResponse.builder().userId(account.getId()).name("보호자")
                 .role("GUARDIAN").message("보호자 계정 연결이 완료되었습니다.").build();
     }
 

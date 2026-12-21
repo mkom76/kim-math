@@ -11,9 +11,12 @@ import {
   type Academy,
   type AcademyClass,
   type StudentCreateResponse,
+  type GuardianConsentLink,
 } from '../api/client'
 import { usePagination } from '../composables/usePagination'
 import { useAuthStore } from '@/stores/auth'
+import GuardianContactsDialog from '../components/GuardianContactsDialog.vue'
+import { maskContact } from '../components/guardianContacts'
 import StudentBulkImportDialog from '../components/StudentBulkImportDialog.vue'
 import StudentEnrollmentDialog from '../components/StudentEnrollmentDialog.vue'
 import StudentAccountMergeDialog from '../components/StudentAccountMergeDialog.vue'
@@ -33,9 +36,6 @@ const canInviteGuardian = (student: Student) =>
   (authStore.isAdmin || (authStore.activeRole === 'TEACHER' &&
     student.enrollments?.some(enrollment => enrollment.canInviteGuardian)))
 
-watch(() => [authStore.activeAcademyId, authStore.activeRole, authStore.userId], () => {
-  inviteStudent.value = null
-})
 const academies = ref<Academy[]>([])
 const allClasses = ref<AcademyClass[]>([])
 const searchQuery = ref('')
@@ -63,7 +63,39 @@ const bulkCandidateClasses = computed(() =>
 )
 const existingStudentNames = computed(() => students.value.map(s => s.name))
 
-const filteredData = computed(() => {
+const replacementLinks = ref<GuardianConsentLink[]>([])
+const origin = window.location.origin
+const contactDialogOpen = ref(false)
+const contactStudent = ref<Student | null>(null)
+const onlyMissing = ref(false)
+const canEditContacts = computed(() => authStore.role === 'TEACHER' &&
+  (authStore.isAdmin || authStore.activeRole === 'TEACHER'))
+
+const openContacts = (student: Student | null) => {
+  inviteStudent.value = null
+  contactStudent.value = student
+  contactDialogOpen.value = true
+}
+
+const closeContacts = () => {
+  contactDialogOpen.value = false
+  contactStudent.value = null
+}
+
+const contactsSaved = (links: GuardianConsentLink[]) => {
+  closeContacts()
+  replacementLinks.value = links
+  fetchStudents()
+}
+
+watch(() => [authStore.activeAcademyId, authStore.activeRole, authStore.userId], () => {
+  inviteStudent.value = null
+  closeContacts()
+  replacementLinks.value = []
+})
+watch([searchQuery, onlyMissing], () => { currentPage.value = 1 })
+
+const searchResults = computed(() => {
   if (!searchQuery.value) return students.value
   return students.value.filter(student =>
     (student.name || '').toLowerCase().includes(searchQuery.value.toLowerCase()) ||
@@ -75,6 +107,10 @@ const filteredData = computed(() => {
   )
 })
 
+const missingContacts = computed(() => searchResults.value.filter(s => s.guardianContactVersion != null && !s.parentPhone))
+const filteredData = computed(() => canEditContacts.value && onlyMissing.value ? missingContacts.value : searchResults.value)
+const contactRows = computed(() => filteredData.value.filter(s => s.guardianContactVersion != null))
+
 const tableData = computed(() => {
   const start = (currentPage.value - 1) * pageSize.value
   const end = start + pageSize.value
@@ -82,6 +118,9 @@ const tableData = computed(() => {
 })
 
 const totalItems = computed(() => filteredData.value.length)
+watch(totalItems, total => {
+  currentPage.value = Math.min(currentPage.value, Math.max(1, Math.ceil(total / pageSize.value)))
+})
 const consentLink = computed(() =>
   createdConsent.value?.consentToken
     ? `${window.location.origin}/consent/${createdConsent.value.consentToken}`
@@ -189,9 +228,6 @@ const handleSubmit = async () => {
         grade: student.grade,
         school: student.school,
         academyId: student.academyId,
-        parentName: student.parentName,
-        parentPhone: student.parentPhone,
-        contactPhone: student.contactPhone,
       })
 
       // PIN이 입력된 경우 별도로 업데이트
@@ -211,7 +247,7 @@ const handleSubmit = async () => {
         parentPhone: currentStudent.value.parentPhone!.replace(/[^0-9-]/g, ''),
         contactPhone: currentStudent.value.contactPhone?.replace(/[^0-9-]/g, ''),
       })
-      createdConsent.value = response.data
+      createdConsent.value = { ...response.data, parentPhone: currentStudent.value.parentPhone }
       consentDialogVisible.value = true
       ElMessage.success(response.data.consentToken
         ? '학생이 추가되었습니다. 동의 링크와 첫 로그인 안내를 확인하세요.'
@@ -249,7 +285,7 @@ onMounted(() => {
   <div class="teacher-view">
     <!-- Header -->
     <el-card shadow="never" style="margin-bottom: 24px">
-      <div style="display: flex; justify-content: space-between; align-items: center">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap">
         <div>
           <h1 style="margin: 0; font-size: 28px; font-weight: 600; color: #303133; display: flex; align-items: center; gap: 12px">
             <el-icon size="32" color="#409eff">
@@ -259,7 +295,11 @@ onMounted(() => {
           </h1>
           <p style="margin: 8px 0 0; color: #909399">학생 정보를 등록하고 관리합니다</p>
         </div>
-        <div style="display: flex; gap: 8px;">
+        <div class="student-actions">
+          <el-button v-if="canEditContacts" :disabled="loading || !contactRows.length"
+            data-test="bulk-contacts" @click="openContacts(null)" size="large">
+            연락처 일괄 수정
+          </el-button>
           <el-button
             v-if="authStore.isAdmin"
             @click="accountMergeDialogVisible = true"
@@ -280,6 +320,24 @@ onMounted(() => {
         </div>
       </div>
     </el-card>
+
+    <GuardianContactsDialog
+      v-if="contactDialogOpen && canEditContacts"
+      :student="contactStudent"
+      :roster="contactRows"
+      @close="closeContacts"
+      @saved="contactsSaved"
+    />
+
+    <el-dialog v-if="replacementLinks.length" :model-value="true" title="새 보호자 동의 링크"
+      width="min(540px, 94vw)" :close-on-click-modal="false" @close="replacementLinks = []">
+      <p>대표 보호자가 변경되어 기존 동의 링크가 만료되었습니다. 아래 새 링크를 복사해 해당 보호자에게 전달해 주세요.</p>
+      <div v-for="link in replacementLinks" :key="link.studentId">
+        <p>{{ link.studentName }} · ID {{ link.studentId }}</p>
+        <el-input :model-value="origin + '/consent/' + link.token" readonly @focus="($event.target as HTMLInputElement).select()" />
+      </div>
+      <template #footer><el-button type="primary" @click="replacementLinks = []">확인</el-button></template>
+    </el-dialog>
 
     <StudentBulkImportDialog
       v-model:visible="bulkDialogVisible"
@@ -313,13 +371,14 @@ onMounted(() => {
     <GuardianInvitationDialog
       v-if="inviteStudent && canInviteGuardian(inviteStudent)"
       :student="inviteStudent"
+      @register="openContacts"
       @close="inviteStudent = null"
     />
 
     <!-- Search and Filters -->
     <el-card shadow="never" style="margin-bottom: 24px">
       <el-row :gutter="16" align="middle">
-        <el-col :span="8">
+        <el-col :xs="24" :sm="8">
           <el-input
             v-model="searchQuery"
             placeholder="학생명, 학년, 학교, 반으로 검색"
@@ -328,7 +387,10 @@ onMounted(() => {
             size="large"
           />
         </el-col>
-        <el-col :span="16">
+        <el-col :xs="24" :sm="16">
+          <el-checkbox v-if="canEditContacts" v-model="onlyMissing" style="margin-right: 16px">
+            보호자 번호 미등록 {{ missingContacts.length }}명
+          </el-checkbox>
           <el-button @click="fetchStudents" :icon="Refresh" size="large">
             새로고침
           </el-button>
@@ -387,7 +449,18 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column prop="academyName" label="학원" min-width="150">
+        <el-table-column v-if="canEditContacts" label="보호자 연락처" min-width="174">
+          <template #default="{ row }">
+            <el-button v-if="row.guardianContactVersion != null" link type="primary"
+              data-test="edit-contacts" :aria-label="row.name + ' 보호자 연락처 수정'" @click="openContacts(row)">
+              {{ row.parentPhone ? maskContact(row.parentPhone) : '+ 번호 등록' }}
+              <el-tag v-if="row.secondaryParentPhone" size="small" style="margin-left: 4px">+1</el-tag>
+            </el-button>
+            <span v-else class="class-count">—</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column v-else prop="academyName" label="학원" min-width="150">
           <template #default="{ row }">
             <div style="display: flex; align-items: center; gap: 8px">
               <el-icon color="#67c23a">
@@ -630,6 +703,8 @@ onMounted(() => {
   overflow: hidden;
 }
 
+.student-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.student-actions .el-button { margin-left: 0; }
 .student-classes { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .class-count { font-size: 12px; color: var(--el-text-color-secondary); }
 </style>

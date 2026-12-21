@@ -4,11 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/auth'
 import { guardianAPI, academyAPI, academyClassAPI, studentAPI, type Student } from '@/api/client'
 import StudentsView from './StudentsView.vue'
+import { headers } from '@/components/guardianContacts'
+import write from 'write-excel-file/browser'
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/api/client', () => ({
   guardianAPI: { createInvitation: vi.fn() },
-  studentAPI: { getStudents: vi.fn(), createStudent: vi.fn(), updateStudent: vi.fn(), resetPin: vi.fn() },
+  studentAPI: { updateGuardianContacts: vi.fn(), guardianContactHistory: vi.fn(), getStudents: vi.fn(), createStudent: vi.fn(), updateStudent: vi.fn(), resetPin: vi.fn() },
   studentAccountMergeAPI: { getCandidates: vi.fn(), preview: vi.fn(), merge: vi.fn() },
   studentPrivacyAPI: { getExpired: vi.fn(), preview: vi.fn(), purge: vi.fn(), withdraw: vi.fn(), restore: vi.fn() },
   kakaoUnlinkAPI: { getJobs: vi.fn(), retry: vi.fn() },
@@ -18,6 +20,7 @@ vi.mock('@/api/client', () => ({
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), error: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }))
 
 const student: Student = {
+  guardianContactVersion: 0, parentPhone: '010-2222-1111',
   id: 3, name: '김학생', grade: '고1', school: '고등학교', academyId: 1,
   classId: 11, className: '기본반',
   enrollments: [
@@ -53,7 +56,7 @@ async function mountView(role: 'TEACHER' | 'ACADEMY_ADMIN' | 'ASSISTANT' = 'TEAC
         StudentAccountMergeDialog: true,
         StudentPrivacyDialog: true,
         KakaoUnlinkDialog: true,
-        ElCard: slotStub, ElRow: slotStub, ElCol: slotStub, ElIcon: slotStub, ElTag: slotStub,
+        ElCard: slotStub, ElCheckbox: slotStub, ElRow: slotStub, ElCol: slotStub, ElIcon: slotStub, ElTag: slotStub,
         ElTable: slotStub,
         ElTableColumn: { setup: () => ({ student: row }), template: '<div><slot :row="student" /></div>' },
         ElForm: slotStub, ElFormItem: slotStub,
@@ -110,6 +113,16 @@ describe('StudentsView enrollment management', () => {
     }
   })
 
+  it('opens contact entry from an invitation for a student without a phone', async () => {
+    vi.mocked(studentAPI.guardianContactHistory).mockResolvedValue({ data: [] } as never)
+    const wrapper = await mountView('ACADEMY_ADMIN', { ...student, status: 'ACTIVE', parentPhone: undefined })
+    await wrapper.get('[data-test="guardian-invite"]').trigger('click')
+    await wrapper.get('[data-test="register-contact"]').trigger('click')
+    expect(wrapper.find('section[aria-label="보호자 연락처"]').exists()).toBe(true)
+    expect(wrapper.find('section[aria-label="학부모 초대"]').exists()).toBe(false)
+    expect(guardianAPI.createInvitation).not.toHaveBeenCalled()
+  })
+
   it('shows all ongoing memberships and edits basic information without a class assignment', async () => {
     const wrapper = await mountView()
     expect(wrapper.text()).toContain('기본반')
@@ -120,10 +133,103 @@ describe('StudentsView enrollment management', () => {
 
     expect(studentAPI.updateStudent).toHaveBeenCalledExactlyOnceWith(3, {
       name: '김학생', grade: '고1', school: '고등학교', academyId: 1,
-      parentName: undefined, parentPhone: undefined, contactPhone: undefined,
     })
     expect(studentAPI.updateStudent).not.toHaveBeenCalledWith(3, expect.objectContaining({ classId: expect.anything() }))
     expect(studentAPI.getStudents).toHaveBeenCalledTimes(2)
+  })
+
+  it('masks phone numbers, edits a second contact and leaves PIN and student profile intact', async () => {
+    vi.mocked(studentAPI.guardianContactHistory).mockResolvedValue({ data: [] } as never)
+    vi.mocked(studentAPI.updateGuardianContacts).mockResolvedValue({ data: { updated: 1 } } as never)
+    const wrapper = await mountView()
+    expect(wrapper.get('[data-test="edit-contacts"]').text()).toBe('010-****-**11')
+    await wrapper.get('[data-test="edit-contacts"]').trigger('click')
+    const dialog = wrapper.get('section[aria-label="보호자 연락처"]')
+    expect(dialog.findAll('input')[1]!.element.value).toBe('010-2222-1111')
+    await dialog.findAll('input')[3]!.setValue('01033334444')
+    await dialog.get('[data-test="save-contacts"]').trigger('click')
+    await flushPromises()
+    expect(studentAPI.updateGuardianContacts).toHaveBeenCalledExactlyOnceWith([
+      { studentId: 3, studentName: '김학생', version: 0, secondaryParentPhone: '010-3333-4444' },
+    ])
+    expect(studentAPI.updateStudent).not.toHaveBeenCalled()
+    expect(studentAPI.resetPin).not.toHaveBeenCalled()
+    expect(studentAPI.getStudents).toHaveBeenCalledTimes(2)
+    const assistant = await mountView('ASSISTANT')
+    expect(assistant.find('[data-test="edit-contacts"]').exists()).toBe(false)
+    expect(assistant.find('[data-test="bulk-contacts"]').exists()).toBe(false)
+  })
+
+  it('blocks the whole batch on preview errors, then sends only changed fields', async () => {
+    vi.mocked(studentAPI.updateGuardianContacts).mockResolvedValue({ data: { updated: 1 } } as never)
+    const wrapper = await mountView('ACADEMY_ADMIN')
+    await wrapper.get('[data-test="bulk-contacts"]').trigger('click')
+    const dialog = wrapper.get('section[aria-label="보호자 연락처 일괄 수정"]')
+    const paste = dialog.get('details input')
+    const preview = dialog.get('details button')
+    const save = dialog.get('[data-test="save-contacts"]')
+    await paste.setValue('3\t김학생\t\t01033')
+    await preview.trigger('click')
+    expect(dialog.text()).toContain('오류 1명')
+    expect(save.attributes()).toHaveProperty('disabled')
+    await paste.setValue('3\t김학생\t\t01033334444')
+    await preview.trigger('click')
+    expect(dialog.text()).toContain('010-2222-1111 → 010-3333-4444')
+    await save.trigger('click')
+    await flushPromises()
+    expect(studentAPI.updateGuardianContacts).toHaveBeenCalledExactlyOnceWith([
+      { studentId: 3, studentName: '김학생', version: 0, parentPhone: '010-3333-4444' },
+    ])
+    expect(studentAPI.resetPin).not.toHaveBeenCalled()
+  })
+
+  it('downloads the current roster as an XLSX from the bulk editor', async () => {
+    const wrapper = await mountView()
+    await wrapper.get('[data-test="bulk-contacts"]').trigger('click')
+    const createObjectURL = vi.fn(() => 'blob:guardian-template')
+    const revokeObjectURL = vi.fn()
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = createObjectURL
+      static revokeObjectURL = revokeObjectURL
+    })
+    try {
+      await wrapper.findAll('button').find(button => button.text() === '엑셀 양식 받기')!.trigger('click')
+      await vi.waitFor(() => expect(click).toHaveBeenCalledOnce())
+      expect(click.mock.instances[0]).toHaveProperty('download', '보호자-연락처.xlsx')
+      expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob))
+      await vi.waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:guardian-template'))
+    } finally {
+      click.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('reads an actual XLSX file, previews both values and presents a replacement consent link after save', async () => {
+    const fileData = await write([
+      headers.map(value => ({ value })),
+      [{ value: 3 }, { value: '김학생' }, null, { value: 1033334444 }, null, { value: '010-5555-6666' }, { value: 0 }],
+    ]).toArrayBuffer()
+    const file = new File([fileData], '연락처.xlsx')
+    // jsdom does not implement Blob.arrayBuffer in all versions.
+    if (!file.arrayBuffer) Object.defineProperty(file, 'arrayBuffer', { value: async () => fileData })
+    vi.mocked(studentAPI.updateGuardianContacts).mockResolvedValue({ data: {
+      updated: 1, revokedInvitations: 1, consentLinks: [{ studentId: 3, studentName: '김학생', token: 'new-link' }],
+    } } as never)
+    const wrapper = await mountView()
+    await wrapper.get('[data-test="bulk-contacts"]').trigger('click')
+    const input = wrapper.get('input[type="file"]')
+    Object.defineProperty(input.element, 'files', { value: [file] })
+    await input.trigger('change')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('변경 1명'))
+    expect(wrapper.text()).toContain('010-5555-6666')
+    expect(studentAPI.updateGuardianContacts).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="save-contacts"]').trigger('click')
+    await flushPromises()
+    expect(studentAPI.updateGuardianContacts).toHaveBeenCalledExactlyOnceWith([
+      { studentId: 3, studentName: '김학생', version: 0, parentPhone: '010-3333-4444', secondaryParentPhone: '010-5555-6666' },
+    ])
+    expect(wrapper.get('input[readonly]').element).toHaveProperty('value', window.location.origin + '/consent/new-link')
   })
 
   it('limits privacy management and expired student lookup to academy admins', async () => {

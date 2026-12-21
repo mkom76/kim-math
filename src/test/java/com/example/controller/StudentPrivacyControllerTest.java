@@ -78,6 +78,7 @@ class StudentPrivacyControllerTest {
         em.persist(guardianLifecycle);
         link(student, guardian);
         invitation(student);
+        em.persist(new GuardianContactChange(student.getId(), admin.getId(), "대표 번호", LocalDateTime.now()));
         em.persist(StudentConsent.builder().studentId(student.getId()).accountId(account.getId())
                 .consentVersion("student-v2").consentedAt(LocalDateTime.now()).signerIp("127.0.0.1").build());
         em.persist(DeviceToken.builder().studentId(student.getId()).token("purge-device").platform("android").build());
@@ -124,7 +125,7 @@ class StudentPrivacyControllerTest {
         for (String table : List.of("student_submissions", "student_homeworks", "student_lessons",
                 "student_video_progress", "clinic_registrations", "clinic_homework_progress", "student_consents",
                 "device_tokens", "student_notifications", "student_ui_feedback", "student_guardian_links",
-                "guardian_invitations", "student_class_enrollments")) {
+                "guardian_invitations", "guardian_contact_changes", "student_class_enrollments")) {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE student_id = ?",
                     Long.class, student.getId())).as(table).isZero();
         }

@@ -80,6 +80,16 @@ public class Student {
     @Column(name = "parent_phone", length = 20)
     private String parentPhone;
 
+    @Column(name = "secondary_parent_name", length = 50)
+    private String secondaryParentName;
+
+    @Column(name = "secondary_parent_phone", length = 20)
+    private String secondaryParentPhone;
+
+    // Only contact edits advance this version. Logins and grade changes do not.
+    @Column(name = "guardian_contact_version", nullable = false)
+    private long guardianContactVersion;
+
     @Column(name = "contact_phone", length = 20)
     private String contactPhone;
 

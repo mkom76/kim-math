@@ -125,6 +125,9 @@ interface Student {
   pin?: string;
   parentName?: string;
   parentPhone?: string;
+  secondaryParentName?: string;
+  secondaryParentPhone?: string;
+  guardianContactVersion?: number | null;
   contactPhone?: string;
   status?: StudentStatus;
   hideScoresFromStudent?: boolean;
@@ -609,7 +612,33 @@ export const academyClassAPI = {
 };
 
 // Students API
+export interface GuardianContactUpdate {
+  studentId: number;
+  studentName: string;
+  version: number;
+  parentName?: string;
+  parentPhone?: string;
+  secondaryParentName?: string;
+  secondaryParentPhone?: string;
+}
+
+export interface GuardianConsentLink {
+  studentId: number;
+  studentName: string;
+  token: string;
+}
+
+export interface GuardianContactChange {
+  teacherId: number;
+  changedFields: string;
+  changedAt: string;
+}
+
 export const studentAPI = {
+  updateGuardianContacts: (students: GuardianContactUpdate[]) =>
+    client.put<{ updated: number; revokedInvitations: number; consentLinks: GuardianConsentLink[] }>('/students/guardian-contacts', { students }),
+  guardianContactHistory: (studentId: number) =>
+    client.get<GuardianContactChange[]>(`/students/guardian-contacts/${studentId}/history`),
   getStudents: (params?: ListQueryParams) => client.get('/students', { params }),
   getStudent: (id: number) => client.get(`/students/${id}`),
   getEnrollments: (id: number) => client.get<StudentEnrollment[]>(`/students/${id}/enrollments`),

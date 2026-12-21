@@ -46,7 +46,6 @@ public class KakaoAuthService {
     private final TeacherRepository teacherRepository;
     private final StudentRepository studentRepository;
     private final TeacherAcademyRepository membershipRepository;
-    private final StudentGuardianLinkRepository guardianLinkRepository;
     private final AuthSessionService authSessionService;
     private final KakaoUnlinkService kakaoUnlinkService;
     private final GuardianLifecycleService guardianLifecycleService;
@@ -61,7 +60,6 @@ public class KakaoAuthService {
                             TeacherRepository teacherRepository,
                             StudentRepository studentRepository,
                             TeacherAcademyRepository membershipRepository,
-                            StudentGuardianLinkRepository guardianLinkRepository,
                             AuthSessionService authSessionService,
                             KakaoUnlinkService kakaoUnlinkService,
                             GuardianLifecycleService guardianLifecycleService) {
@@ -74,7 +72,6 @@ public class KakaoAuthService {
         this.teacherRepository = teacherRepository;
         this.studentRepository = studentRepository;
         this.membershipRepository = membershipRepository;
-        this.guardianLinkRepository = guardianLinkRepository;
         this.authSessionService = authSessionService;
         this.kakaoUnlinkService = kakaoUnlinkService;
         this.guardianLifecycleService = guardianLifecycleService;
@@ -362,11 +359,8 @@ public class KakaoAuthService {
         identity.setLastUsedAt(now);
         accountRepository.save(account);
         identityRepository.save(identity);
-        String displayName = guardianLinkRepository
-                .findByGuardianAccountIdAndStatus(account.getId(), GuardianLinkStatus.ACTIVE).stream()
-                .findFirst().flatMap(link -> studentRepository.findById(link.getStudentId()))
-                .map(Student::getParentName).orElse("보호자");
-        authSessionService.bindGuardian(authSessionService.startAuthenticatedSession(request), account.getId(), displayName,
+        // A student can have two contacts. Neither name identifies the signed-in account.
+        authSessionService.bindGuardian(authSessionService.startAuthenticatedSession(request), account.getId(), "보호자",
                 lifecycle.getId());
         return true;
     }

@@ -46,7 +46,8 @@ public class StudentService {
         } else {
             students = studentRepository.findAll(pageable);
         }
-        return students.map(this::toDto);
+        boolean canManageGuardians = authorizationService.hasGuardianManagementRole();
+        return students.map(student -> toDto(student, canManageGuardians));
     }
 
     public StudentDto getStudent(Long id, Long activeClassId) {
@@ -163,11 +164,23 @@ public class StudentService {
     }
 
     private StudentDto toDto(Student student) {
+        return toDto(student, authorizationService.hasGuardianManagementRole());
+    }
+
+    private StudentDto toDto(Student student, boolean canManageGuardians) {
         StudentDto dto = StudentDto.from(student);
         TenantContext.Context ctx = TenantContext.current();
         if (ctx != null && ctx.role() != null) {
             var enrollments = enrollmentManagementService.visibleEnrollments(student);
             dto.setEnrollments(enrollments);
+            // Do not attach guardian contacts to submissions, student or assistant responses.
+            if (canManageGuardians && GuardianContactService.canManage(student, enrollments)) {
+                dto.setParentName(student.getParentName());
+                dto.setParentPhone(student.getParentPhone());
+                dto.setSecondaryParentName(student.getSecondaryParentName());
+                dto.setSecondaryParentPhone(student.getSecondaryParentPhone());
+                dto.setGuardianContactVersion(student.getGuardianContactVersion());
+            }
             // Do not expose another teacher's representative class through the shared profile.
             StudentEnrollmentDto displayClass = enrollments.stream()
                     .filter(enrollment -> enrollment.getStatus() == StudentClassEnrollmentStatus.ACTIVE)

@@ -10,6 +10,8 @@ import com.example.repository.GuardianInvitationRepository;
 import com.example.repository.StudentGuardianLinkRepository;
 import com.example.repository.StudentRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -33,13 +35,15 @@ class GuardianInvitationServiceTest {
     @Mock AuthorizationService authorizationService;
     @Mock GuardianLifecycleService lifecycleService;
 
-    @Test
-    void storesOnlyHashOfOneTimeInvitation() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void storesOnlyHashOfOneTimeInvitation(boolean secondaryOnly) {
         KakaoAuthProperties kakao = new KakaoAuthProperties();
         GuardianInvitationService service = new GuardianInvitationService(repository,
                 new GuardianSignupProperties(), kakao, linkRepository, studentRepository, lifecycleService, authorizationService);
         when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(
-                Student.builder().id(4L).parentPhone("010-0000-0000").build()));
+                Student.builder().id(4L).parentPhone(secondaryOnly ? null : "010-0000-0000")
+                        .secondaryParentPhone(secondaryOnly ? "010-1111-1111" : null).build()));
 
         GuardianInvitationService.InvitationResponse response = service.create(4L);
 

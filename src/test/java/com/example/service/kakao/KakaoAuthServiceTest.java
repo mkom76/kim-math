@@ -33,7 +33,6 @@ class KakaoAuthServiceTest {
     @Mock AccountPersonaGrantRepository personaRepository;
     @Mock TeacherRepository teacherRepository;
     @Mock StudentRepository studentRepository;
-    @Mock StudentGuardianLinkRepository guardianLinkRepository;
     @Mock TeacherAcademyRepository membershipRepository;
     @Mock StudentClassContextService studentClassContextService;
     @Mock KakaoUnlinkService kakaoUnlinkService;
@@ -48,7 +47,7 @@ class KakaoAuthServiceTest {
         properties.setClientSecret("client-secret");
         service = new KakaoAuthService(properties, tokenClient, idTokenVerifier,
                 accountRepository, identityRepository, personaRepository, teacherRepository,
-                studentRepository, membershipRepository, guardianLinkRepository,
+                studentRepository, membershipRepository,
                 new AuthSessionService(studentClassContextService), kakaoUnlinkService, guardianLifecycleService);
     }
 
@@ -158,9 +157,6 @@ class KakaoAuthServiceTest {
         when(accountRepository.findLockedById(20L)).thenReturn(Optional.of(account));
         when(guardianLifecycleService.registerUse(eq(account), any())).thenReturn(
                 GuardianAccountLifecycle.builder().id(30L).accountId(20L).build());
-        when(guardianLinkRepository.findByGuardianAccountIdAndStatus(20L, GuardianLinkStatus.ACTIVE))
-                .thenReturn(List.of());
-
         assertThat(service.complete(request, "code", state)).isEqualTo("http://localhost:5173/guardian");
         assertThat(request.getSession().getAttribute("userId")).isEqualTo(20L);
         assertThat(request.getSession().getAttribute("userRole")).isEqualTo("GUARDIAN");
@@ -231,7 +227,7 @@ class KakaoAuthServiceTest {
         assertThat(request.getSession().getAttribute("userId")).isNull();
         assertThat(request.getSession().getAttribute("activeStudentClassId")).isNull();
         assertThat(request.getSession().getAttribute("activeRole")).isNull();
-        verifyNoInteractions(identityRepository, accountRepository, guardianLinkRepository);
+        verifyNoInteractions(identityRepository, accountRepository);
     }
 
     @Test

@@ -4,11 +4,12 @@ import { ElMessage } from 'element-plus'
 import { guardianAPI, type Student } from '@/api/client'
 
 const props = defineProps<{ student: Student }>()
-defineEmits<{ close: [] }>()
+defineEmits<{ close: []; register: [student: Student] }>()
 
 const loading = ref(false)
 const invitation = ref<{ invitationUrl: string; expiresAt: string } | null>(null)
-const hasPhone = computed(() => (props.student.parentPhone || '').replace(/\D/g, '').length >= 4)
+const hasPhone = computed(() => [props.student.parentPhone, props.student.secondaryParentPhone]
+  .some(phone => phone && phone.replace(/\D/g, '').length >= 4))
 const message = computed(() => [
   '안녕하세요. 김수학입니다.',
   '자녀의 수업 피드백과 학습 기록을 확인하실 수 있도록 보호자 계정을 연결해 주세요.',
@@ -49,17 +50,20 @@ async function copy() {
     @close="$emit('close')"
   >
     <strong>{{ student.name }} (학생 ID {{ student.id }})</strong>
-    <p v-if="!hasPhone">학생 정보에서 보호자 휴대폰 번호를 먼저 등록해 주세요.</p>
+    <p v-if="!hasPhone">보호자 휴대폰 번호를 먼저 등록한 뒤 초대 링크를 만들어 주세요.</p>
     <template v-else-if="invitation">
-      <p>등록된 보호자에게만 전달해 주세요. 한 번만 사용할 수 있습니다.</p>
+      <p>보호자 한 분에게만 전달해 주세요. 두 분을 초대하려면 링크를 각각 발급해 주세요.</p>
       <el-input type="textarea" :rows="8" readonly :model-value="message" aria-label="보호자 초대 안내 문구" />
       <p>{{ new Date(invitation.expiresAt).toLocaleString('ko-KR') }}까지 유효합니다.</p>
     </template>
     <p v-else>보호자가 수업 피드백과 학습 기록을 읽을 수 있는 일회용 초대 링크를 만듭니다. 자동으로 발송되지는 않습니다.</p>
+    <p v-if="student.secondaryParentPhone">대표 또는 추가 보호자 번호 중 본인 번호 뒤 4자리로 가입할 수 있습니다.</p>
     <template #footer>
       <el-button :disabled="loading" @click="$emit('close')">닫기</el-button>
       <el-button v-if="invitation" type="primary" data-test="copy-invite" @click="copy">안내 문구와 링크 복사</el-button>
       <el-button v-else-if="hasPhone" type="primary" data-test="issue-invite" :loading="loading" @click="create">초대 링크 만들기</el-button>
+      <el-button v-else-if="student.guardianContactVersion != null" type="primary" data-test="register-contact"
+        @click="$emit('register', student)">연락처 등록</el-button>
     </template>
   </el-dialog>
 </template>

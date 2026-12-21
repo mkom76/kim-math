@@ -50,7 +50,13 @@ public class ConsentService {
     }
 
     public void agree(String token, ConsentAgreeRequest req, HttpServletRequest http) {
-        StudentConsent consent = studentConsentRepository.findByToken(token)
+        // Lock in the same order as a contact edit, then recheck the token.
+        Long studentId = studentConsentRepository.findStudentIdByToken(token)
+                .orElseThrow(() -> new ForbiddenException("유효하지 않은 동의 링크입니다"));
+        Student student = studentRepository.findLockedById(studentId)
+                .orElseThrow(() -> new ForbiddenException("학생 정보를 찾을 수 없습니다"));
+        StudentConsent consent = studentConsentRepository.findLockedByToken(token)
+                .filter(link -> studentId.equals(link.getStudentId()))
                 .orElseThrow(() -> new ForbiddenException("유효하지 않은 동의 링크입니다"));
 
         if (consent.getConsentedAt() != null) {
@@ -60,9 +66,6 @@ public class ConsentService {
                 && consent.getTokenExpiresAt().isBefore(LocalDateTime.now())) {
             throw new ForbiddenException("동의 링크가 만료되었습니다. 학원에 재발급을 요청하세요.");
         }
-
-        Student student = studentRepository.findById(consent.getStudentId())
-                .orElseThrow(() -> new ForbiddenException("학생 정보를 찾을 수 없습니다"));
 
         String expectedLast4 = StudentBulkService.last4Digits(student.getParentPhone());
         if (expectedLast4 == null || !expectedLast4.equals(req.getParentPhoneLast4())) {

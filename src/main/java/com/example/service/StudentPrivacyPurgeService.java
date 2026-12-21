@@ -48,6 +48,7 @@ public class StudentPrivacyPurgeService {
             new Reference("videoProgress", "영상 진도", "student_video_progress", STUDENT_ROWS),
             new Reference("clinicHomeworkProgress", "클리닉 숙제 기록", "clinic_homework_progress", STUDENT_ROWS),
             new Reference("clinicRegistrations", "클리닉 신청", "clinic_registrations", STUDENT_ROWS),
+            new Reference("guardianContactChanges", "보호자 연락처 변경 이력", "guardian_contact_changes", STUDENT_ROWS),
             new Reference("consents", "개인정보 동의 이력·접속 증빙", "student_consents", STUDENT_ROWS),
             new Reference("deviceTokens", "푸시 기기", "device_tokens", STUDENT_ROWS),
             new Reference("notifications", "알림", "student_notifications", STUDENT_ROWS),
