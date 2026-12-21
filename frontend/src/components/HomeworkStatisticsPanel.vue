@@ -371,7 +371,8 @@ small,
 .insight strong {
   letter-spacing: 0.09em;
   color: var(--student-primary);
-  font-size: 13px;
+  font-size: 15px;
+  font-weight: 700;
 }
 .insight p {
   margin: 6px 0;
@@ -416,16 +417,16 @@ details {
   height: 9px;
   border-radius: 9px;
   overflow: hidden;
-  background: #cdd6e3;
+  background: var(--student-border-strong);
   grid-column: 1/-1;
 }
 .bar i,
 .legend:before {
-  background: #158579;
+  background: var(--student-primary);
 }
 .bar i + i,
 .legend span:first-child:before {
-  background: #e7883e;
+  background: var(--student-danger);
 }
 .legend {
   display: flex;
@@ -445,7 +446,7 @@ details {
 }
 .legend span:before {
   margin: 0 5px 0 7px;
-  background: #cdd6e3;
+  background: var(--student-border-strong);
 }
 .children {
   padding: 0 12px;
