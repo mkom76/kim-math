@@ -153,9 +153,9 @@ const handleTeacherLogin = async () => {
       <header class="login-header">
         <div class="login-brand">
           <img :src="appIconUrl" alt="" width="32" height="32" />
-          <h1>킴매스</h1>
+          <h1>김수학</h1>
         </div>
-        <p>수업과 학습을 이어가세요.</p>
+        <p>오늘 수업의 피드백을 확인하세요</p>
       </header>
 
       <div v-if="!nativeApp" class="login-roles" role="group" aria-label="로그인할 사용자 유형">
