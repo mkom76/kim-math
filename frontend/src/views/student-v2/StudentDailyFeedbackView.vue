@@ -1215,7 +1215,7 @@ onMounted(() => {
         <!-- 읽기 모드 -->
         <div v-else>
           <div v-if="feedback.instructorFeedback">
-            <div style="margin-bottom: 12px">
+            <div v-if="isTeacherView" style="margin-bottom: 12px">
               <el-tag type="success">{{ feedback.feedbackAuthor || '선생님' }}</el-tag>
             </div>
             <div

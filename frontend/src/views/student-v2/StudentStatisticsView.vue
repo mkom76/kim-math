@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HomeworkStatisticsPanel from '@/components/HomeworkStatisticsPanel.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -176,7 +177,7 @@ async function fetchStatistics() {
       const response = await submissionAPI.getStudentSubmissions(studentId)
       submissions.value = response.data.content || response.data
     } else if (kind.value === 'homework') {
-      const response = await studentHomeworkAPI.getByStudentId(studentId)
+      const response = await studentHomeworkAPI.getByStudentId(studentId, true)
       homeworks.value = response.data.content || response.data
     } else if (kind.value === 'attendance') {
       attendance.value = await lessonAPI.getAttendanceStats(studentId)
@@ -277,6 +278,9 @@ onMounted(fetchStatistics)
     </template>
 
     <template v-else-if="kind === 'homework'">
+      <HomeworkStatisticsPanel :records="homeworks" />
+      <details :open="!homeworks.some(h => h.unitRound)" style="margin: 18px 0">
+        <summary style="cursor: pointer; padding: 12px 0">전체 숙제 요약</summary>
       <section class="statistics-summary-grid" aria-label="숙제 통계 요약">
         <div class="statistics-summary-card">
           <span>평균 완성도</span
@@ -296,6 +300,7 @@ onMounted(fetchStatistics)
         </div>
       </section>
 
+      </details>
       <section class="statistics-section" aria-labelledby="homework-history-title">
         <div class="student-section-heading">
           <div>

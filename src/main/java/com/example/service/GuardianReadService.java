@@ -25,6 +25,8 @@ public class GuardianReadService {
     private final StudentClassEnrollmentService enrollmentService;
     private final GuardianLifecycleService guardianLifecycleService;
 
+    private final HomeworkUnitHistory unitHistory;
+
     public GuardianReadService(AccountRepository accountRepository,
                                StudentGuardianLinkRepository linkRepository,
                                StudentRepository studentRepository,
@@ -32,7 +34,8 @@ public class GuardianReadService {
                                StudentHomeworkRepository homeworkRepository,
                                StudentSubmissionRepository submissionRepository,
                                StudentClassEnrollmentService enrollmentService,
-                               GuardianLifecycleService guardianLifecycleService) {
+                               GuardianLifecycleService guardianLifecycleService, HomeworkUnitHistory unitHistory) {
+        this.unitHistory = unitHistory;
         this.accountRepository = accountRepository;
         this.linkRepository = linkRepository;
         this.studentRepository = studentRepository;
@@ -77,13 +80,15 @@ public class GuardianReadService {
                         record.getAttendanceStatus() == null ? null : record.getAttendanceStatus().name(),
                         record.getInstructorFeedback(), record.getLesson().getCommonFeedback(),
                         record.getLesson().getAnnouncement())).toList();
-        List<HomeworkRecord> homeworks = homeworkRepository
+        var visibleHomework = homeworkRepository
                 .findByStudentIdAndHomeworkAcademyClassId(studentId, selectedClassId).stream()
                 .filter(record -> belongsToAcademy(record.getHomework().getAcademy(), academyId))
                 .sorted((left, right) -> compareDates(right.getHomework().getDueDate(), left.getHomework().getDueDate()))
-                .limit(10).map(record -> new HomeworkRecord(record.getHomework().getTitle(),
+                .limit(10).toList();
+        var rounds = unitHistory.rounds(visibleHomework);
+        var homeworks = visibleHomework.stream().map(record -> new HomeworkRecord(record.getHomework().getTitle(),
                         record.getHomework().getDueDate(), record.getCompletion(),
-                        record.getIncorrectCount(), record.getUnsolvedCount())).toList();
+                        record.getIncorrectCount(), record.getUnsolvedCount(), rounds.get(record.getId()))).toList();
         List<TestRecord> tests = submissionRepository
                 .findByStudentIdAndTestAcademyClassId(studentId, selectedClassId).stream()
                 .filter(submission -> belongsToAcademy(submission.getTest().getAcademy(), academyId))
@@ -174,7 +179,8 @@ public class GuardianReadService {
     public record GuardianClassSummary(Long classId, String className, StudentClassEnrollmentStatus status) {}
     public record LearningRecord(LocalDate lessonDate, String attendanceStatus, String instructorFeedback,
                                  String commonFeedback, String announcement) {}
-    public record HomeworkRecord(String title, LocalDate dueDate, Integer completion, Integer incorrectCount, Integer unsolvedCount) {}
+    public record HomeworkRecord(String title, LocalDate dueDate, Integer completion, Integer incorrectCount, Integer unsolvedCount,
+                                 com.example.dto.HomeworkRound unitRound) {}
     public record TestRecord(String title, java.time.LocalDateTime submittedAt, boolean scoreVisible, Integer score) {}
     public record GuardianStudentOverview(GuardianStudentSummary student, List<GuardianClassSummary> classes,
                                           Long selectedClassId, List<LearningRecord> lessons,

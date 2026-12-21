@@ -49,6 +49,7 @@ public class AiFeedbackService {
     private final BulkAiFeedbackProcessor bulkProcessor;
     private final AuthorizationService authorizationService;
     private final AiScoreHistoryService scoreHistoryService;
+    private final com.example.service.HomeworkUnitHistory unitHistory;
 
     // (academyId:lessonId) -> 진행 상태 (per-academy namespace to prevent cross-tenant collisions)
     private static final int MAX_BULK_STATUSES = 64;
@@ -210,6 +211,10 @@ public class AiFeedbackService {
                 .orElse(DefaultFeedbackPrompt.DEFAULT_SCORE_HISTORY_COUNT);
         String scoreHistory = scoreHistoryService.buildSummary(
                 student.getId(), lesson, feedbackData.getTodayTest(), scoreHistoryCount);
+        var today = feedbackData.getTodayHomework();
+        if (today != null && today.getStudentHomeworkId() != null) {
+            scoreHistory += unitHistory.insight(student.getId(), lesson, today.getStudentHomeworkId());
+        }
 
         // 3. Few-shot 예시 수집 (해당 선생님이 이전에 작성한 피드백)
         List<Map<String, String>> messages = buildMessages(

@@ -98,6 +98,7 @@ class AiFeedbackServiceTest {
     @Mock private OpenAiApiClient openAiApiClient;
     @Mock private BulkAiFeedbackProcessor bulkProcessor;
     @Mock private AuthorizationService authorizationService;
+    @Mock private com.example.service.HomeworkUnitHistory unitHistory;
     @Mock private AiScoreHistoryService scoreHistoryService;
     @InjectMocks private AiFeedbackService service;
 
@@ -176,10 +177,11 @@ class AiFeedbackServiceTest {
         DailyFeedbackDto feedback = DailyFeedbackDto.builder().todayTest(DailyFeedbackDto.TestFeedback.builder()
                 .testTitle("이번 시험").studentScore(82).classAverage(74.0).rank(2).build()).build();
         feedback.setTodayHomework(DailyFeedbackDto.HomeworkSummary.builder()
-                .homeworkTitle("워크북").questionCount(10).completion(90).incorrectCount(1).build());
+                .studentHomeworkId(40L).homeworkTitle("워크북").questionCount(10).completion(90).incorrectCount(1).build());
         when(studentRepository.findById(10L)).thenReturn(Optional.of(student));
         when(lessonRepository.findById(20L)).thenReturn(Optional.of(lesson));
         when(dailyFeedbackService.getDailyFeedback(10L, 20L)).thenReturn(feedback);
+        when(unitHistory.insight(10L, lesson, 40L)).thenReturn("\n[숙제 누적 참고] 함수 / 역함수\n");
         String history = expectedCount == 0 ? "" : "\n## 성적 추이\n- 직전 반영 시험 대비 점수 증감: +4점\n";
         when(scoreHistoryService.buildSummary(10L, lesson, feedback.getTodayTest(), expectedCount)).thenReturn(history);
         when(openAiApiClient.sendMessage(anyString(), anyList(), isNull())).thenReturn("생성된 피드백");
@@ -199,7 +201,7 @@ class AiFeedbackServiceTest {
                 .containsOnlyOnce("## 학부모용 숙제 피드백")
                 .contains("관찰된 공통점", "보완 제안", "원인은 가설로만", "문제 풀이 순서와 공식을 설명하지 않습니다");
         assertThat(messages.getValue()).singleElement().satisfies(message -> {
-            assertThat(message.get("content")).contains("- 점수: 82점");
+            assertThat(message.get("content")).contains("- 점수: 82점", "[숙제 누적 참고] 함수 / 역함수");
             if (expectedCount == 0) {
                 assertThat(message.get("content")).doesNotContain("## 성적 추이");
             } else {

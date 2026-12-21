@@ -28,11 +28,11 @@ class HomeworkFeedbackAnalysis {
     }
 
     // Normalize only decimal labels. Never interpret a chapter label or a row position as a number.
-    private static String numericKey(String value) {
+    static String numericKey(String value) {
         return value.matches("[0-9]+") ? value.replaceFirst("^0+(?!$)", "") : value;
     }
 
-    private static Map<String, String> matchNumbers(String value, Set<String> printed,
+    static Map<String, String> matchNumbers(String value, Set<String> printed,
                                                     Map<String, List<String>> aliases, Set<String> unmatched) {
         var matched = new LinkedHashMap<String, String>();
         if (value == null) return matched;
