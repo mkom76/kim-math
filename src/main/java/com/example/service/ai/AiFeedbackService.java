@@ -324,18 +324,7 @@ public class AiFeedbackService {
             } else {
                 sb.append("- 미제출\n");
             }
-            var analysis = homework.getAnalysis();
-            if (analysis != null && !analysis.incomplete() && !analysis.types().isEmpty()) {
-                sb.append("- 이번 숙제에서 확인한 오답 유형 (미풀이 제외, 오답 수 상위 최대 5개)\n");
-                analysis.types().stream().limit(5).forEach(item -> sb.append("  · ").append(item.type())
-                        .append(" / 푼 문항 ").append(item.attempted()).append("개 중 오답 ")
-                        .append(item.numbers().size()).append("개 / 오답 번호 ")
-                        .append(String.join(", ", item.numbers().stream().limit(10).toList()))
-                        .append(item.numbers().size() > 10 ? " 외" : "").append("\n"));
-                sb.append("위 유형에서 공통으로 점검할 부분과 보완 방향을 학부모에게 설명해 주세요.\n");
-            } else if (analysis != null) {
-                sb.append("확인된 오답 유형이 없습니다. 유형별 진단은 생략해 주세요.\n");
-            }
+            appendHomeworkTypes(sb, homework);
             if (homework.getMemo() != null && !homework.getMemo().isEmpty()) {
                 sb.append("- 숙제 메모 (문항별 유형 정보): ").append(homework.getMemo()).append("\n");
             }
@@ -343,6 +332,51 @@ public class AiFeedbackService {
 
         sb.append("\n위 데이터를 바탕으로 피드백을 작성해주세요.");
         return sb.toString();
+    }
+
+    private static void appendHomeworkTypes(StringBuilder sb, DailyFeedbackDto.HomeworkSummary homework) {
+        if (homework.getCompletion() == null || homework.getIncorrectCount() == null) return;
+        if (homework.getIncorrectCount() == 0) {
+            sb.append("미풀이와 구분하여 실제로 푼 범위만 격려하고 취약점을 만들지 마세요.\n");
+            return;
+        }
+        var analysis = homework.getAnalysis();
+        List<DailyFeedbackDto.TypeMistakes> types = analysis == null ? List.of() : analysis.types();
+        if (analysis != null && analysis.incomplete()) {
+            // Use only independently matched labels. Counts and denominators may be unreliable.
+            Set<String> confirmed = homeworkNumbers(homework.getIncorrectQuestions());
+            confirmed.removeAll(homeworkNumbers(homework.getUnsolvedQuestions()));
+            confirmed.removeAll(analysis.unmatched());
+            types = types.stream().filter(item -> item.numbers().stream().anyMatch(confirmed::contains)).toList();
+        }
+        if (types.isEmpty()) {
+            sb.append("오답 번호와 메모에서 직접 연결되는 유형만 참고하세요. 연결되지 않으면 원인을 추측하지 말고 ")
+                    .append("오답을 다시 풀며 어느 조건을 놓쳤는지 스스로 설명하는 등 복습 방향만 제안하세요.\n");
+            return;
+        }
+        sb.append("- 확인된 숙제 오답 유형 (미풀이 제외): ")
+                .append(String.join(", ", types.stream().map(DailyFeedbackDto.TypeMistakes::type).toList())).append("\n");
+        if (!analysis.incomplete()) {
+            types.stream().limit(5).forEach(item -> sb.append("  · ").append(item.type())
+                    .append(" / 푼 문항 ").append(item.attempted()).append("개 중 오답 ")
+                    .append(item.numbers().size()).append("개 / 오답 번호 ")
+                    .append(String.join(", ", item.numbers().stream().limit(10).toList()))
+                    .append(item.numbers().size() > 10 ? " 외" : "").append("\n"));
+        }
+        if (types.size() > 1) {
+            sb.append("한 문항씩 틀린 유형도 포함해 서로 관련된 유형을 비교하세요. 공통으로 필요한 능력을 짚고 ")
+                    .append("어떻게 보완하고 개선을 확인할지 학부모에게 설명하세요.\n");
+        } else {
+            sb.append("이 유형에 필요한 능력과 구체적인 보완 방향을 학부모에게 설명하세요.\n");
+        }
+    }
+
+    private static Set<String> homeworkNumbers(String input) {
+        Set<String> numbers = new HashSet<>();
+        if (input != null) for (String part : input.split(",")) {
+            if (!part.isBlank()) numbers.add(part.strip());
+        }
+        return numbers;
     }
 
     private static String displayTopic(String topic) {

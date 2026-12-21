@@ -46,6 +46,50 @@ class AiFeedbackServiceTest {
     }
 
 
+    @Test void scatteredErrorsIncludeRelatedTypesBeyondFiveAndKeepMatchedNamesWhenPartial() {
+        var names = List.of("함수의 그래프", "합성함수", "명제", "집합", "절대부등식", "역함수");
+        var types = java.util.stream.IntStream.range(0, names.size())
+                .mapToObj(i -> new DailyFeedbackDto.TypeMistakes(names.get(i), List.of(String.valueOf(i+1)), 3, 2))
+                .toList();
+        var h = DailyFeedbackDto.HomeworkSummary.builder().completion(67).questionCount(18)
+                .incorrectCount(6).incorrectQuestions("1,2,3,4,5,6")
+                .analysis(new DailyFeedbackDto.HomeworkAnalysis(18,12,types,List.of(),List.of(),false)).build();
+        var data = DailyFeedbackDto.builder().todayHomework(h).build();
+        assertThat(service.buildCurrentStudentData(data,null))
+                .contains(String.join(", ", names), "한 문항씩", "공통으로 필요한 능력")
+                .doesNotContain("확인된 오답 유형이 없습니다");
+        h.setIncorrectQuestions("1, 2, 6, 99");
+        h.setUnsolvedQuestions("2");
+        h.setAnalysis(new DailyFeedbackDto.HomeworkAnalysis(null,null,types,List.of(),List.of("99"),true));
+        assertThat(service.buildCurrentStudentData(data,null))
+                .contains("함수의 그래프, 역함수").doesNotContain("합성함수", "푼 문항 3개", "유형별 진단은 생략");
+    }
+
+    @Test void unclassifiedAndPerfectHomeworkHaveDifferentGuidance() {
+        var h = DailyFeedbackDto.HomeworkSummary.builder().completion(90).incorrectCount(1)
+                .analysis(new DailyFeedbackDto.HomeworkAnalysis(10,9,List.of(),List.of("7"),List.of(),false)).build();
+        var data = DailyFeedbackDto.builder().todayHomework(h).build();
+        assertThat(service.buildCurrentStudentData(data,null)).contains("복습 방향만 제안")
+                .doesNotContain("확인된 오답 유형이 없습니다");
+        h.setIncorrectCount(0);
+        assertThat(service.buildCurrentStudentData(data,null)).contains("푼 범위만 격려").doesNotContain("복습 방향만 제안");
+    }
+
+    @Test void missingPrintedNumbersKeepAllFourMatchedSingletonsWithoutRates() {
+        var types = List.of(
+                new DailyFeedbackDto.TypeMistakes("최대 최소의 활용", List.of("11"), null, null),
+                new DailyFeedbackDto.TypeMistakes("절댓값을 포함한 함수의 극대 극소", List.of("21"), null, null),
+                new DailyFeedbackDto.TypeMistakes("속도와 가속도", List.of("33"), null, null),
+                new DailyFeedbackDto.TypeMistakes("두 곡선의 교점의 개수", List.of("34"), null, null));
+        var h = DailyFeedbackDto.HomeworkSummary.builder().questionCount(65).completion(85)
+                .incorrectCount(5).incorrectQuestions("1,11,21,33,34")
+                .unsolvedCount(5).unsolvedQuestions("2,12,14,16,18")
+                .analysis(new DailyFeedbackDto.HomeworkAnalysis(null,null,types,List.of(),List.of("1","2"),true)).build();
+        var prompt = service.buildCurrentStudentData(DailyFeedbackDto.builder().todayHomework(h).build(),null);
+        assertThat(prompt).contains("최대 최소의 활용, 절댓값을 포함한 함수의 극대 극소, 속도와 가속도, 두 곡선의 교점의 개수",
+                "공통으로 필요한 능력").doesNotContain("확인된 오답 유형이 없습니다", "푼 문항 null", "복습 방향만 제안");
+    }
+
     @Mock private DailyFeedbackService dailyFeedbackService;
     @Mock private FeedbackPromptTemplateRepository promptTemplateRepository;
     @Mock private StudentLessonRepository studentLessonRepository;

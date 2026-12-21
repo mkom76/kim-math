@@ -19,6 +19,37 @@ class HomeworkFeedbackAnalysisTest {
         return q;
     }
 
+    @Test void resolvesPaddedWorkbookNumbersWithoutChangingTheSource() {
+        var rows = new java.util.ArrayList<HomeworkPdfQuestion>();
+        for (int i = 1; i <= 65; i++) rows.add(row(i, i < 10 ? "0" + i : String.valueOf(i), "type-" + i));
+        var h = HomeworkSummary.builder().questionCount(65).incorrectCount(5).incorrectQuestions("1,11,21,33,34")
+                .unsolvedCount(5).unsolvedQuestions("2,12,14,16,18").build();
+        var result = analysis.summarize(h, rows);
+        assertThat(result.incomplete()).isFalse();
+        assertThat(result.unmatched()).isEmpty();
+        assertThat(result.attempted()).isEqualTo(60);
+        assertThat(result.correct()).isEqualTo(55);
+        assertThat(result.types()).flatExtracting(type -> type.numbers()).containsExactly("1","11","21","33","34");
+        assertThat(rows.getFirst().getSourceNumber()).isEqualTo("01");
+        h.setUnsolvedQuestions("01,12,14,16,18");
+        assertThat(analysis.summarize(h,rows).incomplete()).isTrue();
+    }
+
+    @Test void aliasesMustBeUniqueAndUnambiguous() {
+        var rows = List.of(row(1,"1","a"), row(2,"01","b"), row(3,"A-02","a"));
+        var h = HomeworkSummary.builder().questionCount(3).incorrectCount(1).incorrectQuestions("01").build();
+        assertThat(analysis.summarize(h,rows).types().getFirst().attempted()).isOne();
+        h.setIncorrectQuestions("001,2");
+        h.setIncorrectCount(2);
+        assertThat(analysis.summarize(h,rows).unmatched()).containsExactly("001","2");
+        h.setIncorrectQuestions("1,01");
+        assertThat(analysis.summarize(h,rows).types()).hasSize(2);
+        var plain = List.of(row(1,"1","a"), row(2,"2","b"), row(3,"3","c"));
+        assertThat(analysis.summarize(h,plain).incomplete()).isTrue();
+        h.setIncorrectQuestions("0001,02");
+        assertThat(analysis.summarize(h,plain).incomplete()).isFalse();
+    }
+
     @Test void groupsPrintedNumbersAndExcludesUnsolved() {
         var h = HomeworkSummary.builder().questionCount(5).incorrectCount(2).incorrectQuestions("12, 15")
                 .unsolvedCount(1).unsolvedQuestions("13").build();

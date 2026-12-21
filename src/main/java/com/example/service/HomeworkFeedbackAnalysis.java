@@ -27,12 +27,23 @@ class HomeworkFeedbackAnalysis {
                 .orElse(null);
     }
 
-    private static Set<String> numbers(String value) {
-        Set<String> result = new LinkedHashSet<>();
-        if (value != null) for (String token : value.split(",")) {
-            if (!token.isBlank()) result.add(token.strip());
+    // Normalize only decimal labels. Never interpret a chapter label or a row position as a number.
+    private static String numericKey(String value) {
+        return value.matches("[0-9]+") ? value.replaceFirst("^0+(?!$)", "") : value;
+    }
+
+    private static Map<String, String> matchNumbers(String value, Set<String> printed,
+                                                    Map<String, List<String>> aliases, Set<String> unmatched) {
+        var matched = new LinkedHashMap<String, String>();
+        if (value == null) return matched;
+        for (String token : value.split(",")) {
+            String input = token.strip();
+            if (input.isEmpty()) continue;
+            var candidates = aliases.getOrDefault(numericKey(input), List.of());
+            String number = printed.contains(input) ? input : candidates.size() == 1 ? candidates.getFirst() : null;
+            if (number == null || matched.putIfAbsent(number, input) != null) unmatched.add(input);
         }
-        return result;
+        return matched;
     }
 
     private String label(HomeworkPdfQuestion row) {
@@ -50,32 +61,37 @@ class HomeworkFeedbackAnalysis {
     }
 
     HomeworkAnalysis summarize(HomeworkSummary h, List<HomeworkPdfQuestion> rows) {
-        var wrong = numbers(h.getIncorrectQuestions());
-        var skipped = numbers(h.getUnsolvedQuestions());
-        var unmatched = new LinkedHashSet<>(wrong);
-        unmatched.addAll(skipped);
-        // The teacher enters printed numbers, which can differ from PDF row positions.
+        var printed = new HashSet<String>();
+        var aliases = new HashMap<String, List<String>>();
+        for (var row : rows) {
+            String number = row.getSourceNumber();
+            if (number == null || !printed.add(number)) return null;
+            aliases.computeIfAbsent(numericKey(number), ignored -> new ArrayList<>()).add(number);
+        }
+        var unmatched = new LinkedHashSet<String>();
+        var wrong = matchNumbers(h.getIncorrectQuestions(), printed, aliases, unmatched);
+        var skipped = matchNumbers(h.getUnsolvedQuestions(), printed, aliases, unmatched);
         var unclassified = new ArrayList<String>();
         var totals = new HashMap<String,Integer>();
         var errors = new LinkedHashMap<String,List<String>>();
         var labels = new HashMap<String,String>();
-        var seen = new HashSet<String>();
         for (var row : rows) {
             String n = row.getSourceNumber();
-            if (!seen.add(n)) return null;
-            unmatched.remove(n);
-            if (skipped.contains(n)) continue;
+            if (skipped.containsKey(n)) {
+                if (wrong.containsKey(n)) unmatched.add(wrong.get(n));
+                continue;
+            }
             String name = label(row);
             if (name == null) {
-                if (wrong.contains(n)) unclassified.add(n);
+                if (wrong.containsKey(n)) unclassified.add(wrong.get(n));
                 continue;
             }
             String id = row.getConfirmedTypeId();
             totals.merge(id, 1, Integer::sum);
             labels.put(id, name);
-            if (wrong.contains(n)) errors.computeIfAbsent(id, key -> new ArrayList<>()).add(n);
+            if (wrong.containsKey(n)) errors.computeIfAbsent(id, key -> new ArrayList<>()).add(wrong.get(n));
         }
-        boolean incomplete = !unmatched.isEmpty() || !Collections.disjoint(wrong, skipped)
+        boolean incomplete = !unmatched.isEmpty()
                 || !Objects.equals(h.getQuestionCount(), rows.size()) || wrong.size() != h.getIncorrectCount()
                 || skipped.size() != Objects.requireNonNullElse(h.getUnsolvedCount(), 0);
         var types = new ArrayList<TypeMistakes>();
