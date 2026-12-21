@@ -2,11 +2,12 @@ import { createPinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/auth'
-import { academyAPI, academyClassAPI, studentAPI, type Student } from '@/api/client'
+import { guardianAPI, academyAPI, academyClassAPI, studentAPI, type Student } from '@/api/client'
 import StudentsView from './StudentsView.vue'
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/api/client', () => ({
+  guardianAPI: { createInvitation: vi.fn() },
   studentAPI: { getStudents: vi.fn(), createStudent: vi.fn(), updateStudent: vi.fn(), resetPin: vi.fn() },
   studentAccountMergeAPI: { getCandidates: vi.fn(), preview: vi.fn(), merge: vi.fn() },
   studentPrivacyAPI: { getExpired: vi.fn(), preview: vi.fn(), purge: vi.fn(), withdraw: vi.fn(), restore: vi.fn() },
@@ -36,7 +37,7 @@ const selectStub = {
   template: '<select :value="modelValue" @change="$emit(\'update:modelValue\', Number($event.target.value))"><slot /></select>',
 }
 
-async function mountView(role: 'TEACHER' | 'ACADEMY_ADMIN' | 'ASSISTANT' = 'TEACHER') {
+async function mountView(role: 'TEACHER' | 'ACADEMY_ADMIN' | 'ASSISTANT' = 'TEACHER', row: Student = student) {
   const pinia = createPinia()
   const authStore = useAuthStore(pinia)
   authStore.role = 'TEACHER'
@@ -54,7 +55,7 @@ async function mountView(role: 'TEACHER' | 'ACADEMY_ADMIN' | 'ASSISTANT' = 'TEAC
         KakaoUnlinkDialog: true,
         ElCard: slotStub, ElRow: slotStub, ElCol: slotStub, ElIcon: slotStub, ElTag: slotStub,
         ElTable: slotStub,
-        ElTableColumn: { setup: () => ({ student }), template: '<div><slot :row="student" /></div>' },
+        ElTableColumn: { setup: () => ({ student: row }), template: '<div><slot :row="student" /></div>' },
         ElForm: slotStub, ElFormItem: slotStub,
         ElDialog: dialogStub, ElButton: buttonStub,
         ElSelect: selectStub,
@@ -75,6 +76,38 @@ describe('StudentsView enrollment management', () => {
     vi.mocked(studentAPI.updateStudent).mockResolvedValue({ data: student } as never)
     vi.mocked(academyAPI.getAcademies).mockResolvedValue({ data: [{ id: 1, name: '학원' }] } as never)
     vi.mocked(academyClassAPI.getAcademyClasses).mockResolvedValue({ data: [{ id: 11, name: '기본반', academyId: 1 }] } as never)
+  })
+
+  it('issues only for a managed student and copies the invitation without the PIN', async () => {
+    const target: Student = {
+      ...student, status: 'ACTIVE', parentPhone: '010-0000-9876',
+      enrollments: [{ classId: 11, className: '기본반', status: 'ACTIVE', canManage: true }],
+    }
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    try {
+      const selector = '[data-test="guardian-invite"]'
+      expect((await mountView('TEACHER', target)).find(selector).exists()).toBe(false)
+      expect((await mountView('ACADEMY_ADMIN', target)).find(selector).exists()).toBe(true)
+      target.enrollments![0]!.canInviteGuardian = true
+      expect((await mountView('ASSISTANT', target)).find(selector).exists()).toBe(false)
+      const wrapper = await mountView('TEACHER', target)
+      await wrapper.get(selector).trigger('click')
+      expect(guardianAPI.createInvitation).not.toHaveBeenCalled()
+      vi.mocked(guardianAPI.createInvitation).mockRejectedValueOnce(new Error('denied'))
+        .mockResolvedValueOnce({ data: { invitationUrl: 'https://example.test/guardian/join#once', expiresAt: '2027-01-01' } } as never)
+      await wrapper.get('[data-test="issue-invite"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-test="copy-invite"]').exists()).toBe(false)
+      await wrapper.get('[data-test="issue-invite"]').trigger('click')
+      await flushPromises()
+      expect(guardianAPI.createInvitation).toHaveBeenLastCalledWith(3)
+      await wrapper.get('[data-test="copy-invite"]').trigger('click')
+      expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/guardian/join#once'))
+      expect(writeText).not.toHaveBeenCalledWith(expect.stringContaining('9876'))
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('shows all ongoing memberships and edits basic information without a class assignment', async () => {

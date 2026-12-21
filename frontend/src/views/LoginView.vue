@@ -24,7 +24,7 @@ const loading = ref(false)
 const kakaoLoginUrl = computed(() => authAPI.kakaoLoginUrl(activeTab.value))
 const kakaoHint = computed(() => ({
   student: '처음 연결할 때는 학생 ID와 PIN이 필요해요.',
-  guardian: '처음이신가요? 학생이 보낸 초대 링크에서 시작해 주세요.',
+  guardian: '처음이신가요? 선생님이 보낸 초대 링크에서 시작해 주세요.',
   teacher: '처음에는 아이디·PIN으로 로그인한 후 설정에서 카카오를 연결해 주세요.',
 }[activeTab.value]))
 
@@ -103,7 +103,7 @@ onMounted(() => {
   } else if (kakao === 'error') {
     if (reason === 'GUARDIAN_INVITE_REQUIRED') {
       activeTab.value = 'guardian'
-      ElMessage.warning('신규 보호자 가입은 학생이 보낸 초대 링크에서 시작해 주세요.')
+      ElMessage.warning('신규 보호자 가입은 선생님이 보낸 초대 링크에서 시작해 주세요.')
     } else {
       ElMessage.error('카카오 로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.')
     }

@@ -101,7 +101,7 @@ describe('StudentSettingsView logout', () => {
     expect(logout).not.toHaveBeenCalled()
   })
 
-  it('keeps guardian invitations alongside the current screen guide and photo Q&A', async () => {
+  it('keeps guardian connection settings alongside the current screen guide and photo Q&A', async () => {
     const wrapper = mountView()
 
     expect(wrapper.find('[data-test="guardian-invitation"]').exists()).toBe(true)

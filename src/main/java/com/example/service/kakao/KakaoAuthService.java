@@ -174,7 +174,7 @@ public class KakaoAuthService {
                 return frontendUrl("/signup/guardian");
             }
             if (!loginGuardianIfLinked(request, subject)) {
-                throw new KakaoAuthException("GUARDIAN_INVITE_REQUIRED", "학생이 보낸 보호자 초대 링크가 필요합니다.");
+                throw new KakaoAuthException("GUARDIAN_INVITE_REQUIRED", "선생님이 보낸 보호자 초대 링크가 필요합니다.");
             }
             return frontendUrl("/guardian");
         }

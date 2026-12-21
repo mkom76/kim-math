@@ -16,4 +16,5 @@ public class StudentEnrollmentDto {
     private LocalDateTime endedAt;
     private String endReason;
     private boolean canManage;
+    private boolean canInviteGuardian;
 }

@@ -50,6 +50,7 @@ public class StudentEnrollmentManagementService {
                     .status(legacyClass.isEnded()
                             ? StudentClassEnrollmentStatus.COMPLETED : StudentClassEnrollmentStatus.ACTIVE)
                     .startedAt(student.getCreatedAt()).endedAt(legacyClass.getEndedAt())
+                    .canInviteGuardian(authorizationService.isCurrentOwner(legacyClass, TenantContext.current()))
                     .canManage(canManage(legacyClass, StudentClassEnrollmentStatus.ACTIVE))
                     .build());
         }
@@ -61,6 +62,8 @@ public class StudentEnrollmentManagementService {
                         .status(enrollment.getStatus())
                         .startedAt(enrollment.getStartedAt()).endedAt(enrollment.getEndedAt())
                         .endReason(enrollment.getEndReason())
+                        .canInviteGuardian(enrollment.getStatus() == StudentClassEnrollmentStatus.ACTIVE
+                                && authorizationService.isCurrentOwner(enrollment.getAcademyClass(), TenantContext.current()))
                         .canManage(canManage(enrollment.getAcademyClass(), enrollment.getStatus()))
                         .build())
                 .toList();

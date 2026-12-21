@@ -21,9 +21,9 @@ public class GuardianController {
     }
 
     @PostMapping("/invitations")
-    @PreAuthorize("hasRole('STUDENT')")
-    public GuardianInvitationService.InvitationResponse createInvitation(HttpSession session) {
-        return invitationService.create(session);
+    @PreAuthorize("hasRole('TEACHER') and !hasRole('ASSISTANT')")
+    public GuardianInvitationService.InvitationResponse createInvitation(@RequestParam Long studentId) {
+        return invitationService.create(studentId);
     }
 
     @GetMapping("/links/status")

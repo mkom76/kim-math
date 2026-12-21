@@ -8,6 +8,10 @@ import com.example.entity.Academy;
 import com.example.entity.AcademyClass;
 import com.example.entity.Student;
 import com.example.entity.Teacher;
+import com.example.entity.TeacherAcademy;
+import com.example.entity.TeacherAcademyRole;
+import com.example.entity.StudentClassEnrollment;
+import com.example.entity.StudentClassEnrollmentStatus;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.BeforeEach;
@@ -83,6 +87,71 @@ class KakaoRoleBoundaryControllerTest {
         mockMvc.perform(put("/api/auth/change-pin").with(csrf()).session(guardian)
                         .contentType("application/json").content("{\"currentPin\":\"1234\",\"newPin\":\"5678\"}"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void currentEnrollmentAllowsInvitationUntilClassEnds() throws Exception {
+        var owner = staff(TeacherAcademyRole.TEACHER);
+        em.persist(StudentClassEnrollment.builder().student(student).academyClass(student.getAcademyClass())
+                .startedAt(java.time.LocalDateTime.now()).status(StudentClassEnrollmentStatus.ACTIVE).build());
+        em.flush();
+        invite(owner).andExpect(status().isOk());
+        student.getAcademyClass().setEndedAt(java.time.LocalDateTime.now());
+        em.flush();
+        invite(owner).andExpect(status().isForbidden());
+    }
+
+    private MockHttpSession staff(TeacherAcademyRole role) {
+        Long academyId = student.getAcademy().getId();
+        em.persist(TeacherAcademy.builder().teacherId(teacher.getId()).academyId(academyId).role(role).build());
+        student.setParentPhone("010-0000-0000");
+        student.getAcademyClass().setOwnerTeacherId(teacher.getId());
+        em.flush();
+        MockHttpSession session = session("TEACHER");
+        session.setAttribute("activeAcademyId", academyId);
+        session.setAttribute("activeRole", role.name());
+        return session;
+    }
+
+    private org.springframework.test.web.servlet.ResultActions invite(MockHttpSession session) throws Exception {
+        return mockMvc.perform(post("/api/guardian/invitations").with(csrf()).session(session)
+                .param("studentId", student.getId().toString()));
+    }
+
+    @Test
+    void onlyCurrentClassOwnerMayInvite() throws Exception {
+        var owner = staff(TeacherAcademyRole.TEACHER);
+        invite(owner).andExpect(status().isOk());
+        student.getAcademyClass().setOwnerTeacherId(null);
+        em.flush();
+        invite(owner).andExpect(status().isForbidden());
+        student.getAcademyClass().setOwnerTeacherId(teacher.getId());
+        em.persist(StudentClassEnrollment.builder().student(student).academyClass(student.getAcademyClass())
+                .startedAt(java.time.LocalDateTime.now()).status(StudentClassEnrollmentStatus.COMPLETED).build());
+        em.flush();
+        invite(owner).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void studentGuardianAndAssistantCannotInviteEvenWithStudentId() throws Exception {
+        invite(session("STUDENT")).andExpect(status().isForbidden());
+        invite(session("GUARDIAN")).andExpect(status().isForbidden());
+        var assistant = staff(TeacherAcademyRole.ASSISTANT);
+        invite(assistant).andExpect(status().isForbidden());
+        assistant.setAttribute("activeRole", "TEACHER");
+        invite(assistant).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void adminIsLimitedToCurrentAcademyAndActiveStudents() throws Exception {
+        var admin = staff(TeacherAcademyRole.ACADEMY_ADMIN);
+        invite(admin).andExpect(status().isOk());
+        admin.setAttribute("activeAcademyId", student.getAcademy().getId() + 1);
+        invite(admin).andExpect(status().isForbidden());
+        admin.setAttribute("activeAcademyId", student.getAcademy().getId());
+        student.setWithdrawnAt(java.time.LocalDateTime.now());
+        em.flush();
+        invite(admin).andExpect(status().isForbidden());
     }
 
     @Test

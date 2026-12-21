@@ -29,7 +29,7 @@ const start = async () => {
   <main class="center-page">
     <el-card class="join-card" shadow="never">
       <h1>보호자 초대</h1>
-      <p>학생이 보낸 초대 링크입니다. 카카오 인증 후 등록된 보호자 연락처로 한 번 더 확인합니다.</p>
+      <p>선생님이 보낸 초대 링크입니다. 카카오 인증 후 등록된 보호자 연락처로 한 번 더 확인합니다.</p>
       <el-alert title="연결 후 학생의 학습 정보는 읽기 전용으로 제공됩니다." type="info" :closable="false" show-icon />
       <el-button class="kakao-button" size="large" :loading="loading" @click="start">카카오로 보호자 가입</el-button>
       <el-button text @click="router.replace('/login')">로그인으로 돌아가기</el-button>

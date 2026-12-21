@@ -162,14 +162,14 @@ describe('LoginView existing-account-first layout', () => {
     expect(push).not.toHaveBeenCalled()
   })
 
-  it('shows only Kakao and the student invitation guidance for guardians', async () => {
+  it('shows only Kakao and the teacher invitation guidance for guardians', async () => {
     const wrapper = await mountView()
     await wrapper.get('.login-role:nth-child(2)').trigger('click')
     expect(wrapper.find('form').exists()).toBe(false)
     expect(wrapper.find('input').exists()).toBe(false)
     expect(wrapper.find('.login-divider').exists()).toBe(false)
     expect(wrapper.get('.kakao-login-button').attributes('href')).toBe('/api/auth/kakao/login?persona=guardian')
-    expect(wrapper.text()).toContain('학생이 보낸 초대 링크에서 시작해 주세요.')
+    expect(wrapper.text()).toContain('선생님이 보낸 초대 링크에서 시작해 주세요.')
     expect(studentLogin).not.toHaveBeenCalled()
     expect(teacherLogin).not.toHaveBeenCalled()
   })
