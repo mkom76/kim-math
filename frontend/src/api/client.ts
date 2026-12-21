@@ -109,6 +109,7 @@ export interface StudentEnrollment {
   endedAt?: string;
   endReason?: string;
   canManage: boolean;
+  canInviteGuardian?: boolean;
 }
 
 interface Student {
@@ -1123,7 +1124,8 @@ export interface GuardianStudentOverview {
 }
 
 export const guardianAPI = {
-  createInvitation: () => client.post<{ invitationUrl: string; expiresAt: string }>('/guardian/invitations'),
+  createInvitation: (studentId: number) =>
+    client.post<{ invitationUrl: string; expiresAt: string }>('/guardian/invitations', null, { params: { studentId } }),
   getLinkStatus: () => client.get<{ activeCount: number }>('/guardian/links/status'),
   revokeStudentLinks: () => client.delete('/guardian/links'),
   getStudents: () => client.get<GuardianStudentSummary[]>('/guardian/students'),

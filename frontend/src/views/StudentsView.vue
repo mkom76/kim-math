@@ -18,6 +18,7 @@ import StudentBulkImportDialog from '../components/StudentBulkImportDialog.vue'
 import StudentEnrollmentDialog from '../components/StudentEnrollmentDialog.vue'
 import StudentAccountMergeDialog from '../components/StudentAccountMergeDialog.vue'
 import StudentPrivacyDialog from '../components/StudentPrivacyDialog.vue'
+import GuardianInvitationDialog from '../components/GuardianInvitationDialog.vue'
 import KakaoUnlinkDialog from '../components/KakaoUnlinkDialog.vue'
 
 const router = useRouter()
@@ -25,6 +26,16 @@ const authStore = useAuthStore()
 
 const loading = ref(false)
 const students = ref<Student[]>([])
+const inviteStudent = ref<Student | null>(null)
+const canInviteGuardian = (student: Student) =>
+  authStore.role === 'TEACHER' && student.academyId === authStore.activeAcademyId &&
+  student.status === 'ACTIVE' && !student.withdrawnAt &&
+  (authStore.isAdmin || (authStore.activeRole === 'TEACHER' &&
+    student.enrollments?.some(enrollment => enrollment.canInviteGuardian)))
+
+watch(() => [authStore.activeAcademyId, authStore.activeRole, authStore.userId], () => {
+  inviteStudent.value = null
+})
 const academies = ref<Academy[]>([])
 const allClasses = ref<AcademyClass[]>([])
 const searchQuery = ref('')
@@ -299,6 +310,12 @@ onMounted(() => {
 
     <KakaoUnlinkDialog v-if="authStore.isAdmin" v-model:visible="kakaoUnlinkDialogVisible" />
 
+    <GuardianInvitationDialog
+      v-if="inviteStudent && canInviteGuardian(inviteStudent)"
+      :student="inviteStudent"
+      @close="inviteStudent = null"
+    />
+
     <!-- Search and Filters -->
     <el-card shadow="never" style="margin-bottom: 24px">
       <el-row :gutter="16" align="middle">
@@ -395,6 +412,15 @@ onMounted(() => {
                 {{ authStore.isAssistant ? '소속 보기' : '반 관리' }}
               </el-button>
             </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column v-if="authStore.isAdmin || authStore.activeRole === 'TEACHER'" label="보호자" width="120">
+          <template #default="{ row }">
+            <el-button v-if="canInviteGuardian(row)" size="small" plain type="primary"
+              data-test="guardian-invite" @click="inviteStudent = row">
+              학부모 초대
+            </el-button>
           </template>
         </el-table-column>
 

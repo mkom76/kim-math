@@ -1,6 +1,7 @@
 package com.example.service;
 
 import com.example.config.security.TenantContext;
+import com.example.repository.TeacherAcademyRepository;
 import com.example.entity.AcademyClass;
 import com.example.entity.Clinic;
 import com.example.entity.Homework;
@@ -48,6 +49,7 @@ public class AuthorizationService {
     private final ClassAssistantRepository classAssistantRepository;
     private final StudentClassEnrollmentRepository enrollmentRepository;
     private final StudentRepository studentRepository;
+    private final TeacherAcademyRepository teacherAcademyRepository;
 
     /**
      * Generic check: caller can access an entity belonging to the given
@@ -215,6 +217,32 @@ public class AuthorizationService {
         if (!accessible) {
             throw new ForbiddenException("본인이 담당하거나 보조하는 반의 학생만 접근할 수 있습니다");
         }
+    }
+
+    // Access to historical records or assisting a class does not grant invitation rights.
+    public void assertCanInviteGuardian(Student student) {
+        var ctx = TenantContext.current();
+        if (ctx == null || ctx.role() == null || ctx.role() == TeacherAcademyRole.ASSISTANT
+                || student.getAcademy() == null || !student.getAcademy().getId().equals(ctx.academyId())
+                || !teacherAcademyRepository.existsByTeacherIdAndAcademyIdAndRole(
+                        ctx.teacherId(), ctx.academyId(), ctx.role())) {
+            throw new ForbiddenException("보호자를 초대할 권한이 없습니다");
+        }
+        if (ctx.role() == TeacherAcademyRole.ACADEMY_ADMIN) return;
+        var enrollments = enrollmentRepository.findByStudentIdOrderByStartedAtDescIdDesc(student.getId());
+        boolean assigned = enrollments.isEmpty()
+                ? isCurrentOwner(student.getAcademyClass(), ctx)
+                : enrollments.stream().anyMatch(enrollment ->
+                        enrollment.getStatus() == StudentClassEnrollmentStatus.ACTIVE
+                                && isCurrentOwner(enrollment.getAcademyClass(), ctx));
+        if (!assigned) throw new ForbiddenException("현재 담당하는 반의 학생만 보호자를 초대할 수 있습니다");
+    }
+
+    boolean isCurrentOwner(AcademyClass clazz, TenantContext.Context ctx) {
+        return ctx != null && ctx.role() == TeacherAcademyRole.TEACHER
+                && clazz != null && !clazz.isEnded() && clazz.getAcademy() != null
+                && clazz.getAcademy().getId().equals(ctx.academyId())
+                && ctx.teacherId().equals(clazz.getOwnerTeacherId());
     }
 
     public void assertCanAccessLesson(Lesson lesson) {

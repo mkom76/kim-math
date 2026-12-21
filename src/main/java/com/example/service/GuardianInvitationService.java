@@ -29,6 +29,7 @@ public class GuardianInvitationService {
     private final StudentGuardianLinkRepository linkRepository;
     private final StudentRepository studentRepository;
     private final GuardianLifecycleService guardianLifecycleService;
+    private final AuthorizationService authorizationService;
     private final SecureRandom random = new SecureRandom();
 
     public GuardianInvitationService(GuardianInvitationRepository repository,
@@ -36,18 +37,26 @@ public class GuardianInvitationService {
                                      KakaoAuthProperties kakaoProperties,
                                      StudentGuardianLinkRepository linkRepository,
                                      StudentRepository studentRepository,
-                                     GuardianLifecycleService guardianLifecycleService) {
+                                     GuardianLifecycleService guardianLifecycleService,
+                                     AuthorizationService authorizationService) {
         this.repository = repository;
         this.properties = properties;
         this.kakaoProperties = kakaoProperties;
         this.linkRepository = linkRepository;
         this.studentRepository = studentRepository;
         this.guardianLifecycleService = guardianLifecycleService;
+        this.authorizationService = authorizationService;
     }
 
     @Transactional
-    public InvitationResponse create(HttpSession session) {
-        Long studentId = requireActiveStudent(session, true).getId();
+    public InvitationResponse create(Long studentId) {
+        Student student = studentRepository.findLockedById(studentId)
+                .filter(s -> s.getStatus() == StudentStatus.ACTIVE && s.getWithdrawnAt() == null)
+                .orElseThrow(() -> new ForbiddenException("보호자를 초대할 수 없는 학생입니다"));
+        authorizationService.assertCanInviteGuardian(student);
+        if (StudentBulkService.last4Digits(student.getParentPhone()) == null) {
+            throw new IllegalArgumentException("보호자 휴대폰 번호를 먼저 등록해 주세요.");
+        }
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);

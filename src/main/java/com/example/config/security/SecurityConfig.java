@@ -77,6 +77,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/auth/me", "/api/auth/logout").authenticated()
                 .requestMatchers("/api/auth/student-consent", "/api/auth/student-consent/agree")
                     .hasRole("STUDENT")
+                .requestMatchers("/api/guardian/invitations").hasAnyRole("TEACHER", "ACADEMY_ADMIN")
                 .requestMatchers("/api/guardian/**").hasAnyRole("STUDENT", "GUARDIAN")
                 // Older shared read APIs are not a guardian authorization boundary.
                 // Guardians must use the dedicated link- and class-scoped read service.
