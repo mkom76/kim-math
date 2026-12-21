@@ -19,7 +19,9 @@ vi.mock('@/api/client', () => ({
 }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), error: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }))
 
+const guardian = { id: 'g1', name: '기존', phone: '010-2222-1111', primary: true, smsEnabled: true }
 const student: Student = {
+  guardianContacts: [guardian],
   guardianContactVersion: 0, parentPhone: '010-2222-1111',
   id: 3, name: '김학생', grade: '고1', school: '고등학교', academyId: 1,
   classId: 11, className: '기본반',
@@ -115,7 +117,7 @@ describe('StudentsView enrollment management', () => {
 
   it('opens contact entry from an invitation for a student without a phone', async () => {
     vi.mocked(studentAPI.guardianContactHistory).mockResolvedValue({ data: [] } as never)
-    const wrapper = await mountView('ACADEMY_ADMIN', { ...student, status: 'ACTIVE', parentPhone: undefined })
+    const wrapper = await mountView('ACADEMY_ADMIN', { ...student, status: 'ACTIVE', parentPhone: undefined, guardianContacts: [] })
     await wrapper.get('[data-test="guardian-invite"]').trigger('click')
     await wrapper.get('[data-test="register-contact"]').trigger('click')
     expect(wrapper.find('section[aria-label="보호자 연락처"]').exists()).toBe(true)
@@ -138,7 +140,7 @@ describe('StudentsView enrollment management', () => {
     expect(studentAPI.getStudents).toHaveBeenCalledTimes(2)
   })
 
-  it('masks phone numbers, edits a second contact and leaves PIN and student profile intact', async () => {
+  it('adds several contacts, switches primary, sets SMS and leaves PIN and student profile intact', async () => {
     vi.mocked(studentAPI.guardianContactHistory).mockResolvedValue({ data: [] } as never)
     vi.mocked(studentAPI.updateGuardianContacts).mockResolvedValue({ data: { updated: 1 } } as never)
     const wrapper = await mountView()
@@ -146,11 +148,23 @@ describe('StudentsView enrollment management', () => {
     await wrapper.get('[data-test="edit-contacts"]').trigger('click')
     const dialog = wrapper.get('section[aria-label="보호자 연락처"]')
     expect(dialog.findAll('input')[1]!.element.value).toBe('010-2222-1111')
-    await dialog.findAll('input')[3]!.setValue('01033334444')
+    const add = dialog.get('[data-test="add-contact"]')
+    for (const phone of ['01033334444', '01055556666', '01077778888']) {
+      await add.trigger('click')
+      await dialog.findAll('input[placeholder="010-0000-0000"]').at(-1)!.setValue(phone)
+    }
+    expect(dialog.findAll('fieldset')).toHaveLength(4)
+    await dialog.findAll('input[type="radio"]')[3]!.setValue(true)
+    await dialog.findAll('input[type="checkbox"]')[2]!.setValue(true)
     await dialog.get('[data-test="save-contacts"]').trigger('click')
     await flushPromises()
     expect(studentAPI.updateGuardianContacts).toHaveBeenCalledExactlyOnceWith([
-      { studentId: 3, studentName: '김학생', version: 0, secondaryParentPhone: '010-3333-4444' },
+      { studentId: 3, studentName: '김학생', version: 0, removedIds: [], contacts: [
+        { ...guardian, primary: false },
+        { name: null, phone: '010-3333-4444', primary: false, smsEnabled: false },
+        { name: null, phone: '010-5555-6666', primary: false, smsEnabled: true },
+        { name: null, phone: '010-7777-8888', primary: true, smsEnabled: false },
+      ] },
     ])
     expect(studentAPI.updateStudent).not.toHaveBeenCalled()
     expect(studentAPI.resetPin).not.toHaveBeenCalled()
@@ -160,7 +174,7 @@ describe('StudentsView enrollment management', () => {
     expect(assistant.find('[data-test="bulk-contacts"]').exists()).toBe(false)
   })
 
-  it('blocks the whole batch on preview errors, then sends only changed fields', async () => {
+  it('blocks the whole batch on preview errors and resets SMS when a number changes', async () => {
     vi.mocked(studentAPI.updateGuardianContacts).mockResolvedValue({ data: { updated: 1 } } as never)
     const wrapper = await mountView('ACADEMY_ADMIN')
     await wrapper.get('[data-test="bulk-contacts"]').trigger('click')
@@ -172,13 +186,14 @@ describe('StudentsView enrollment management', () => {
     await preview.trigger('click')
     expect(dialog.text()).toContain('오류 1명')
     expect(save.attributes()).toHaveProperty('disabled')
-    await paste.setValue('3\t김학생\t\t01033334444')
+    await paste.setValue('3\t김학생\t\t01033334444\t\t\t\tg1\t0')
     await preview.trigger('click')
-    expect(dialog.text()).toContain('010-2222-1111 → 010-3333-4444')
+    expect(dialog.text()).toContain('010-2222-1111 · 대표 · 문자 수신 → 기존 · 010-3333-4444 · 대표 · 문자 미수신')
     await save.trigger('click')
     await flushPromises()
     expect(studentAPI.updateGuardianContacts).toHaveBeenCalledExactlyOnceWith([
-      { studentId: 3, studentName: '김학생', version: 0, parentPhone: '010-3333-4444' },
+      { studentId: 3, studentName: '김학생', version: 0, removedIds: [],
+        contacts: [{ ...guardian, phone: '010-3333-4444', smsEnabled: false }] },
     ])
     expect(studentAPI.resetPin).not.toHaveBeenCalled()
   })
@@ -208,7 +223,8 @@ describe('StudentsView enrollment management', () => {
   it('reads an actual XLSX file, previews both values and presents a replacement consent link after save', async () => {
     const fileData = await write([
       headers.map(value => ({ value })),
-      [{ value: 3 }, { value: '김학생' }, null, { value: 1033334444 }, null, { value: '010-5555-6666' }, { value: 0 }],
+      [{ value: 3 }, { value: '김학생' }, null, { value: 1033334444 }, null, null, null, { value: 'g1' }, { value: 0 }],
+      [{ value: 3 }, { value: '김학생' }, null, { value: '010-5555-6666' }, null, { value: 'O' }, null, null, { value: 0 }],
     ]).toArrayBuffer()
     const file = new File([fileData], '연락처.xlsx')
     // jsdom does not implement Blob.arrayBuffer in all versions.
@@ -227,7 +243,10 @@ describe('StudentsView enrollment management', () => {
     await wrapper.get('[data-test="save-contacts"]').trigger('click')
     await flushPromises()
     expect(studentAPI.updateGuardianContacts).toHaveBeenCalledExactlyOnceWith([
-      { studentId: 3, studentName: '김학생', version: 0, parentPhone: '010-3333-4444', secondaryParentPhone: '010-5555-6666' },
+      { studentId: 3, studentName: '김학생', version: 0, removedIds: [], contacts: [
+        { ...guardian, phone: '010-3333-4444', smsEnabled: false },
+        { name: null, phone: '010-5555-6666', primary: false, smsEnabled: true },
+      ] },
     ])
     expect(wrapper.get('input[readonly]').element).toHaveProperty('value', window.location.origin + '/consent/new-link')
   })

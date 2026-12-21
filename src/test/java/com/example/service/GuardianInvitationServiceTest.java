@@ -2,6 +2,7 @@ package com.example.service;
 
 import com.example.config.GuardianSignupProperties;
 import com.example.config.KakaoAuthProperties;
+import com.example.entity.GuardianContact;
 import com.example.entity.GuardianInvitation;
 import com.example.entity.Student;
 import com.example.entity.StudentStatus;
@@ -41,9 +42,9 @@ class GuardianInvitationServiceTest {
         KakaoAuthProperties kakao = new KakaoAuthProperties();
         GuardianInvitationService service = new GuardianInvitationService(repository,
                 new GuardianSignupProperties(), kakao, linkRepository, studentRepository, lifecycleService, authorizationService);
-        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(
-                Student.builder().id(4L).parentPhone(secondaryOnly ? null : "010-0000-0000")
-                        .secondaryParentPhone(secondaryOnly ? "010-1111-1111" : null).build()));
+        Student student = Student.builder().id(4L).build();
+        student.getGuardianContacts().add(new GuardianContact(null, "보호자", "010-1111-1111", !secondaryOnly, false));
+        when(studentRepository.findLockedById(4L)).thenReturn(Optional.of(student));
 
         GuardianInvitationService.InvitationResponse response = service.create(4L);
 

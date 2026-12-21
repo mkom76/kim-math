@@ -4,6 +4,7 @@ import com.example.entity.Academy;
 import com.example.entity.AcademyClass;
 import com.example.entity.Account;
 import com.example.entity.AccountStatus;
+import com.example.entity.GuardianContact;
 import com.example.entity.GuardianContactChange;
 import com.example.entity.GuardianInvitation;
 import com.example.entity.GuardianLinkStatus;
@@ -109,6 +110,11 @@ class StudentAccountMergeControllerTest {
                 .createdAt(LocalDateTime.now())
                 .expiresAt(LocalDateTime.now().plusDays(1))
                 .build());
+        var keptContacts = em.find(Student.class, target.getId()).getGuardianContacts();
+        keptContacts.set(0, new GuardianContact(keptContacts.getFirst().getId(), "보호자", "010-1111-2222", true, true));
+        em.find(Student.class, source.getId()).getGuardianContacts()
+                .add(new GuardianContact(null, "추가", "010-2222-1111", false, true));
+        var oldInvite = persistInvitation(target, "old-target-invite", false);
         var change = new GuardianContactChange(source.getId(), admin.getId(), "추가 번호", LocalDateTime.now());
         em.persist(change);
         StudentConsent unusedConsent = StudentConsent.builder()
@@ -160,6 +166,14 @@ class StudentAccountMergeControllerTest {
                 .hasSize(2);
         assertThat(homeworkRepository.findByStudentId(target.getId())).hasSize(1);
         assertThat(homeworkRepository.findByStudentId(source.getId())).isEmpty();
+        var contacts = studentRepository.findById(target.getId()).orElseThrow().getGuardianContacts();
+        assertThat(contacts).hasSize(2);
+        assertThat(em.find(GuardianInvitation.class, oldInvite.getId()).getRevokedAt()).isNotNull();
+        assertThat(em.find(Student.class, target.getId()).getGuardianContactVersion()).isEqualTo(1);
+        assertThat(contacts).filteredOn(GuardianContact::isPrimary).extracting(GuardianContact::getPhone)
+                .containsExactly("010-1111-2222");
+        assertThat(contacts).filteredOn(GuardianContact::isSmsEnabled).extracting(GuardianContact::getPhone)
+                .containsExactly("010-2222-1111");
         assertThat(em.find(GuardianContactChange.class, change.getId()).getStudentId()).isEqualTo(target.getId());
         StudentConsent movedConsent = em.find(StudentConsent.class, unusedConsent.getId());
         assertThat(movedConsent.getStudentId()).isEqualTo(target.getId());
@@ -562,12 +576,11 @@ class StudentAccountMergeControllerTest {
                 .name(name)
                 .grade(grade)
                 .school(school)
-                .parentName("보호자")
-                .parentPhone(parentPhone)
                 .status(StudentStatus.ACTIVE)
                 .academy(academy)
                 .academyClass(academyClass)
                 .build();
+        value.addInitialGuardian("보호자", parentPhone);
         em.persist(value);
         return value;
     }

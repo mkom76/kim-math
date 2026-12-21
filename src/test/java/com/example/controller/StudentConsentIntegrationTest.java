@@ -364,9 +364,9 @@ class StudentConsentIntegrationTest {
 
     private Student existingStudent(StudentStatus status) {
         Student student = studentRepository.save(Student.builder().name("기존 통합 학생")
-                .grade("고1").school("A고").pin("5678").parentName("기존 보호자")
-                .parentPhone("010-1234-5678").status(status).academy(academy)
+                .grade("고1").school("A고").pin("5678").status(status).academy(academy)
                 .academyClass(academyClass).build());
+        student.addInitialGuardian("보호자", "010-1234-5678");
         em.flush();
         return student;
     }

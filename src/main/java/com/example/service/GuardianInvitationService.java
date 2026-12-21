@@ -54,8 +54,8 @@ public class GuardianInvitationService {
                 .filter(s -> s.getStatus() == StudentStatus.ACTIVE && s.getWithdrawnAt() == null)
                 .orElseThrow(() -> new ForbiddenException("보호자를 초대할 수 없는 학생입니다"));
         authorizationService.assertCanInviteGuardian(student);
-        if (StudentBulkService.last4Digits(student.getParentPhone()) == null
-                && StudentBulkService.last4Digits(student.getSecondaryParentPhone()) == null) {
+        if (student.getGuardianContacts().stream()
+                .noneMatch(contact -> StudentBulkService.last4Digits(contact.getPhone()) != null)) {
             throw new IllegalArgumentException("보호자 휴대폰 번호를 먼저 등록해 주세요.");
         }
         byte[] bytes = new byte[32];

@@ -61,7 +61,7 @@ const submit = async () => {
       <template v-else-if="!loading">
         <el-form label-position="top">
           <el-form-item label="등록된 보호자 휴대폰 뒤 4자리">
-            <p class="phone-hint">학원에 등록된 대표 또는 추가 보호자 번호 중 본인 번호를 사용해 주세요.</p>
+            <p class="phone-hint">학원에 등록된 보호자 본인의 휴대폰 번호를 사용해 주세요.</p>
             <el-input v-model="phoneLast4" inputmode="numeric" maxlength="4" placeholder="0000"
               @input="(value: string) => (phoneLast4 = value.replace(/\D/g, '').slice(0, 4))" />
           </el-form-item>

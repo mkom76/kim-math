@@ -125,8 +125,7 @@ interface Student {
   pin?: string;
   parentName?: string;
   parentPhone?: string;
-  secondaryParentName?: string;
-  secondaryParentPhone?: string;
+  guardianContacts?: GuardianContact[];
   guardianContactVersion?: number | null;
   contactPhone?: string;
   status?: StudentStatus;
@@ -612,14 +611,20 @@ export const academyClassAPI = {
 };
 
 // Students API
+export interface GuardianContact {
+  id?: string;
+  name: string | null;
+  phone: string | null;
+  primary: boolean;
+  smsEnabled: boolean;
+}
+
 export interface GuardianContactUpdate {
   studentId: number;
   studentName: string;
   version: number;
-  parentName?: string;
-  parentPhone?: string;
-  secondaryParentName?: string;
-  secondaryParentPhone?: string;
+  contacts: GuardianContact[];
+  removedIds: string[];
 }
 
 export interface GuardianConsentLink {

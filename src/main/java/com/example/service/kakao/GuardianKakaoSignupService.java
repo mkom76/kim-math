@@ -88,8 +88,8 @@ public class GuardianKakaoSignupService {
             throw invalidInvitation();
         }
         String last4 = request.parentPhoneLast4();
-        if (last4 == null || (!last4.equals(StudentBulkService.last4Digits(student.getParentPhone()))
-                && !last4.equals(StudentBulkService.last4Digits(student.getSecondaryParentPhone())))) {
+        if (last4 == null || student.getGuardianContacts().stream()
+                .noneMatch(contact -> last4.equals(StudentBulkService.last4Digits(contact.getPhone())))) {
             kakaoAuthService.recordGuardianSignupFailure(session);
             throw new KakaoAuthException("GUARDIAN_PHONE_INVALID", "보호자 휴대폰 뒤 4자리가 일치하지 않습니다.");
         }

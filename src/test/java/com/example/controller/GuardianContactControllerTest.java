@@ -1,6 +1,9 @@
 package com.example.controller;
 
 import com.example.entity.*;
+import com.example.dto.GuardianContactUpdateRequest;
+import com.example.dto.GuardianContactUpdateRequest.Contact;
+import com.example.dto.GuardianContactUpdateRequest.Item;
 import com.example.repository.GuardianInvitationRepository;
 import com.example.repository.StudentRepository;
 import com.example.service.PinCredentialService;
@@ -18,6 +21,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -63,8 +67,9 @@ class GuardianContactControllerTest {
                         .teacherId((Long) session.getAttribute("userId")).build());
             }
             first = Student.builder().name("학생1").grade("중2").school("중학교").academy(academy)
-                    .academyClass(group).parentName("기존 보호자").parentPhone("010-1111-1111")
+                    .academyClass(group)
                     .contactPhone("010-4444-4444").build();
+            first.addInitialGuardian("기존 보호자", "010-1111-1111");
             credentials.setStudentPin(first, "1234");
             first.setFailedLoginCount(2);
             first.setLockedUntil(LocalDateTime.now().plusMinutes(5).withNano(0));
@@ -79,17 +84,16 @@ class GuardianContactControllerTest {
     }
 
     @Test
-    void editsBothContactsAndFillsMissingPhoneWithoutChangingCredentials() throws Exception {
-        update(owner, item(first, 0, """
-                "parentPhone":"01022222222","secondaryParentName":"추가","secondaryParentPhone":"010 3333 3333"
-                """), item(second, 0, "\"parentPhone\":\"010-5555-5555\""))
+    void editsFourContactsAndFillsMissingPhoneWithoutChangingCredentials() throws Exception {
+        update(owner, item(first, 0,
+                primary("01022222222"),
+                new Contact(null, "부", "010 3333 3333", false, true),
+                new Contact(null, "할머니", "01066666666", false, false),
+                new Contact(null, "할아버지", "01077777777", false, true)),
+                item(second, 0, new Contact(null, null, "010-5555-5555", true, false)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.updated").value(2))
                 .andExpect(jsonPath("$.revokedInvitations").value(1));
         Student saved = students.findById(first.getId()).orElseThrow();
-        assertThat(saved.getParentName()).isEqualTo("기존 보호자");
-        assertThat(saved.getParentPhone()).isEqualTo("010-2222-2222");
-        assertThat(saved.getSecondaryParentName()).isEqualTo("추가");
-        assertThat(saved.getSecondaryParentPhone()).isEqualTo("010-3333-3333");
         assertThat(saved.getContactPhone()).isEqualTo(first.getContactPhone());
         assertThat(saved.getPinHash()).isEqualTo(first.getPinHash());
         assertThat(saved.getPin()).isNull();
@@ -99,21 +103,47 @@ class GuardianContactControllerTest {
         assertThat(invitations.findById(invite.getId()).orElseThrow().getRevokedAt()).isNotNull();
         mvc.perform(get("/api/students/{id}", first.getId()).session(owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.guardianContactVersion").value(1))
-                .andExpect(jsonPath("$.secondaryParentPhone").value("010-3333-3333"));
+                .andExpect(jsonPath("$.parentPhone").value("010-2222-2222"))
+                .andExpect(jsonPath("$.guardianContacts.length()").value(4))
+                .andExpect(jsonPath("$.guardianContacts[?(@.primary == true)].name").value("기존 보호자"))
+                .andExpect(jsonPath("$.guardianContacts[?(@.smsEnabled == true)].phone")
+                        .value(org.hamcrest.Matchers.containsInAnyOrder("010-3333-3333", "010-7777-7777")));
         mvc.perform(get(URL + "/{id}/history", first.getId()).session(admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].teacherId").value(owner.getAttribute("userId")))
-                .andExpect(jsonPath("$[0].changedFields").value(containsString("추가 번호")))
+                .andExpect(jsonPath("$[0].changedFields").value(containsString("보호자 추가")))
                 .andExpect(content().string(not(containsString("010-"))));
-        update(admin, item(first, 1, "\"secondaryParentPhone\":\"\",\"secondaryParentName\":\"\""))
+        var savedContacts = contacts();
+        var grandparent = savedContacts.stream().filter(c -> "할머니".equals(c.getName())).findFirst().orElseThrow();
+        var kept = savedContacts.stream().filter(c -> !"부".equals(c.getName())).map(c ->
+                new Contact(c.getId(), c.getName(), c.getPhone(), c.equals(grandparent), true)).toList();
+        var removed = savedContacts.stream().filter(c -> "부".equals(c.getName())).map(GuardianContact::getId).toList();
+        update(admin, new Item(first.getId(), first.getName(), 1L, kept, removed)).andExpect(status().isOk());
+        assertThat(contacts()).hasSize(3).allMatch(GuardianContact::isSmsEnabled)
+                .filteredOn(GuardianContact::isPrimary).containsExactly(
+                        new GuardianContact(grandparent.getId(), "할머니", "010-6666-6666", true, true));
+    }
+
+    @Test
+    void smsPreferenceAloneKeepsInvitesAndDoesNotChangePrimary() throws Exception {
+        var old = primary("01011111111");
+        var enabled = new Contact(old.id(), old.name(), old.phone(), true, true);
+        update(owner, item(first, 0, enabled)).andExpect(status().isOk()).andExpect(jsonPath("$.updated").value(1));
+        assertThat(contacts()).singleElement().satisfies(c -> {
+            assertThat(c.isSmsEnabled()).isTrue();
+            assertThat(c.isPrimary()).isTrue();
+        });
+        assertThat(invitations.findById(invite.getId()).orElseThrow().getRevokedAt()).isNull();
+        update(owner, new Item(first.getId(), first.getName(), 1L, List.of(), List.of(old.id())))
                 .andExpect(status().isOk());
-        assertThat(students.findById(first.getId()).orElseThrow().getSecondaryParentPhone()).isNull();
+        assertThat(contacts()).isEmpty();
+        assertThat(invitations.findById(invite.getId()).orElseThrow().getRevokedAt()).isNotNull();
     }
 
     @Test
     void badSecondRowRollsBackPhoneHistoryAndInvitation() throws Exception {
-        update(owner, item(first, 0, "\"parentPhone\":\"010-2222-2222\""),
-                item(second, 0, "\"parentPhone\":\"010-123\"")).andExpect(status().isBadRequest());
-        assertThat(students.findById(first.getId()).orElseThrow().getParentPhone()).isEqualTo(first.getParentPhone());
+        update(owner, item(first, 0, primary("010-2222-2222")),
+                item(second, 0, new Contact(null, null, "010-123", true, false))).andExpect(status().isBadRequest());
+        assertThat(contacts()).singleElement().extracting(GuardianContact::getPhone).isEqualTo(first.getParentPhone());
         assertThat(invitations.findById(invite.getId()).orElseThrow().getRevokedAt()).isNull();
         mvc.perform(get(URL + "/{id}/history", first.getId()).session(owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
@@ -128,7 +158,7 @@ class GuardianContactControllerTest {
                     .consentVersion("v2").tokenIssuedAt(LocalDateTime.now())
                     .tokenExpiresAt(LocalDateTime.now().plusDays(1)).build());
         });
-        var result = update(owner, item(first, 0, "\"parentPhone\":\"010-0000-9999\""))
+        var result = update(owner, item(first, 0, primary("010-0000-9999")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.consentLinks.length()").value(1)).andReturn();
         var token = mapper.readTree(result.getResponse().getContentAsByteArray()).at("/consentLinks/0/token").asText();
         mvc.perform(get("/api/consents/{token}", oldToken)).andExpect(status().isForbidden());
@@ -139,18 +169,23 @@ class GuardianContactControllerTest {
 
     @Test
     void refusesDuplicatesStaleTemplatesAndInvalidInput() throws Exception {
-        String row = item(first, 0, "\"parentName\":\"수정\"");
+        var old = primary("01011111111");
+        var row = item(first, 0, primary("01022223333"));
         update(owner, row, row).andExpect(status().isBadRequest());
-        update(owner, row.replace("학생1", "다른학생")).andExpect(status().isConflict());
-        update(owner, item(first, 0, "\"secondaryParentPhone\":\"01011111111\"")).andExpect(status().isBadRequest());
-        update(owner, item(first, 0, "\"parentPhone\":\"\"")).andExpect(status().isBadRequest());
-        update(owner, item(first, 0, "\"secondaryParentName\":\"추가\"")).andExpect(status().isBadRequest());
-        update(owner, "{}").andExpect(status().isBadRequest());
-        update(owner, item(first, 0, "\"parentPhone\":\"01011111111\""))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.updated").value(0));
+        update(owner, new Item(first.getId(), "다른학생", 0L, row.contacts(), List.of())).andExpect(status().isConflict());
+        update(owner, item(first, 0, old, new Contact(null, "또", "010-1111-1111", false, false)))
+                .andExpect(status().isBadRequest());
+        update(owner, item(first, 0, old, new Contact(null, "추가", "010-3333-3333", true, false)))
+                .andExpect(status().isBadRequest());
+        update(owner, item(first, 0, new Contact(old.id(), "기존", old.phone(), false, true)))
+                .andExpect(status().isBadRequest());
+        update(owner, item(first, 0, old, old)).andExpect(status().isBadRequest());
+        update(owner, item(second, 0, old)).andExpect(status().isBadRequest());
+        update(owner, item(first, 0)).andExpect(status().isBadRequest());
+        update(owner, item(first, 0, primary(""))).andExpect(status().isBadRequest());
+        update(owner, item(first, 0, old)).andExpect(status().isOk()).andExpect(jsonPath("$.updated").value(0));
         update(owner, row).andExpect(status().isOk()).andExpect(jsonPath("$.updated").value(1));
         update(owner, row).andExpect(status().isConflict());
-        assertThat(invitations.findById(invite.getId()).orElseThrow().getRevokedAt()).isNull();
     }
 
     @Test
@@ -159,14 +194,14 @@ class GuardianContactControllerTest {
                 .setParameter("id", owner.getAttribute("userId")).executeUpdate());
         mvc.perform(get("/api/students").session(owner)).andExpect(status().isOk())
                 .andExpect(content().string(not(containsString("010-1111-1111"))));
-        update(owner, item(first, 0, "\"parentName\":\"수정\"")).andExpect(status().isForbidden());
+        update(owner, item(first, 0, primary("01088889999"))).andExpect(status().isForbidden());
         mvc.perform(get(URL + "/{id}/history", first.getId()).session(owner)).andExpect(status().isForbidden());
     }
 
     @Test
     void restrictsContactsToClassOwnerAndAcademyAdmin() throws Exception {
         for (var session : new MockHttpSession[]{assistant, helper, outsider}) {
-            update(session, item(first, 0, "\"parentName\":\"수정\"")).andExpect(status().isForbidden());
+            update(session, item(first, 0, primary("01088889999"))).andExpect(status().isForbidden());
             mvc.perform(get(URL + "/{id}/history", first.getId()).session(session))
                     .andExpect(status().isForbidden());
         }
@@ -191,14 +226,20 @@ class GuardianContactControllerTest {
         return session;
     }
 
-    private String item(Student student, int version, String fields) {
-        return """
-                {"studentId":%d,"studentName":"%s","version":%d,%s}
-                """.formatted(student.getId(), student.getName(), version, fields);
+    private List<GuardianContact> contacts() {
+        return tx.execute(status -> List.copyOf(students.findById(first.getId()).orElseThrow().getGuardianContacts()));
     }
 
-    private ResultActions update(MockHttpSession session, String... rows) throws Exception {
+    private Contact primary(String phone) {
+        return new Contact(first.getGuardianContacts().getFirst().getId(), first.getParentName(), phone, true, false);
+    }
+
+    private Item item(Student student, long version, Contact... contacts) {
+        return new Item(student.getId(), student.getName(), version, List.of(contacts), List.of());
+    }
+
+    private ResultActions update(MockHttpSession session, Item... rows) throws Exception {
         return mvc.perform(put(URL).session(session).contentType("application/json")
-                .content("{\"students\":[" + String.join(",", rows) + "]}"));
+                .content(mapper.writeValueAsBytes(new GuardianContactUpdateRequest(List.of(rows)))));
     }
 }

@@ -171,6 +171,10 @@ class StudentBulkConsentTest {
         assertThat(created.getStatus()).isEqualTo(StudentStatus.PENDING_CONSENT);
         assertThat(created.getParentName()).isEqualTo("김개별부모");
         assertThat(created.getParentPhone()).isEqualTo("010-1111-4321");
+        assertThat(created.getGuardianContacts()).singleElement().satisfies(contact -> {
+            assertThat(contact.isPrimary()).isTrue();
+            assertThat(contact.isSmsEnabled()).isFalse();
+        });
         assertThat(created.getPin()).isNull();
         assertThat(created.getPinHash()).isNotBlank();
         assertThat(studentConsentRepository.findByToken(token))
@@ -235,6 +239,10 @@ class StudentBulkConsentTest {
         assertThat(created.getPin()).isNull();
         assertThat(created.getPinHash()).isNotBlank();
         assertThat(created.getParentPhone()).isEqualTo("010-1234-5678");
+        assertThat(created.getGuardianContacts()).singleElement().satisfies(contact -> {
+            assertThat(contact.isPrimary()).isTrue();
+            assertThat(contact.isSmsEnabled()).isFalse();
+        });
 
         assertThat(studentConsentRepository.findByToken(token)).isPresent();
         assertThat(studentClassEnrollmentRepository.findByStudentIdAndAcademyClassId(

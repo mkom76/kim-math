@@ -9,6 +9,8 @@ import com.example.dto.StudentAccountMergeRequest;
 import com.example.dto.StudentAccountMergeResultDto;
 import com.example.dto.StudentMergeEnrollmentDto;
 import com.example.dto.StudentMergeStudentDto;
+import com.example.entity.GuardianContact;
+import com.example.entity.GuardianContactChange;
 import com.example.entity.Student;
 import com.example.entity.StudentAccountMerge;
 import com.example.entity.StudentClassEnrollment;
@@ -143,6 +145,7 @@ public class StudentAccountMergeService {
                 .addValue("targetId", selection.target().getId())
                 .addValue("sourceIds", selection.sources().stream().map(Student::getId).toList())
                 .addValue("mergedAt", LocalDateTime.now());
+        mergeGuardianContacts(selection, parameters);
         // A link issued for a deleted profile must never authorize the kept profile.
         jdbc.update("UPDATE student_consents SET token = NULL " +
                 "WHERE student_id IN (:sourceIds) AND consented_at IS NULL AND token IS NOT NULL", parameters);
@@ -184,6 +187,52 @@ public class StudentAccountMergeService {
                 selection.target().getId(),
                 selection.sources().stream().map(Student::getId).toList(),
                 preview.impacts());
+    }
+
+    // Multiple primary flags and duplicate numbers rule out a generic student_id update.
+    private List<GuardianContact> mergedGuardianContacts(Selection selection) {
+        var byPhone = new LinkedHashMap<String, GuardianContact>();
+        var profiles = new ArrayList<Student>();
+        profiles.add(selection.target());
+        profiles.addAll(selection.sources());
+        for (var profile : profiles) {
+            for (var contact : profile.getGuardianContacts()) {
+                byPhone.merge(contactKey(contact), contact, (kept, incoming) ->
+                        new GuardianContact(kept.getId(), kept.getName(), kept.getPhone(), kept.isPrimary(),
+                                kept.isSmsEnabled() && incoming.isSmsEnabled()));
+            }
+        }
+        if (byPhone.isEmpty()) return List.of();
+        // Preserve the kept profile's primary whenever it has a phone. Name-only legacy rows come last.
+        var primary = byPhone.values().stream().filter(c -> c.isPrimary() && c.getPhone() != null)
+                .findFirst().orElseGet(() -> byPhone.values().stream().filter(c -> c.getPhone() != null)
+                        .findFirst().orElse(byPhone.values().iterator().next()));
+        return byPhone.values().stream().map(c -> new GuardianContact(c.getId(), c.getName(), c.getPhone(),
+                c == primary, c.isSmsEnabled())).toList();
+    }
+
+    private void mergeGuardianContacts(Selection selection, MapSqlParameterSource parameters) {
+        var target = selection.target();
+        var contacts = target.getGuardianContacts();
+        var merged = mergedGuardianContacts(selection);
+        if (!List.copyOf(contacts).equals(merged)) {
+            if (contacts.size() != merged.size()) {
+                jdbc.update("UPDATE guardian_invitations SET revoked_at = :mergedAt WHERE student_id = :targetId "
+                        + "AND used_at IS NULL AND revoked_at IS NULL", parameters);
+            }
+            contacts.clear();
+            contacts.addAll(merged);
+            target.setGuardianContactVersion(target.getGuardianContactVersion() + 1);
+            entityManager.persist(new GuardianContactChange(target.getId(), selection.context().teacherId(),
+                    "학생 통합으로 연락처 변경", LocalDateTime.now()));
+            entityManager.flush();
+        }
+        jdbc.update("DELETE FROM student_guardian_contacts WHERE student_id IN (:sourceIds)", parameters);
+    }
+
+    private static String contactKey(GuardianContact contact) {
+        String digits = normalizePhone(contact.getPhone());
+        return digits == null ? contact.getId() : digits;
     }
 
     private StudentAccountMergePreviewDto buildPreview(Selection selection) {
@@ -253,6 +302,8 @@ public class StudentAccountMergeService {
             }
         }
 
+        impacts.add(new StudentAccountMergeImpactDto("guardianContacts", "보호자 연락처·수신 설정 (같은 번호 통합)",
+                count("SELECT COUNT(*) FROM student_guardian_contacts WHERE student_id IN (:sourceIds)", sourceParameters), MOVE));
         long rememberTokenCount = count("SELECT COUNT(*) FROM remember_me_tokens " +
                 "WHERE user_role = 'STUDENT' AND user_id IN (:sourceIds)", sourceParameters);
         impacts.add(new StudentAccountMergeImpactDto(
@@ -265,6 +316,11 @@ public class StudentAccountMergeService {
         long pendingGuardianInvitations = count("SELECT COUNT(*) FROM guardian_invitations " +
                 "WHERE student_id IN (:sourceIds) AND used_at IS NULL AND revoked_at IS NULL",
                 sourceParameters);
+        if (mergedGuardianContacts(selection).size() != selection.target().getGuardianContacts().size()) {
+            pendingGuardianInvitations += count("SELECT COUNT(*) FROM guardian_invitations "
+                            + "WHERE student_id = :targetId AND used_at IS NULL AND revoked_at IS NULL",
+                    new MapSqlParameterSource("targetId", selection.target().getId()));
+        }
         impacts.add(new StudentAccountMergeImpactDto(
                 "pendingGuardianInvitations", "미사용 보호자 초대 무효화", pendingGuardianInvitations, DELETE));
 

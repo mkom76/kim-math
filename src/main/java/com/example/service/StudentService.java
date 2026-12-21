@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -94,13 +95,12 @@ public class StudentService {
                 .name(dto.getName().trim())
                 .grade(dto.getGrade().trim())
                 .school(dto.getSchool().trim())
-                .parentName(dto.getParentName().trim())
-                .parentPhone(normalizePhone(dto.getParentPhone()))
                 .contactPhone(emptyToNull(normalizePhone(dto.getContactPhone())))
                 .status(parentConsentRequired ? StudentStatus.PENDING_CONSENT : StudentStatus.ACTIVE)
                 .academy(academy)
                 .academyClass(academyClass)
                 .build();
+        student.addInitialGuardian(dto.getParentName().trim(), normalizePhone(dto.getParentPhone()));
         pinCredentialService.setStudentPin(student, pin);
 
         student = studentRepository.save(student);
@@ -177,8 +177,7 @@ public class StudentService {
             if (canManageGuardians && GuardianContactService.canManage(student, enrollments)) {
                 dto.setParentName(student.getParentName());
                 dto.setParentPhone(student.getParentPhone());
-                dto.setSecondaryParentName(student.getSecondaryParentName());
-                dto.setSecondaryParentPhone(student.getSecondaryParentPhone());
+                dto.setGuardianContacts(List.copyOf(student.getGuardianContacts()));
                 dto.setGuardianContactVersion(student.getGuardianContactVersion());
             }
             // Do not expose another teacher's representative class through the shared profile.

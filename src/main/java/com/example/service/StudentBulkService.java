@@ -64,13 +64,12 @@ public class StudentBulkService {
                     .name(it.getName().trim())
                     .grade(it.getGrade().trim())
                     .school(it.getSchool().trim())
-                    .parentName(it.getParentName().trim())
-                    .parentPhone(normalizePhone(it.getParentPhone()))
                     .contactPhone(emptyToNull(normalizePhone(it.getContactPhone())))
                     .status(parentConsentRequired ? StudentStatus.PENDING_CONSENT : StudentStatus.ACTIVE)
                     .academy(academy)
                     .academyClass(clazz)
                     .build();
+            student.addInitialGuardian(it.getParentName().trim(), normalizePhone(it.getParentPhone()));
             pinCredentialService.setStudentPin(student, pin);
             student = studentRepository.save(student);
             studentClassEnrollmentService.ensureActiveEnrollment(

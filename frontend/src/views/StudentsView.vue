@@ -454,7 +454,7 @@ onMounted(() => {
             <el-button v-if="row.guardianContactVersion != null" link type="primary"
               data-test="edit-contacts" :aria-label="row.name + ' 보호자 연락처 수정'" @click="openContacts(row)">
               {{ row.parentPhone ? maskContact(row.parentPhone) : '+ 번호 등록' }}
-              <el-tag v-if="row.secondaryParentPhone" size="small" style="margin-left: 4px">+1</el-tag>
+              <el-tag v-if="row.guardianContacts?.length > 1" size="small" style="margin-left: 4px">+{{ row.guardianContacts.length - 1 }}</el-tag>
             </el-button>
             <span v-else class="class-count">—</span>
           </template>

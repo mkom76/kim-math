@@ -1,14 +1,27 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download, Upload } from '@element-plus/icons-vue'
 import { isAxiosError } from 'axios'
 import { studentAPI, type GuardianContactChange, type GuardianConsentLink, type Student } from '@/api/client'
-import { contactForm, contactWorkbook, headers, maxRows, previewContact, previewSheet, type Preview } from './guardianContacts'
+import { changePhone, contactForm, contactWorkbook, emptyContact, headers, maxStudents, previewContact, previewSheet, type Preview } from './guardianContacts'
 
 const props = defineProps<{ student: Student | null; roster: Student[] }>()
 const emit = defineEmits<{ close: []; saved: [links: GuardianConsentLink[]] }>()
 const form = ref(contactForm(props.student ?? undefined))
+if (props.student && !form.value.length) form.value.push(emptyContact(true))
+
+function choosePrimary(index: number) {
+  form.value.forEach((contact, i) => { contact.primary = i === index })
+}
+
+const editor = ref<HTMLElement>()
+async function addContact() {
+  form.value.push(emptyContact(!form.value.length))
+  await nextTick()
+  editor.value?.querySelector<HTMLInputElement>('fieldset:last-of-type input')?.focus()
+}
+
 const history = ref<GuardianContactChange[]>([])
 const historyFailed = ref(false)
 const input = ref<HTMLInputElement>()
@@ -17,12 +30,14 @@ const source = ref('')
 const batch = ref<Preview[]>([])
 const error = ref('')
 const busy = ref(false)
+const pristine = computed(() => !props.student?.guardianContacts?.length && form.value.length === 1
+  && !form.value[0]?.name && !form.value[0]?.phone)
 const single = computed(() => props.student && previewContact(props.student, form.value))
 const rows = computed(() => single.value ? [single.value] : batch.value)
 const updates = computed(() => rows.value.flatMap(row => row.update ? [row.update] : []))
 const errors = computed(() => rows.value.filter(row => row.error))
-const changingPhone = computed(() => updates.value.some(item =>
-  item.parentPhone !== undefined || item.secondaryParentPhone !== undefined))
+const changingPhone = computed(() => rows.value.some(row => row.phonesChanged))
+const changingPrimary = computed(() => rows.value.some(row => row.primaryChanged))
 const canSave = computed(() => !busy.value && !errors.value.length && updates.value.length > 0)
 const changesFirst = computed(() => [
   ...errors.value, ...batch.value.filter(row => row.update),
@@ -115,35 +130,43 @@ async function save() {
 
 <template>
   <el-dialog :model-value="true" :title="student ? '보호자 연락처' : '보호자 연락처 일괄 수정'"
-    :width="student ? 'min(510px, 94vw)' : 'min(850px, 94vw)'" top="6vh"
+    :width="student ? 'min(610px, 94vw)' : 'min(850px, 94vw)'" top="6vh"
     :close-on-click-modal="false" :show-close="!busy" :close-on-press-escape="!busy"
     @close="!busy && emit('close')">
     <div class="contact-dialog">
       <template v-if="student">
         <div class="identity">
           <strong>{{ student.name }}</strong> · ID {{ student.id }} · {{ student.school }} {{ student.grade }}
+          <span>보호자 {{ form.length }}명 · 문자 수신 {{ form.filter(c => c.smsEnabled).length }}명</span>
         </div>
-        <el-form label-position="top" :disabled="busy" @submit.prevent>
-          <div class="pair">
-            <el-form-item label="대표 보호자명">
-              <el-input v-model="form.parentName" maxlength="50" placeholder="이름 또는 관계" />
-            </el-form-item>
-            <el-form-item label="대표 전화번호" required>
-              <el-input v-model="form.parentPhone" type="tel" maxlength="20" placeholder="010-0000-0000" />
-            </el-form-item>
-          </div>
-          <div class="pair">
-            <el-form-item label="추가 보호자명">
-              <el-input v-model="form.secondaryParentName" maxlength="50" placeholder="선택 입력" />
-            </el-form-item>
-            <el-form-item label="추가 전화번호">
-              <el-input v-model="form.secondaryParentPhone" type="tel" maxlength="20" placeholder="선택 입력" />
-            </el-form-item>
-          </div>
-        </el-form>
-        <div v-if="single?.error" class="error" role="alert">{{ single.error }}</div>
-        <div v-if="student.secondaryParentPhone && !form.secondaryParentPhone && !form.secondaryParentName" class="error">
-          저장하면 추가 보호자 연락처가 삭제됩니다.
+        <div ref="editor" class="editor">
+          <fieldset v-for="(contact, index) in form" :key="contact.id ?? index" :disabled="busy">
+            <legend>보호자 {{ index + 1 }}</legend>
+            <div class="pair">
+              <label>이름 또는 관계
+                <el-input v-model="contact.name" :disabled="busy" maxlength="50" placeholder="선택 입력" />
+              </label>
+              <label>휴대폰 번호
+                <el-input :model-value="contact.phone ?? ''" :disabled="busy" type="tel" maxlength="20"
+                  placeholder="010-0000-0000" @update:model-value="changePhone(contact, $event)" />
+              </label>
+            </div>
+            <div class="options">
+              <label><input type="radio" name="guardian-primary" :checked="contact.primary"
+                @change="choosePrimary(index)" /> 대표 보호자</label>
+              <label><input v-model="contact.smsEnabled" type="checkbox" :disabled="!contact.phone" /> 문자 수신</label>
+              <el-button :disabled="busy" type="danger" link :aria-label="'보호자 ' + (index + 1) + ' 삭제'"
+                @click="form.splice(index, 1)">삭제</el-button>
+            </div>
+          </fieldset>
+          <p v-if="!form.length">등록된 연락처가 없습니다.</p>
+        </div>
+        <el-button :disabled="busy" type="primary" plain data-test="add-contact" @click="addContact">
+          + 보호자 추가
+        </el-button>
+        <div v-if="single?.error && !pristine" class="error" role="alert">{{ single.error }}</div>
+        <div v-if="single?.update?.removedIds.length" class="error">
+          저장하면 보호자 연락처 {{ single.update.removedIds.length }}개가 삭제됩니다.
         </div>
         <details v-if="history.length || historyFailed">
           <summary>최근 변경 이력</summary>
@@ -157,17 +180,19 @@ async function save() {
       <template v-else>
         <div>
           <strong>현재 검색 결과 중 수정 가능한 학생 {{ roster.length }}명</strong>
-          <p>양식에는 학생 ID, 학생명, 버전만 채워집니다. 바꿀 항목만 입력하세요. 빈칸은 기존 값을 유지하며 입력하지 않은 행은 건너뜁니다.</p>
+          <p>보호자 한 명당 한 행입니다. 기존 연락처는 ‘현재 상태’를 확인하고 흰색 칸에 바꿀 값만 입력하세요. 추가할 때는 해당 학생의 ‘신규’ 행을 필요한 만큼 복사하세요.</p>
+          <p>대표와 문자 수신은 O 또는 X로 표시합니다. 대표에 O를 넣으면 기존 대표가 해제됩니다. 첫 등록 시 지정하지 않으면 첫 번째 보호자가 대표입니다.</p>
+          <p>빈칸은 유지합니다. 삭제하려면 ‘삭제’ 칸에만 O를 넣으세요. 행을 지워도 연락처는 삭제되지 않습니다.</p>
         </div>
         <div class="tools">
           <el-button :icon="Download" :disabled="busy || !roster.length" @click="download">엑셀 양식 받기</el-button>
           <el-button :icon="Upload" :disabled="busy" type="primary" plain @click="input?.click()">엑셀 파일 선택</el-button>
           <input ref="input" hidden type="file" accept=".xlsx" @change="loadFile" />
-          <small>.xlsx · 첫 시트 · 최대 2MB / {{ maxRows }}명</small>
+          <small>.xlsx · 첫 시트 · 최대 2MB / 학생 {{ maxStudents }}명</small>
         </div>
         <details>
           <summary>엑셀에서 직접 붙여넣기</summary>
-          <p>학생 ID → 학생명 → 대표 보호자명 → 대표 전화번호 → 추가 보호자명 → 추가 전화번호</p>
+          <p>신규 등록은 학생 ID → 학생명 → 보호자명·관계 → 전화번호 → 대표 → 문자 수신 순서로 붙여넣으세요. 기존 연락처 수정은 연락처 ID와 버전을 포함한 전체 행을 복사하세요.</p>
           <el-input v-model="paste" type="textarea" :rows="3" :disabled="busy" resize="vertical"
             placeholder="엑셀에서 셀을 복사하여 붙여넣으세요." @input="clearPreview" />
           <el-button :disabled="busy || !paste.trim()" @click="previewPaste">
@@ -198,13 +223,14 @@ async function save() {
               </tbody>
             </table>
           </div>
-          <div v-if="errors.length" class="error">오류 행을 수정한 뒤 다시 불러오세요. 전체가 유효할 때만 저장합니다.</div>
+          <div v-if="errors.length" class="error">오류가 있는 학생의 행을 수정한 뒤 다시 불러오세요. 전체가 유효할 때만 저장합니다.</div>
         </template>
       </template>
       <div class="notice">
-        <strong>학생 PIN은 유지됩니다.</strong> 대표·추가 번호 모두 보호자 가입 확인에 사용합니다.
+        <strong>학생 PIN은 유지됩니다.</strong> 등록한 모든 번호로 보호자 가입을 확인할 수 있습니다.
+        <div>문자 수신은 신규 등록이나 번호 변경 시 기본으로 꺼집니다. 수신을 원하면 선택해 주세요.</div>
         <div v-if="changingPhone">번호 변경 시 미사용 초대 링크는 만료됩니다. 이미 연결된 보호자 계정은 유지됩니다.</div>
-        <div v-if="updates.some(u => u.parentName !== undefined || u.parentPhone !== undefined)">대표 연락처를 바꾸면 기존 동의 링크가 만료되며, 동의 대기 중이면 저장 후 새 링크가 표시됩니다.</div>
+        <div v-if="changingPrimary">대표 연락처를 바꾸면 기존 동의 링크가 만료되며, 동의 대기 중이면 저장 후 새 링크가 표시됩니다.</div>
       </div>
       <div v-if="error" class="error" role="alert">{{ error }}</div>
     </div>
@@ -220,9 +246,17 @@ async function save() {
 <style scoped>
 .contact-dialog { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; }
 .identity { padding-bottom: 12px; border-bottom: 1px solid var(--el-border-color-lighter); }
+.identity span { display: block; color: var(--el-text-color-secondary); font-size: 13px; margin-top: 4px; }
 .identity strong { font-size: 17px; color: var(--el-text-color-primary); }
 .pair { display: grid; grid-template-columns: 2fr 3fr; gap: 14px; }
-.pair:last-child :deep(.el-form-item) { margin-bottom: 0; }
+.editor { max-height: 45vh; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+fieldset { border: 1px solid var(--el-border-color); border-radius: 8px; margin: 0; min-width: 0; padding: 8px 14px 12px; }
+legend { padding: 0 6px; font-weight: 600; }
+.pair label { font-size: 13px; }
+.options { display: flex; align-items: center; gap: 18px; margin-top: 12px; flex-wrap: wrap; }
+.options label { cursor: pointer; display: flex; gap: 4px; align-items: center; }
+.options input { accent-color: var(--el-color-primary); }
+.options .el-button { margin-left: auto; }
 .tools, .summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .tools .el-button { margin: 0; }
 .summary strong { margin-right: auto; }
@@ -236,5 +270,5 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--el-border-color-lighter); }
 th { position: sticky; top: 0; background: var(--el-fill-color-light); white-space: nowrap; }
 td strong { color: var(--el-color-primary-dark-2); }
-@media (max-width: 440px) { .pair { grid-template-columns: minmax(0, 1fr); gap: 0; } .pair:last-child :deep(.el-form-item) { margin-bottom: 10px; } }
+@media (max-width: 440px) { .pair { grid-template-columns: minmax(0, 1fr); gap: 6px; } .options { gap: 8px; } }
 </style>

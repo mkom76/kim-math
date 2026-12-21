@@ -104,7 +104,7 @@ class KakaoRoleBoundaryControllerTest {
     private MockHttpSession staff(TeacherAcademyRole role) {
         Long academyId = student.getAcademy().getId();
         em.persist(TeacherAcademy.builder().teacherId(teacher.getId()).academyId(academyId).role(role).build());
-        student.setParentPhone("010-0000-0000");
+        student.addInitialGuardian("보호자", "010-0000-0000");
         student.getAcademyClass().setOwnerTeacherId(teacher.getId());
         em.flush();
         MockHttpSession session = session("TEACHER");

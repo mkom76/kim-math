@@ -154,7 +154,7 @@ const createdAtLabel = (value?: string) => value ? new Date(value).toLocaleDateS
       <template v-else-if="!preview">
         <el-button link type="primary" style="margin-bottom: 12px" @click="resetSelection">← 후보 목록</el-button>
         <el-alert type="warning" :closable="false" style="margin-bottom: 16px">
-          대표 계정의 이름·연락처·PIN이 유지됩니다. 카카오 연결이 한 계정에만 있으면 대표 계정으로 이전하며, 서로 다른 카카오 계정은 합치지 않습니다.
+          대표 계정의 이름·연락처·PIN이 유지됩니다. 보호자 연락처는 합치며, 같은 번호의 문자 수신 설정이 다르면 미수신으로 유지합니다. 카카오 연결이 한 계정에만 있으면 대표 계정으로 이전하며, 서로 다른 카카오 계정은 합치지 않습니다.
         </el-alert>
 
         <el-table :data="selectedGroup.students" border>

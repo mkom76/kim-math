@@ -52,15 +52,18 @@ class GuardianKakaoSignupServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"5678", "4321"})
+    @ValueSource(strings = {"5678", "4321", "9999", "1111"})
     void invitationAndPhoneVerificationCreateReadOnlyLink(String last4) {
         MockHttpServletRequest http = new MockHttpServletRequest();
         http.getSession();
         String token = "invitation-token";
         GuardianInvitation invitation = GuardianInvitation.builder().id(1L).studentId(4L)
                 .tokenHash(GuardianInvitationService.hash(token)).expiresAt(LocalDateTime.now().plusDays(1)).build();
-        Student student = Student.builder().id(4L).name("학생").parentName("대표").secondaryParentName("추가").secondaryParentPhone("010-5555-4321")
-                .parentPhone("010-1234-5678").status(StudentStatus.ACTIVE).build();
+        Student student = Student.builder().id(4L).name("학생").status(StudentStatus.ACTIVE).build();
+        student.addInitialGuardian("대표", "010-1234-5678");
+        for (String tail : new String[]{"4321", "9999", "1111"}) {
+            student.getGuardianContacts().add(new GuardianContact(null, "추가", "010-5555-" + tail, false, false));
+        }
         when(kakaoAuthService.requirePendingGuardianSignup(any()))
                 .thenReturn(new KakaoAuthService.PendingGuardianSignup("subject", token));
         when(invitationRepository.findStudentIdByTokenHash(GuardianInvitationService.hash(token))).thenReturn(Optional.of(4L));
@@ -98,7 +101,8 @@ class GuardianKakaoSignupServiceTest {
         String token = "invitation-token";
         GuardianInvitation invitation = GuardianInvitation.builder().studentId(4L)
                 .expiresAt(LocalDateTime.now().plusDays(1)).build();
-        Student student = Student.builder().id(4L).parentPhone("010-1234-5678").build();
+        Student student = Student.builder().id(4L).build();
+        student.addInitialGuardian("보호자", "010-1234-5678");
         when(kakaoAuthService.requirePendingGuardianSignup(any()))
                 .thenReturn(new KakaoAuthService.PendingGuardianSignup("subject", token));
         when(invitationRepository.findStudentIdByTokenHash(GuardianInvitationService.hash(token))).thenReturn(Optional.of(4L));
@@ -118,8 +122,8 @@ class GuardianKakaoSignupServiceTest {
         String token = "new-invitation";
         GuardianInvitation invitation = GuardianInvitation.builder().id(2L).studentId(4L)
                 .expiresAt(LocalDateTime.now().plusDays(1)).build();
-        Student student = Student.builder().id(4L).parentName("보호자")
-                .parentPhone("010-1234-5678").status(StudentStatus.ACTIVE).build();
+        Student student = Student.builder().id(4L).status(StudentStatus.ACTIVE).build();
+        student.addInitialGuardian("보호자", "010-1234-5678");
         Account account = Account.builder().id(9L).build();
         OAuthIdentity identity = OAuthIdentity.builder().account(account).provider(OAuthProvider.KAKAO)
                 .providerSubject("existing-subject").build();

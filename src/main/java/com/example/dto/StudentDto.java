@@ -1,5 +1,6 @@
 package com.example.dto;
 
+import com.example.entity.GuardianContact;
 import com.example.entity.Student;
 import com.example.entity.StudentStatus;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -29,8 +30,7 @@ public class StudentDto {
     private String pin;
     private String parentName;
     private String parentPhone;
-    private String secondaryParentName;
-    private String secondaryParentPhone;
+    private List<GuardianContact> guardianContacts;
     private Long guardianContactVersion;
     private String contactPhone;
     private StudentStatus status;

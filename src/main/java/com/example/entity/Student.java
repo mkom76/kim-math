@@ -1,10 +1,14 @@
 package com.example.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
+import org.hibernate.annotations.BatchSize;
 import org.hibernate.annotations.Filter;
 import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.SqlFragmentAlias;
@@ -74,17 +78,37 @@ public class Student {
     @Column(name = "last_login_at")
     private LocalDateTime lastLoginAt;
 
-    @Column(name = "parent_name", length = 50)
-    private String parentName;
+    @ElementCollection
+    @CollectionTable(name = "student_guardian_contacts", joinColumns = @JoinColumn(name = "student_id"),
+            uniqueConstraints = {
+                    @UniqueConstraint(columnNames = {"student_id", "contact_id"}),
+                    @UniqueConstraint(columnNames = {"student_id", "phone"}),
+                    @UniqueConstraint(columnNames = {"student_id", "primary_guardian"})
+            })
+    @OrderBy("primaryGuardian DESC, id ASC")
+    @BatchSize(size = 100)
+    @JsonIgnore
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    @Builder.Default
+    private List<GuardianContact> guardianContacts = new ArrayList<>();
 
-    @Column(name = "parent_phone", length = 20)
-    private String parentPhone;
+    public void addInitialGuardian(String name, String phone) {
+        if (!guardianContacts.isEmpty()) throw new IllegalStateException("이미 보호자 연락처가 있습니다.");
+        guardianContacts.add(new GuardianContact(null, name, phone, true, false));
+    }
 
-    @Column(name = "secondary_parent_name", length = 50)
-    private String secondaryParentName;
+    @JsonIgnore
+    public String getParentName() {
+        return guardianContacts.stream().filter(GuardianContact::isPrimary).findFirst()
+                .map(GuardianContact::getName).orElse(null);
+    }
 
-    @Column(name = "secondary_parent_phone", length = 20)
-    private String secondaryParentPhone;
+    @JsonIgnore
+    public String getParentPhone() {
+        return guardianContacts.stream().filter(GuardianContact::isPrimary).findFirst()
+                .map(GuardianContact::getPhone).orElse(null);
+    }
 
     // Only contact edits advance this version. Logins and grade changes do not.
     @Column(name = "guardian_contact_version", nullable = false)
