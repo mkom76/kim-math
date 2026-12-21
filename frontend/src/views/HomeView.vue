@@ -20,7 +20,7 @@ const navigateToTests = () => {
       <div style="margin-bottom: 48px">
         <img
           :src="appIconUrl"
-          alt="킴매스"
+          alt="김수학"
           style="
             display: block;
             width: 144px;

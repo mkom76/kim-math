@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.kimmath.student',
-  appName: '킴매스 학생',
+  appName: '김수학 학생',
   webDir: 'dist',
   server: {
     // Dev builds run the Capacitor WebView at http://localhost. The API client

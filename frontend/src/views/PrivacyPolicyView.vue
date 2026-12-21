@@ -18,14 +18,14 @@ const contactLabel = computed(
       <header class="privacy-header">
         <el-button :icon="ArrowLeft" text @click="router.back()">뒤로</el-button>
         <div>
-          <p class="eyebrow">킴매스 학생</p>
+          <p class="eyebrow">김수학 학생</p>
           <h1>개인정보처리방침</h1>
           <p class="effective-date">최종 개정: 2026년 12월 5일</p>
         </div>
       </header>
 
       <p>
-        킴매스 및 서비스를 이용하는 소속 학원(이하 “운영자”)은 학생의 학습 관리와 학부모 안내에
+        김수학 및 서비스를 이용하는 소속 학원(이하 “운영자”)은 학생의 학습 관리와 학부모 안내에
         필요한 범위에서 개인정보를 처리합니다. 운영자는 관련 법령을 준수하며, 아래 목적 이외의
         용도로 개인정보를 이용하지 않습니다.
       </p>
