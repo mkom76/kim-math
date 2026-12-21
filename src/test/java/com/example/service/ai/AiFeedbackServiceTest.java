@@ -33,6 +33,18 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class AiFeedbackServiceTest {
+    @Test void homeworkPromptIncludesOnlyReliableTypeCounts() {
+        var type = new DailyFeedbackDto.TypeMistakes("합성함수", java.util.List.of("12","15"),3,1);
+        var h = DailyFeedbackDto.HomeworkSummary.builder().questionCount(4).completion(75).incorrectCount(2)
+                .analysis(new DailyFeedbackDto.HomeworkAnalysis(3,1,java.util.List.of(type),
+                        java.util.List.of(),java.util.List.of(),false)).build();
+        var data = DailyFeedbackDto.builder().todayHomework(h).build();
+        assertThat(service.buildCurrentStudentData(data,null)).contains("합성함수 / 푼 문항 3개 중 오답 2개 / 오답 번호 12, 15");
+        h.setAnalysis(new DailyFeedbackDto.HomeworkAnalysis(null,null,java.util.List.of(type),
+                java.util.List.of(),java.util.List.of("99"),true));
+        assertThat(service.buildCurrentStudentData(data,null)).doesNotContain("합성함수");
+    }
+
 
     @Mock private DailyFeedbackService dailyFeedbackService;
     @Mock private FeedbackPromptTemplateRepository promptTemplateRepository;
@@ -119,6 +131,8 @@ class AiFeedbackServiceTest {
         Lesson lesson = Lesson.builder().id(20L).build();
         DailyFeedbackDto feedback = DailyFeedbackDto.builder().todayTest(DailyFeedbackDto.TestFeedback.builder()
                 .testTitle("이번 시험").studentScore(82).classAverage(74.0).rank(2).build()).build();
+        feedback.setTodayHomework(DailyFeedbackDto.HomeworkSummary.builder()
+                .homeworkTitle("워크북").questionCount(10).completion(90).incorrectCount(1).build());
         when(studentRepository.findById(10L)).thenReturn(Optional.of(student));
         when(lessonRepository.findById(20L)).thenReturn(Optional.of(lesson));
         when(dailyFeedbackService.getDailyFeedback(10L, 20L)).thenReturn(feedback);
@@ -137,7 +151,9 @@ class AiFeedbackServiceTest {
         verify(openAiApiClient).sendMessage(system.capture(), messages.capture(), isNull());
         assertThat(system.getValue()).startsWith(expectedSystemPrompt)
                 .contains(DefaultFeedbackPrompt.SCORE_HISTORY_GUIDELINES)
-                .containsOnlyOnce("## 성적 추이 해석 원칙");
+                .containsOnlyOnce("## 성적 추이 해석 원칙")
+                .containsOnlyOnce("## 학부모용 숙제 피드백")
+                .contains("관찰된 공통점", "보완 제안", "원인은 가설로만", "문제 풀이 순서와 공식을 설명하지 않습니다");
         assertThat(messages.getValue()).singleElement().satisfies(message -> {
             assertThat(message.get("content")).contains("- 점수: 82점");
             if (expectedCount == 0) {

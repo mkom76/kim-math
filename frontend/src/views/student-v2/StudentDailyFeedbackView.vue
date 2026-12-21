@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HomeworkAnalysis from '@/components/HomeworkAnalysis.vue'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
@@ -566,7 +567,8 @@ onMounted(() => {
                 {{ feedback.todayHomework.homeworkTitle }}
               </div>
 
-              <el-descriptions
+              <HomeworkAnalysis v-if="feedback.todayHomework.analysis" :homework="feedback.todayHomework" />
+              <el-descriptions v-else
                 :column="1"
                 border
                 :size="isMobile ? 'small' : 'default'"

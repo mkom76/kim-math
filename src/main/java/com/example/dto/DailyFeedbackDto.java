@@ -13,6 +13,10 @@ import java.util.List;
 @AllArgsConstructor
 @Builder
 public class DailyFeedbackDto {
+    public record HomeworkAnalysis(Integer attempted, Integer correct, List<TypeMistakes> types,
+                                   List<String> unclassified, List<String> unmatched, boolean incomplete) {}
+    public record TypeMistakes(String type, List<String> numbers, Integer attempted, Integer correct) {}
+
     private Long lessonId;
     private LocalDate lessonDate;
     private HomeworkSummary todayHomework;
@@ -26,6 +30,7 @@ public class DailyFeedbackDto {
     @AllArgsConstructor
     @Builder
     public static class HomeworkSummary {
+        private HomeworkAnalysis analysis;
         private Long studentHomeworkId;
         private Long lessonId;
         private Long homeworkId;

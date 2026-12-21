@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HomeworkAnalysis from '@/components/HomeworkAnalysis.vue'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
@@ -445,7 +446,8 @@ onMounted(() => {
                 {{ feedback.todayHomework.homeworkTitle }}
               </div>
 
-              <el-descriptions :column="1" border :size="isMobile ? 'small' : 'default'" :style="{ fontSize: tableFontSize }">
+              <HomeworkAnalysis v-if="feedback.todayHomework.analysis" :homework="feedback.todayHomework" />
+              <el-descriptions v-else :column="1" border :size="isMobile ? 'small' : 'default'" :style="{ fontSize: tableFontSize }">
                 <el-descriptions-item label="문제 수" :label-style="{ fontSize: tableFontSize, padding: isMobile ? '8px' : '12px' }" :content-style="{ fontSize: tableFontSize, padding: isMobile ? '8px' : '12px' }">
                   {{ feedback.todayHomework.questionCount }}문제
                 </el-descriptions-item>

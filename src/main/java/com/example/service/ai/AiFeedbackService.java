@@ -216,6 +216,10 @@ public class AiFeedbackService {
                 feedbackData, student, teacherId, fewShotCount, scoreHistory);
 
         // 4. OpenAI API 호출
+        if (feedbackData.getTodayHomework() != null
+                && !systemPrompt.contains(DefaultFeedbackPrompt.HOMEWORK_GUIDELINES.strip())) {
+            systemPrompt += "\n" + DefaultFeedbackPrompt.HOMEWORK_GUIDELINES;
+        }
         String generated = openAiApiClient.sendMessage(systemPrompt, messages, request.getModel());
 
         return AiFeedbackResponse.builder()
@@ -319,6 +323,18 @@ public class AiFeedbackService {
                 }
             } else {
                 sb.append("- 미제출\n");
+            }
+            var analysis = homework.getAnalysis();
+            if (analysis != null && !analysis.incomplete() && !analysis.types().isEmpty()) {
+                sb.append("- 이번 숙제에서 확인한 오답 유형 (미풀이 제외, 오답 수 상위 최대 5개)\n");
+                analysis.types().stream().limit(5).forEach(item -> sb.append("  · ").append(item.type())
+                        .append(" / 푼 문항 ").append(item.attempted()).append("개 중 오답 ")
+                        .append(item.numbers().size()).append("개 / 오답 번호 ")
+                        .append(String.join(", ", item.numbers().stream().limit(10).toList()))
+                        .append(item.numbers().size() > 10 ? " 외" : "").append("\n"));
+                sb.append("위 유형에서 공통으로 점검할 부분과 보완 방향을 학부모에게 설명해 주세요.\n");
+            } else if (analysis != null) {
+                sb.append("확인된 오답 유형이 없습니다. 유형별 진단은 생략해 주세요.\n");
             }
             if (homework.getMemo() != null && !homework.getMemo().isEmpty()) {
                 sb.append("- 숙제 메모 (문항별 유형 정보): ").append(homework.getMemo()).append("\n");

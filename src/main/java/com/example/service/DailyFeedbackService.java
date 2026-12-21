@@ -27,6 +27,7 @@ public class DailyFeedbackService {
     private final PushNotificationService pushNotificationService;
     private final StudentClassEnrollmentService studentClassEnrollmentService;
     private final LessonHomeworkAssignmentService homeworkAssignmentService;
+    private final HomeworkFeedbackAnalysis homeworkAnalysis;
 
     public List<StudentLessonDto> getLessonFeedbacks(Long lessonId) {
         Lesson lesson = lessonRepository.findById(lessonId)
@@ -66,8 +67,11 @@ public class DailyFeedbackService {
         // A. Today's homework - 학생에게 할당된 숙제만 조회
         if (!lesson.getHomeworks().isEmpty()) {
             Optional<StudentHomework> assignedHomework = getAssignedHomework(studentId, lesson);
-            assignedHomework.ifPresent(homework ->
-                feedback.setTodayHomework(getHomeworkSummary(homework)));
+            assignedHomework.ifPresent(progress -> {
+                var summary = getHomeworkSummary(progress);
+                summary.setAnalysis(homeworkAnalysis.analyze(summary));
+                feedback.setTodayHomework(summary);
+            });
         }
 
         // Next homework - 다음 수업에서 학생에게 할당된 숙제만 조회
