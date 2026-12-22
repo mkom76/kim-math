@@ -63,7 +63,7 @@ function acknowledge() {
       </div>
       <div>
         <dt>더보기</dt>
-        <dd>시험 응시, 클리닉 신청과 Q&A를 찾아요. 홈 상단의 점 세 개 버튼으로도 열 수 있어요.</dd>
+        <dd>클리닉 신청과 Q&A를 찾아요. 홈 상단의 점 세 개 버튼으로도 열 수 있어요.</dd>
       </div>
     </dl>
     <p class="guide-note">이 안내는 설정에서 언제든 다시 볼 수 있어요.</p>

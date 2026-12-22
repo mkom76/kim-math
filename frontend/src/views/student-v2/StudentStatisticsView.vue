@@ -49,7 +49,7 @@ const pageCopy: Record<StatisticsKind, { eyebrow: string; title: string; descrip
   },
   videos: {
     eyebrow: 'VIDEO REPORT',
-    title: '영상 통계',
+    title: '영상시청현황',
     description: '수업 영상 학습 진도를 확인해요.',
   },
 }
@@ -380,7 +380,7 @@ onMounted(fetchStatistics)
     </template>
 
     <template v-else>
-      <section class="statistics-summary-grid" aria-label="영상 통계 요약">
+      <section class="statistics-summary-grid" aria-label="영상시청현황 요약">
         <div class="statistics-summary-card">
           <span>등록 영상</span><strong>{{ videoRecords.length }}<small>개</small></strong>
         </div>

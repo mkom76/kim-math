@@ -62,7 +62,7 @@ describe('student V2 navigation', () => {
       '시험 통계',
       '숙제 통계',
       '출석 통계',
-      '영상 통계',
+      '영상시청현황',
     ])
 
     const attendanceRow = rows[2]
@@ -77,11 +77,12 @@ describe('student V2 navigation', () => {
     expect(push).toHaveBeenCalledWith('/student/statistics/attendance')
   })
 
-  it('keeps exam taking, clinic and Q&A reachable from the full menu', async () => {
+  it('hides unused exam taking while keeping clinic and Q&A reachable', async () => {
     const wrapper = mount(StudentMoreView, { global: { stubs: { ElIcon: iconStub } } })
     const rows = wrapper.findAll('[aria-labelledby="more-service-title"] .more-menu-row')
-    expect(rows.slice(0, 3).map(row => row.find('strong').text())).toEqual(['시험 응시', '클리닉 신청', 'Q&A'])
-    for (const [index, path] of ['/student/exams', '/student/clinic', '/student/solution-notebook'].entries()) {
+    expect(rows.map(row => row.find('strong').text())).not.toContain('시험 응시')
+    expect(rows.slice(0, 2).map(row => row.find('strong').text())).toEqual(['클리닉 신청', 'Q&A'])
+    for (const [index, path] of ['/student/clinic', '/student/solution-notebook'].entries()) {
       await rows[index]!.trigger('click')
       expect(push).toHaveBeenLastCalledWith(path)
     }
