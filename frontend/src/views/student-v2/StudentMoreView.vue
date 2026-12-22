@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
 import type { Component } from 'vue'
-import { Bell, Calendar, DataLine, EditPen, Notebook, Setting, VideoPlay } from '@element-plus/icons-vue'
+import { Bell, Calendar, DataLine, DocumentChecked, EditPen, Notebook, Service, Setting, VideoPlay } from '@element-plus/icons-vue'
 import StudentPageHeader from '@/components/student-v2/StudentPageHeader.vue'
 
 const router = useRouter()
@@ -47,6 +47,20 @@ const statisticMenus: MoreMenuItem[] = [
 
 const serviceMenus: MoreMenuItem[] = [
   {
+    title: '시험 응시',
+    description: '응시할 시험 · 지난 시험 결과',
+    path: '/student/exams',
+    icon: DocumentChecked,
+    tone: 'blue',
+  },
+  {
+    title: '클리닉 신청',
+    description: '클리닉 일정 · 신청 내역',
+    path: '/student/clinic',
+    icon: Service,
+    tone: 'amber',
+  },
+  {
     title: 'Q&A',
     description: '문제 사진 · 수희쌤 스타일 손글씨 풀이',
     path: '/student/solution-notebook',
@@ -74,7 +88,7 @@ const serviceMenus: MoreMenuItem[] = [
   <div class="student-page more-page">
     <StudentPageHeader
       eyebrow="ALL MENU"
-      title="더보기"
+      title="전체 메뉴"
       subtitle="학습 기록과 서비스 메뉴를 모아봤어요."
     />
 

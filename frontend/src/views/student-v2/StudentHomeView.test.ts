@@ -69,9 +69,9 @@ describe('student home latest exam', () => {
     expect(latest.text()).toContain('0점')
     expect(latest.text()).not.toContain('100점')
     expect(wrapper.findAll('.dashboard-shortcut').map((link) => link.attributes('href'))).toEqual([
-      '/student/videos',
       '/student/statistics/tests',
-      '/student/solution-notebook',
+      '/student/statistics/homework',
+      '/student/videos',
     ])
   })
 

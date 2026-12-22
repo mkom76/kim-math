@@ -22,16 +22,33 @@ describe('student V2 navigation', () => {
     routeState.path = '/student/dashboard'
   })
 
-  it('places the More tab at the far right', async () => {
+  it('navigates directly to home, exam statistics and homework statistics', async () => {
     const wrapper = mount(StudentBottomNavV2, {
       global: { stubs: { ElIcon: iconStub } },
     })
 
-    expect(wrapper.findAll('.tab').map(tab => tab.text())).toEqual(['홈', '시험', '클리닉 신청', '더보기'])
-    const moreTab = wrapper.findAll('.tab')[3]
-    if (!moreTab) throw new Error('더보기 탭을 찾을 수 없습니다')
-    await moreTab.trigger('click')
-    expect(push).toHaveBeenCalledWith('/student/more')
+    expect(wrapper.findAll('.tab').map((tab) => tab.text())).toEqual(['홈', '시험통계', '숙제통계', '더보기'])
+    await wrapper.findAll('.tab')[1]!.trigger('click')
+    expect(push).toHaveBeenLastCalledWith('/student/statistics/tests')
+    await wrapper.findAll('.tab')[2]!.trigger('click')
+    expect(push).toHaveBeenLastCalledWith('/student/statistics/homework')
+    await wrapper.findAll('.tab')[3]!.trigger('click')
+    expect(push).toHaveBeenLastCalledWith('/student/more')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['/student/dashboard', '홈'],
+    ['/student/statistics/tests', '시험통계'],
+    ['/student/tests/1/result', '시험통계'],
+    ['/student/statistics/homework', '숙제통계'],
+    ['/student/more', '더보기'],
+    ['/student/clinic', '더보기'],
+  ])('marks the destination for %s', (path, label) => {
+    routeState.path = path
+    const wrapper = mount(StudentBottomNavV2, { global: { stubs: { ElIcon: iconStub } } })
+    expect(wrapper.get('[aria-current="page"]').text()).toBe(label)
+    wrapper.unmount()
   })
 
   it('shows four statistics destinations as full menu rows', async () => {
@@ -41,7 +58,7 @@ describe('student V2 navigation', () => {
 
     const statisticsSection = wrapper.find('[aria-labelledby="more-statistics-title"]')
     const rows = statisticsSection.findAll('.more-menu-row')
-    expect(rows.map(row => row.find('strong').text())).toEqual([
+    expect(rows.map((row) => row.find('strong').text())).toEqual([
       '시험 통계',
       '숙제 통계',
       '출석 통계',
@@ -58,5 +75,16 @@ describe('student V2 navigation', () => {
 
     await attendanceRow.trigger('click')
     expect(push).toHaveBeenCalledWith('/student/statistics/attendance')
+  })
+
+  it('keeps exam taking, clinic and Q&A reachable from the full menu', async () => {
+    const wrapper = mount(StudentMoreView, { global: { stubs: { ElIcon: iconStub } } })
+    const rows = wrapper.findAll('[aria-labelledby="more-service-title"] .more-menu-row')
+    expect(rows.slice(0, 3).map(row => row.find('strong').text())).toEqual(['시험 응시', '클리닉 신청', 'Q&A'])
+    for (const [index, path] of ['/student/exams', '/student/clinic', '/student/solution-notebook'].entries()) {
+      await rows[index]!.trigger('click')
+      expect(push).toHaveBeenLastCalledWith(path)
+    }
+    wrapper.unmount()
   })
 })
