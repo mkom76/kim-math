@@ -14,7 +14,8 @@ public class SmsRecipient {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "batch_id", nullable = false)
     private SmsBatch batch;
-    @Column(nullable = false) private Long studentId;
+    // Direct recipients outside the student roster have no student reference.
+    private Long studentId;
     @Column(nullable = false) private String studentName;
     @Column(length = 20) private String phone;
     @Column(length = 2000) private String text;

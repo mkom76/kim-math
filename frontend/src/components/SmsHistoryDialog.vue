@@ -82,7 +82,7 @@ onBeforeUnmount(() => { generation++ })
       <el-button :disabled="busy" @click="load">내역 새로고침</el-button>
       <el-table :data="batches" :max-height="300" stripe highlight-current-row @row-click="showDetail">
         <el-table-column label="작성 시각" min-width="160"><template #default="{ row }">{{ new Date(row.createdAt).toLocaleString('ko-KR') }}</template></el-table-column>
-        <el-table-column label="건수" width="100"><template #default="{ row }">{{ row.messageType }} {{ row.recipientCount }}건</template></el-table-column>
+        <el-table-column label="건수" width="145"><template #default="{ row }">{{ row.purpose === 'DIRECT' ? '직접 · ' : '' }}{{ row.messageType }} {{ row.recipientCount }}건</template></el-table-column>
         <el-table-column label="상태" min-width="160"><template #default="{ row }">{{ smsStatusLabel[row.status as SmsBatch['status']] }}{{ row.testMode ? ' (테스트)' : '' }}</template></el-table-column>
         <el-table-column label="상세" width="82">
           <template #default="{ row }">
@@ -94,13 +94,13 @@ onBeforeUnmount(() => { generation++ })
         <div class="sms-history-actions">
           <strong>내역 #{{ selected.id }} · {{ smsStatusLabel[selected.status] }}</strong>
           <el-button :disabled="busy" @click="refresh">{{ selected.providerMessageId && !selected.testMode ? '수신 결과 조회' : '접수 상태 확인' }}</el-button>
-          <el-button v-if="selected.status === 'DRAFT'" type="primary" :disabled="busy" @click="emit('resume', selected)">미리보기 이어서 확인</el-button>
+          <el-button v-if="selected.status === 'DRAFT' && !selected.testMode && (selected.purpose === 'DIRECT' || selected.purpose === 'GENERAL')" type="primary" :disabled="busy" @click="emit('resume', selected)">미리보기 이어서 확인</el-button>
         </div>
-        <el-alert v-if="selected.status === 'UNKNOWN' || selected.status === 'SENDING'" title="접수 여부 확인이 필요합니다. 중복 문자를 막기 위해 재발송 전에 알리고 발송 내역도 확인해 주세요." type="warning" :closable="false" />
+        <el-alert v-if="selected.status === 'UNKNOWN' || selected.status === 'SENDING'" title="접수 여부 확인이 필요합니다. 중복 문자를 막기 위해 재발송 전에 솔라피 발송 내역도 확인해 주세요." type="warning" :closable="false" />
         <el-alert v-if="selected.note" :title="selected.note" type="info" :closable="false" />
         <el-table :data="selected.recipients" :max-height="280" stripe>
-          <el-table-column prop="studentName" label="학생" width="110" />
-          <el-table-column prop="phone" label="대표번호" width="150" />
+          <el-table-column v-if="selected.purpose === 'GENERAL'" prop="studentName" label="학생" width="110" />
+          <el-table-column prop="phone" :label="selected.purpose === 'DIRECT' ? '직접 입력 번호' : '대표 보호자 번호'" width="150" />
           <el-table-column label="내용" min-width="260"><template #default="{ row }"><div class="sms-history-text">{{ row.text }}</div></template></el-table-column>
           <el-table-column prop="deliveryState" label="수신 상태" width="130" />
         </el-table>

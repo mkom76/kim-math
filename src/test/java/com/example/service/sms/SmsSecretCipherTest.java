@@ -57,7 +57,7 @@ class SmsSecretCipherTest {
 
     @Test
     void credentialStringDoesNotExposeSecretOrSender() {
-        assertThat(new SmsCredentials(1L, 11L, "r", "username", "secret-key", "01012345678").toString())
-                .doesNotContain("secret-key", "username", "01012345678");
+        assertThat(new SmsCredentials(1L, 11L, "r", "username", "secret-key", "api-secret", "01012345678").toString())
+                .doesNotContain("secret-key", "api-secret", "username", "01012345678");
     }
 }

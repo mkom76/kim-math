@@ -104,8 +104,13 @@ describe('StudentsView enrollment management', () => {
     const composer = wrapper.findComponent({ name: 'SmsComposerDialog' })
     expect(composer.props('visible')).toBe(true)
     expect(composer.props('studentIds')).toEqual([3, 4, 5])
+    expect(composer.props('direct')).toBe(false)
+    await wrapper.get('[data-test="open-direct-sms"]').trigger('click')
+    expect(composer.props('direct')).toBe(true)
+    expect(composer.props('studentIds')).toEqual([])
     const assistant = await mountView('ASSISTANT', active)
     expect(assistant.find('[data-test="open-parent-sms"]').exists()).toBe(false)
+    expect(assistant.find('[data-test="open-direct-sms"]').exists()).toBe(false)
     expect(assistant.find('[data-test="sms-row"]').exists()).toBe(false)
   })
 

@@ -22,7 +22,8 @@ public record SmsBatchDto(
                 batch.getMessageType(), batch.getSender(), batch.isTestMode(), batch.getCreatedAt(),
                 batch.getProviderMessageId(), batch.getNote(),
                 batch.getRecipients().stream().filter(r -> r.getSkipReason() == null)
-                        .map(r -> new Recipient(r.getStudentId(), r.getStudentName(), mask(r.getPhone()),
+                        .map(r -> new Recipient("DIRECT".equals(batch.getPurpose()) ? null : r.getStudentId(),
+                                r.getStudentName(), mask(r.getPhone()),
                                 r.getText(), r.getDeliveryState())).toList(),
                 batch.getRecipients().stream().filter(r -> r.getSkipReason() != null)
                         .map(r -> new Skipped(r.getStudentId(), r.getStudentName(), r.getSkipReason())).toList());

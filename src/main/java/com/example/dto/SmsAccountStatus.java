@@ -5,5 +5,4 @@ public record SmsAccountStatus(
         boolean connected,
         String userId,
         String sender,
-        boolean testMode,
         String message) {}

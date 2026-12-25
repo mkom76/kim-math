@@ -2,9 +2,8 @@ package com.example.controller;
 
 import com.example.dto.SmsAccountRequest;
 import com.example.dto.SmsAccountStatus;
-import com.example.service.sms.AligoClient;
+import com.example.service.sms.SmsClient;
 import com.example.service.sms.SmsAccountService;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -21,7 +20,7 @@ public class SmsAccountController {
     public SmsAccountStatus account() { return service.status(); }
 
     @PutMapping("/account")
-    public SmsAccountStatus connect(@Valid @RequestBody SmsAccountRequest request) {
+    public SmsAccountStatus connect(@RequestBody SmsAccountRequest request) {
         return service.connect(request);
     }
 
@@ -32,5 +31,5 @@ public class SmsAccountController {
     }
 
     @GetMapping("/balance")
-    public AligoClient.Balance balance() { return service.balance(); }
+    public SmsClient.Balance balance() { return service.balance(); }
 }

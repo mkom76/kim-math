@@ -11,7 +11,7 @@ vi.mock('@/api/sms', async importOriginal => ({
 }))
 
 it('loads only the selected history item and resumes the draft without sending', async () => {
-  const summary = { id: 1, status: 'DRAFT', testMode: true, createdAt: '2026-12-21T12:00:00', messageType: 'SMS', recipientCount: 1 } as const
+  const summary = { id: 1, status: 'DRAFT', testMode: false, createdAt: '2026-12-21T12:00:00', messageType: 'SMS', recipientCount: 1 } as const
   const draft: SmsBatch = {
     ...summary, sender: '0212345678', purpose: 'GENERAL',
     recipients: [{ studentId: 3, phone: '010-****-1234', text: '공지', studentName: '학생' }],

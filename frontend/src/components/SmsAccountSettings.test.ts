@@ -15,11 +15,11 @@ describe('SmsAccountSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(smsAPI.getAccount).mockResolvedValue({ data: {
-      available: true, connected: true, userId: 'teacher-account', sender: '0212345678', testMode: true,
-      apiKey: 'must-never-be-rendered',
+      available: true, connected: true, userId: 'teacher-account', sender: '0212345678',
+      apiKey: 'must-never-be-rendered', apiSecret: 'secret-must-never-be-rendered',
     } } as never)
-    vi.mocked(smsAPI.getBalance).mockResolvedValue({ data: { smsRemaining: 100, lmsRemaining: 32 } } as never)
-    vi.mocked(smsAPI.saveAccount).mockResolvedValue({ data: { available: true, connected: true, userId: 'teacher-account', sender: '0212345678', testMode: true } } as never)
+    vi.mocked(smsAPI.getBalance).mockResolvedValue({ data: { balance: 1500, point: 300, smsPrice: 18, lmsPrice: 45, smsRemaining: 100, lmsRemaining: 40 } } as never)
+    vi.mocked(smsAPI.saveAccount).mockResolvedValue({ data: { available: true, connected: true, userId: 'teacher-account', sender: '0212345678' } } as never)
   })
 
   function setup() {
@@ -34,21 +34,50 @@ describe('SmsAccountSettings', () => {
   it('shows own balance and keeps a stored API key out of the page and input', async () => {
     const { wrapper } = setup()
     await flushPromises()
-    expect(wrapper.text()).toContain('SMS 100건 / LMS 32건')
-    expect(wrapper.text()).toContain('테스트 모드')
+    expect(wrapper.text()).toContain('SMS 100건 / LMS 40건')
+    expect(wrapper.find('[data-test="sms-self-preview"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="sms-direct"]').text()).toBe('수신번호 직접 입력')
     expect(wrapper.html()).not.toContain('must-never-be-rendered')
-    expect(wrapper.get('input[type="password"]').element).toHaveProperty('value', '')
-    await wrapper.get('input[type="password"]').setValue('new-api-key')
+    for (const input of wrapper.findAll('input[type="password"]')) expect(input.element).toHaveProperty('value', '')
+    const inputs = wrapper.findAll('input[type="password"]')
+    expect(inputs).toHaveLength(2)
+    expect(wrapper.text()).toContain('포인트 300P')
+    await inputs[0]!.setValue('new-api-key')
+    expect(wrapper.get('[data-test="sms-account-save"]').attributes('disabled')).toBeDefined()
+    await inputs[1]!.setValue('new-api-secret')
     await wrapper.get('[data-test="sms-account-save"]').trigger('click')
     await flushPromises()
-    expect(smsAPI.saveAccount).toHaveBeenCalledExactlyOnceWith({ userId: 'teacher-account', apiKey: 'new-api-key', sender: '0212345678' })
-    expect(wrapper.get('input[type="password"]').element).toHaveProperty('value', '')
+    expect(smsAPI.saveAccount).toHaveBeenCalledExactlyOnceWith({ apiSecret: 'new-api-secret', apiKey: 'new-api-key', sender: '0212345678' })
+    for (const input of wrapper.findAll('input[type="password"]')) expect(input.element).toHaveProperty('value', '')
+  })
+
+  it.each([
+    ['솔라피 발신번호 조회 거절 (HTTP 403) senderid:read 권한을 확인해 주세요.', true],
+    ['발신번호 승인 대기 중입니다 (PENDING). 솔라피에서 ARS 인증, 명의 확인과 서류 심사 상태를 확인해 주세요.', false],
+  ] as const)('clears credentials and opens permission help only for auth failures — %s', async (issue, showPermissions) => {
+    vi.mocked(smsAPI.getAccount).mockResolvedValueOnce({ data: { available: true, connected: false } } as never)
+    vi.mocked(smsAPI.saveAccount).mockRejectedValueOnce({ response: { data: { message: issue } } })
+    const { wrapper } = setup()
+    await flushPromises()
+    const inputs = wrapper.findAll('input')
+    await inputs[0]!.setValue('my-private-key')
+    await inputs[1]!.setValue('my-private-secret')
+    await inputs[2]!.setValue('01012345678')
+    await wrapper.get('[data-test="sms-account-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain(issue)
+    expect(wrapper.get('details').element.open).toBe(showPermissions)
+    expect(wrapper.get('a[href="https://console.solapi.com/senderids"]').text()).toContain('상태 확인')
+    expect(wrapper.get('details').text()).toContain('cash:read')
+    expect(wrapper.get('details').text()).toContain('pricing:read')
+    expect(wrapper.get('details').text()).toContain('message:send-lms')
+    for (const input of wrapper.findAll('input[type="password"]')) expect(input.element).toHaveProperty('value', '')
   })
 
   it('clears form secrets immediately when academy changes and ignores an old response', async () => {
     const { wrapper, auth } = setup()
     await flushPromises()
-    await wrapper.get('input[type="password"]').setValue('unsaved-secret')
+    for (const input of wrapper.findAll('input[type="password"]')) await input.setValue('unsaved-secret')
     let resolveOld!: (value: never) => void
     vi.mocked(smsAPI.saveAccount).mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
     await wrapper.get('[data-test="sms-account-save"]').trigger('click')
@@ -57,6 +86,6 @@ describe('SmsAccountSettings', () => {
     resolveOld({ data: { available: true, connected: true, userId: 'stale-user', sender: '02', testMode: false } } as never)
     await flushPromises()
     expect(wrapper.html()).not.toContain('stale-user')
-    expect(wrapper.get('input[type="password"]').element).toHaveProperty('value', '')
+    for (const input of wrapper.findAll('input[type="password"]')) expect(input.element).toHaveProperty('value', '')
   })
 })

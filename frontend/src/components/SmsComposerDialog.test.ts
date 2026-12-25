@@ -22,19 +22,19 @@ const draft: SmsBatch = {
 describe('SmsComposerDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(smsAPI.getAccount).mockResolvedValue({ data: { available: true, connected: true, userId: 'teacher', sender: '0212345678', testMode: false } } as never)
-    vi.mocked(smsAPI.getBalance).mockResolvedValue({ data: { smsRemaining: 100, lmsRemaining: 32 } } as never)
+    vi.mocked(smsAPI.getAccount).mockResolvedValue({ data: { available: true, connected: true, userId: 'teacher', sender: '0212345678' } } as never)
+    vi.mocked(smsAPI.getBalance).mockResolvedValue({ data: { balance: 1500, point: 300, smsPrice: 18, lmsPrice: 45, smsRemaining: 100, lmsRemaining: 40 } } as never)
     vi.mocked(smsAPI.preview).mockResolvedValue({ data: draft } as never)
     vi.mocked(smsAPI.send).mockResolvedValue({ data: { ...draft, status: 'ACCEPTED', providerMessageId: 'provider-1' } } as never)
   })
 
-  async function setup() {
+  async function setup(direct = false) {
     const pinia = createPinia()
     const auth = useAuthStore(pinia)
     auth.userId = 10
     auth.activeAcademyId = 1
     const wrapper = mount(SmsComposerDialog, {
-      props: { visible: true, studentIds: [3, 4] },
+      props: { visible: true, studentIds: [3, 4], direct },
       global: { plugins: [pinia], stubs: smsTestStubs, directives: { loading: () => {} } },
     })
     await flushPromises()
@@ -49,6 +49,7 @@ describe('SmsComposerDialog', () => {
     expect(smsAPI.preview).toHaveBeenCalledExactlyOnceWith({ requestId: expect.any(String), studentIds: [3, 4], purpose: 'GENERAL', message: '학원 안내입니다.' })
     expect(smsAPI.send).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('LMS 1건')
+    expect(wrapper.text()).toContain('예상 차감액 45원')
     expect(wrapper.text()).toContain('이학생: 학부모 번호 없음')
     await wrapper.get('[data-test="sms-send"]').trigger('click')
     await flushPromises()
@@ -65,6 +66,35 @@ describe('SmsComposerDialog', () => {
     expect(requests[0]?.[0].requestId).not.toBe(requests[1]?.[0].requestId)
     expect(requests[1]?.[0].message).toBe('다음 수업 안내입니다.')
     expect(smsAPI.send).toHaveBeenCalledOnce()
+  })
+
+  it('normalizes and deduplicates manual numbers independently of student selection', async () => {
+    const manual = { ...draft, purpose: 'DIRECT', messageType: 'SMS', recipients: [
+      { studentId: null, studentName: '직접 입력', phone: '010-****-0001', text: '직접 입력 안내' },
+      { studentId: null, studentName: '직접 입력', phone: '010-****-0002', text: '직접 입력 안내' },
+    ], skipped: [] }
+    vi.mocked(smsAPI.preview).mockResolvedValue({ data: manual } as never)
+    const { wrapper } = await setup(true)
+    await wrapper.get('[data-test="sms-message"]').setValue('직접 입력 안내')
+    expect(wrapper.get('[data-test="sms-preview"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="sms-phones"]').setValue('010-123, 01012340002')
+    expect(wrapper.get('[data-test="sms-preview"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="sms-phones"]').setValue('010-1234-0001, +82 10 1234 0001, 01012340002')
+    expect(wrapper.text()).toContain('수신번호 2개 · 중복 1개 제외')
+    await wrapper.get('[data-test="sms-preview"]').trigger('click')
+    await flushPromises()
+    expect(smsAPI.preview).toHaveBeenCalledExactlyOnceWith({
+      requestId: expect.any(String), phones: ['01012340001', '01012340002'], purpose: 'DIRECT', message: '직접 입력 안내',
+    })
+    expect(wrapper.text()).toContain('예상 차감액 36원')
+    expect(smsAPI.send).not.toHaveBeenCalled()
+    await wrapper.findAll('button').find(button => button.text() === '번호·내용 수정')!.trigger('click')
+    await wrapper.get('[data-test="sms-phones"]').setValue('01012340001')
+    await wrapper.get('[data-test="sms-preview"]').trigger('click')
+    await flushPromises()
+    const requests = vi.mocked(smsAPI.preview).mock.calls
+    expect(requests[0]?.[0].requestId).not.toBe(requests[1]?.[0].requestId)
+    expect(smsAPI.send).not.toHaveBeenCalled()
   })
 
   it('shows why no primary number is eligible and prevents an empty send', async () => {

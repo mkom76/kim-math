@@ -75,6 +75,7 @@ const onlyMissing = ref(false)
 const selectedClassId = ref<number>()
 const selectedStudentIds = ref<number[]>([])
 const smsVisible = ref(false)
+const directSms = ref(false)
 const smsHistoryVisible = ref(false)
 const smsStudentIds = ref<number[]>([])
 const initialSms = ref<SmsBatch | null>(null)
@@ -167,11 +168,12 @@ function selectForSms() {
   selectedStudentIds.value = selectableRows.value.map(s => s.id)
 }
 
-function openSms(batch: SmsBatch | null = null) {
+function openSms(batch: SmsBatch | null = null, direct = false) {
   smsHistoryVisible.value = false
   initialSms.value = batch
-  smsStudentIds.value = batch
-    ? [...batch.recipients, ...batch.skipped].map(item => item.studentId)
+  directSms.value = direct || batch?.purpose === 'DIRECT'
+  smsStudentIds.value = directSms.value ? [] : batch
+    ? [...batch.recipients, ...batch.skipped].map(item => item.studentId).filter(id => id != null)
     : [...selectedStudentIds.value]
   smsVisible.value = true
 }
@@ -393,7 +395,7 @@ onMounted(() => {
     </el-card>
 
     <SmsComposerDialog v-if="canEditContacts" v-model:visible="smsVisible"
-      :student-ids="smsStudentIds" :initial-batch="initialSms" />
+      :student-ids="smsStudentIds" :initial-batch="initialSms" :direct="directSms" />
     <SmsHistoryDialog v-if="canEditContacts" v-model:visible="smsHistoryVisible" @resume="openSms" />
 
     <GuardianContactsDialog
@@ -492,6 +494,7 @@ onMounted(() => {
         </span>
         <el-button type="primary" :disabled="loading || !selectedStudentIds.length || selectedStudentIds.length > 500"
           data-test="open-parent-sms" @click="openSms()">대표번호 문자</el-button>
+        <el-button data-test="open-direct-sms" @click="openSms(null, true)">번호 직접 입력</el-button>
         <el-button data-test="sms-history" @click="smsHistoryVisible = true">문자 내역</el-button>
         <span v-if="selectableRows.length > 500" class="sms-hint">한 번에 최대 500명까지 선택할 수 있습니다.</span>
         <span v-if="selectedStudentIds.length && !readyCount" class="sms-hint">

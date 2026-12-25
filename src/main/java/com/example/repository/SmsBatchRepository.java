@@ -14,13 +14,15 @@ import java.util.Optional;
 
 public interface SmsBatchRepository extends JpaRepository<SmsBatch, Long> {
     Optional<SmsBatch> findByTeacherIdAndRequestId(Long teacherId, String requestId);
+
     @Query("""
             select new com.example.dto.SmsBatchSummary(b.id, b.createdAt,
                 case when b.status = 'SENDING' and b.sentAt < :stale then 'UNKNOWN' else b.status end,
-                b.testMode, b.messageType, count(r.id))
+                b.testMode, b.messageType, count(r.id),
+                b.purpose)
             from SmsBatch b left join b.recipients r on r.skipReason is null
             where b.teacherId = :teacherId and b.academyId = :academyId
-            group by b.id, b.createdAt, b.status, b.sentAt, b.testMode, b.messageType
+            group by b.id, b.createdAt, b.status, b.sentAt, b.testMode, b.messageType, b.purpose
             order by b.id desc
             """)
     List<SmsBatchSummary> history(Long teacherId, Long academyId, LocalDateTime stale, Pageable page);

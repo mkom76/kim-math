@@ -63,7 +63,7 @@ notebook-reference-data/
 ### Documentation and Database Migrations ###
 docs/*
 !docs/PROJECT_OVERVIEW.md
-!docs/aligo-sms.md
+!docs/solapi-sms.md
 !docs/AUTHENTICATION_AND_AUTHORIZATION.md
 !docs/privacy-retention-policy.md
 !docs/kakao-production-preparation.md

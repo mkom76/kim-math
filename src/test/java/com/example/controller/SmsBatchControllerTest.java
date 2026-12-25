@@ -4,7 +4,7 @@ import com.example.config.SmsProperties;
 import com.example.dto.SmsPreviewRequest;
 import com.example.entity.*;
 import com.example.repository.SmsBatchRepository;
-import com.example.service.sms.AligoClient;
+import com.example.service.sms.SmsClient;
 import com.example.service.sms.SmsCredentials;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,7 +24,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -39,7 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "app.sms.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "app.sms.test-mode=false",
+        "app.sms.enabled=true",
         "spring.datasource.url=jdbc:h2:mem:smsbatchtest;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1"
 })
 @AutoConfigureMockMvc
@@ -52,7 +54,7 @@ class SmsBatchControllerTest {
     @Autowired PlatformTransactionManager manager;
     @Autowired SmsBatchRepository batches;
     @Autowired SmsProperties properties;
-    @MockitoBean AligoClient aligo;
+    @MockitoBean SmsClient solapi;
     private TransactionTemplate tx;
     private Long teacherId;
     private Long otherTeacherId;
@@ -62,13 +64,18 @@ class SmsBatchControllerTest {
     private String userId;
     private String otherUserId;
 
+    private SmsClient.Balance balance(int amount) {
+        return new SmsClient.Balance(BigDecimal.valueOf(amount), BigDecimal.ZERO, BigDecimal.valueOf(18), BigDecimal.valueOf(45));
+    }
+
     @BeforeEach
     void setup() throws Exception {
         tx = new TransactionTemplate(manager);
-        properties.setTestMode(false);
-        when(aligo.remain(any())).thenReturn(new AligoClient.Balance(1000, 1000));
-        when(aligo.sendMass(any(), anyList(), anyString(), anyBoolean()))
-                .thenAnswer(invocation -> new AligoClient.SendResult("12345", ((List<?>) invocation.getArgument(1)).size(), 0));
+        properties.setEnabled(true);
+        when(solapi.verifyAccount(any())).thenAnswer(call -> "org-" + call.<SmsCredentials>getArgument(0).apiKey());
+        when(solapi.remain(any())).thenReturn(balance(1000));
+        when(solapi.sendMass(any(), anyList(), anyString()))
+                .thenAnswer(invocation -> new SmsClient.SendResult("G4V12345", ((List<?>) invocation.getArgument(1)).size(), Set.of()));
         tx.executeWithoutResult(ignored -> {
             Academy academy = Academy.builder().name("문자 테스트 학원").build();
             em.persist(academy);
@@ -83,8 +90,8 @@ class SmsBatchControllerTest {
             Student student = student(clazz, "학생1", "010-1234-5678");
             studentId = student.getId();
         });
-        userId = "aligo" + teacherId;
-        otherUserId = "aligo" + otherTeacherId;
+        userId = "solapi" + teacherId;
+        otherUserId = "solapi" + otherTeacherId;
         connect(teacherId, userId);
         connect(otherTeacherId, otherUserId);
     }
@@ -93,15 +100,16 @@ class SmsBatchControllerTest {
     void ownAccountPaysAndRepeatSendDoesNotSendTwice() throws Exception {
         JsonNode draft = preview(teacherId, List.of(studentId), "GENERAL", "학부모 안내입니다.");
         Long batchId = draft.path("id").asLong();
-        when(aligo.sendMass(any(), anyList(), anyString(), anyBoolean())).thenAnswer(invocation -> {
+        when(solapi.sendMass(any(), anyList(), anyString())).thenAnswer(invocation -> {
             SmsCredentials credentials = invocation.getArgument(0);
             assertThat(credentials.teacherId()).isEqualTo(teacherId);
-            assertThat(credentials.userId()).isEqualTo(userId);
-            assertThat(credentials.apiKey()).isEqualTo("secret-" + teacherId);
+            assertThat(credentials.userId()).isEqualTo("org-" + userId);
+            assertThat(credentials.apiKey()).isEqualTo(userId);
+            assertThat(credentials.apiSecret()).isEqualTo("secret-" + teacherId);
             // This test is deliberately non-transactional: the send marker must be committed before I/O.
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             assertThat(batches.findById(batchId).orElseThrow().getStatus()).isEqualTo("SENDING");
-            return new AligoClient.SendResult("12345", 1, 0);
+            return new SmsClient.SendResult("G4V12345", 1, Set.of());
         });
         for (int n = 0; n < 2; n++) {
             mvc.perform(post("/api/sms/batches/{id}/send", batchId).session(session(teacherId)))
@@ -111,20 +119,128 @@ class SmsBatchControllerTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].recipientCount").value(1))
                 .andExpect(jsonPath("$[0].status").value("ACCEPTED"))
                 .andExpect(jsonPath("$[0].recipients").doesNotExist());
-        verify(aligo, times(1)).sendMass(any(), anyList(), anyString(), eq(false));
+        verify(solapi, times(1)).sendMass(any(), anyList(), anyString());
     }
 
     @Test
-    void testModeUsesProviderTestFlagAndByteLimitEvenForOneRecipient() throws Exception {
-        properties.setTestMode(true);
+    void previewValidatesByteLimitWithoutProviderCalls() throws Exception {
+        clearInvocations(solapi);
         String single = "한".repeat(45);
         assertThat(preview(teacherId, List.of(studentId), "GENERAL", single).path("messageType").asText())
                 .isEqualTo("SMS");
         JsonNode draft = preview(teacherId, List.of(studentId), "GENERAL", single + "!");
         assertThat(draft.path("messageType").asText()).isEqualTo("LMS");
-        mvc.perform(post("/api/sms/batches/{id}/send", draft.path("id").asLong()).session(session(teacherId)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("TESTED"));
-        verify(aligo).sendMass(any(), anyList(), eq("LMS"), eq(true));
+        verifyNoInteractions(solapi);
+        assertThat(batches.findById(draft.path("id").asLong()).orElseThrow().getProviderMessageId()).isNull();
+    }
+
+    private JsonNode directPreview(String requestId, List<String> phones) throws Exception {
+        var request = new SmsPreviewRequest(requestId, List.of(), "DIRECT", "개별 안내", phones);
+        return json.readTree(mvc.perform(post("/api/sms/batches/preview").session(session(teacherId))
+                .contentType("application/json").content(json.writeValueAsString(request)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void directNumbersNeedNoStudentAreDeduplicatedAndRemainMaskedInHistory() throws Exception {
+        String key = UUID.randomUUID().toString();
+        var draft = directPreview(key, List.of("010-2222-3333", "+82 10 2222 3333", "01044445555"));
+        long id = draft.path("id").asLong();
+        assertThat(draft.path("purpose").asText()).isEqualTo("DIRECT");
+        assertThat(draft.path("recipients").size()).isEqualTo(2);
+        assertThat(draft.path("recipients").get(0).path("phone").asText()).isEqualTo("010-****-3333");
+        assertThat(draft.toString()).doesNotContain("01022223333", "01044445555");
+        assertThat(directPreview(key, List.of("01022223333", "01044445555")).path("id").asLong()).isEqualTo(id);
+        var changed = new SmsPreviewRequest(key, List.of(), "DIRECT", "개별 안내", List.of("01022223334"));
+        mvc.perform(post("/api/sms/batches/preview").session(session(teacherId)).contentType("application/json")
+                .content(json.writeValueAsString(changed))).andExpect(status().isConflict());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
+        mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(otherTeacherId))).andExpect(status().isForbidden());
+        for (int n = 0; n < 2; n++) {
+            mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACCEPTED"));
+        }
+        verify(solapi).sendMass(any(), eq(List.of(new SmsClient.OutgoingMessage("01022223333", "개별 안내"),
+                new SmsClient.OutgoingMessage("01044445555", "개별 안내"))), eq("SMS"));
+        mvc.perform(get("/api/sms/batches").session(session(teacherId))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].recipientCount").value(2)).andExpect(jsonPath("$[0].purpose").value("DIRECT"));
+        when(solapi.deliveries(any(), anyString())).thenReturn(List.of(new SmsClient.Delivery("01022223333", "발송 완료")));
+        mvc.perform(post("/api/sms/batches/{id}/refresh", id).session(session(teacherId)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.recipients[0].deliveryState").value("발송 완료"));
+    }
+
+    @Test
+    void directEntryNeverMixesStudentsAndPhonesAndRejectsInvalidRecipients() throws Exception {
+        String key = UUID.randomUUID().toString();
+        for (var invalid : List.of(
+                new SmsPreviewRequest(key, List.of(studentId), "DIRECT", "안내", List.of("01022223333")),
+                new SmsPreviewRequest(key, List.of(studentId), "GENERAL", "안내", List.of("01022223333")),
+                new SmsPreviewRequest(key, List.of(), "GENERAL", "안내"),
+                new SmsPreviewRequest(key, List.of(), "DIRECT", "안내", List.of()),
+                new SmsPreviewRequest(key, List.of(), "DIRECT", "안내", List.of("01022223333", "02-123-1234")),
+                new SmsPreviewRequest(key, List.of(), "DIRECT", "안내", java.util.Collections.nCopies(501, "01022223333")))) {
+            mvc.perform(post("/api/sms/batches/preview").session(session(teacherId)).contentType("application/json")
+                    .content(json.writeValueAsString(invalid))).andExpect(status().isBadRequest());
+        }
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
+    }
+
+    @Test
+    void manualEntryRechecksOptOutIncludingSecondaryContactsAndDoesNotBypassAssignments() throws Exception {
+        tx.executeWithoutResult(ignored -> em.find(Student.class, studentId).getGuardianContacts()
+                .add(new GuardianContact("second", "이름", "010-4444-9999", false, true)));
+        long id = directPreview(UUID.randomUUID().toString(), List.of("01044449999")).path("id").asLong();
+        tx.executeWithoutResult(ignored -> {
+            var contacts = em.find(Student.class, studentId).getGuardianContacts();
+            contacts.removeIf(contact -> !contact.isPrimary());
+            contacts.add(new GuardianContact("second", "이름", "010-4444-9999", false, false));
+        });
+        mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId))).andExpect(status().isConflict());
+        var request = new SmsPreviewRequest(UUID.randomUUID().toString(), List.of(), "DIRECT", "안내", List.of("+82 10 4444 9999"));
+        mvc.perform(post("/api/sms/batches/preview").session(session(teacherId)).contentType("application/json")
+                .content(json.writeValueAsString(request))).andExpect(status().isConflict());
+        mvc.perform(post("/api/sms/batches/preview").session(session(otherTeacherId)).contentType("application/json")
+                .content(json.writeValueAsString(request))).andExpect(status().isForbidden());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
+    }
+
+    @Test
+    void directRequestCannotSendToRemovedGuardian() throws Exception {
+        long linked = directPreview(UUID.randomUUID().toString(), List.of("01012345678")).path("id").asLong();
+        replacePrimary("changed", "01099998888", true);
+        mvc.perform(post("/api/sms/batches/{id}/send", linked).session(session(teacherId))).andExpect(status().isConflict());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
+    }
+
+    @Test
+    void retiredTestRequestsCannotBecomeBillable() throws Exception {
+        clearInvocations(solapi);
+        mvc.perform(post("/api/sms/batches/preview").session(session(teacherId)).contentType("application/json")
+                .content(body(List.of(studentId), "SELF_TEST", "custom"))).andExpect(status().isBadRequest());
+        for (boolean simulated : List.of(true, false)) {
+            long id = directPreview(UUID.randomUUID().toString(), List.of("01090901234")).path("id").asLong();
+            tx.executeWithoutResult(ignored -> {
+                var batch = em.find(SmsBatch.class, id);
+                if (simulated) batch.setTestMode(true);
+                else batch.setPurpose("SELF_TEST");
+            });
+            mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId))).andExpect(status().isConflict());
+        }
+        verifyNoInteractions(solapi);
+    }
+
+    @Test
+    void disabledServerBlocksExistingDraftsAndNewConnections() throws Exception {
+        long id = directPreview(UUID.randomUUID().toString(), List.of("01090901234")).path("id").asLong();
+        properties.setEnabled(false);
+        clearInvocations(solapi);
+        mvc.perform(get("/api/sms/account").session(session(teacherId)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.available").value(false));
+        mvc.perform(put("/api/sms/account").session(session(teacherId)).contentType("application/json")
+                .content("{}")).andExpect(status().isServiceUnavailable());
+        mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId)))
+                .andExpect(status().isServiceUnavailable());
+        verifyNoInteractions(solapi);
     }
 
     @Test
@@ -134,7 +250,7 @@ class SmsBatchControllerTest {
         MockHttpSession admin = session(otherTeacherId);
         admin.setAttribute("activeRole", "ACADEMY_ADMIN");
         mvc.perform(get("/api/sms/account").session(admin)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.userId").value(otherUserId));
+                .andExpect(jsonPath("$.userId").value("org-" + otherUserId));
         mvc.perform(post("/api/sms/batches/preview").session(admin).contentType("application/json")
                 .content(body(List.of(studentId), "GENERAL", "안내")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.recipients.length()").value(1));
@@ -150,17 +266,17 @@ class SmsBatchControllerTest {
         });
         long id = preview(otherTeacherId, List.of(secondStudent), "GENERAL", "두번째 선생님 안내").path("id").asLong();
         mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(otherTeacherId))).andExpect(status().isOk());
-        verify(aligo).sendMass(argThat(c -> c.teacherId().equals(otherTeacherId) && c.userId().equals(otherUserId)),
-                anyList(), anyString(), eq(false));
+        verify(solapi).sendMass(argThat(c -> c.teacherId().equals(otherTeacherId) && c.userId().equals("org-" + otherUserId)),
+                anyList(), anyString());
     }
 
     @Test
     void concurrentConfirmationsDispatchOnlyOnceWithOsiv() throws Exception {
         long id = preview(teacherId, List.of(studentId), "GENERAL", "동시 발송").path("id").asLong();
         CyclicBarrier barrier = new CyclicBarrier(2);
-        when(aligo.remain(any())).thenAnswer(ignored -> {
+        when(solapi.remain(any())).thenAnswer(ignored -> {
             barrier.await(5, TimeUnit.SECONDS);
-            return new AligoClient.Balance(1000, 1000);
+            return balance(1000);
         });
         Callable<Integer> confirm = () -> mvc.perform(post("/api/sms/batches/{id}/send", id)
                 .session(session(teacherId))).andReturn().getResponse().getStatus();
@@ -170,7 +286,7 @@ class SmsBatchControllerTest {
             assertThat(first.get(10, TimeUnit.SECONDS)).isEqualTo(200);
             assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(200);
         }
-        verify(aligo, times(1)).sendMass(any(), anyList(), anyString(), anyBoolean());
+        verify(solapi, times(1)).sendMass(any(), anyList(), anyString());
     }
 
     @Test
@@ -183,7 +299,7 @@ class SmsBatchControllerTest {
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/sms/batches").session(session(otherTeacherId)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
-        verify(aligo, never()).sendMass(any(), anyList(), anyString(), anyBoolean());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
     }
 
     @Test
@@ -228,7 +344,7 @@ class SmsBatchControllerTest {
                 .doesNotContain("01012345678", "01011112222", "01033334444", "01055556666");
         mvc.perform(post("/api/sms/batches/{id}/send", draft.path("id").asLong()).session(session(teacherId)))
                 .andExpect(status().isOk());
-        verify(aligo).sendMass(any(), eq(List.of(new AligoClient.OutgoingMessage("01012345678", "공지"))), eq("SMS"), eq(false));
+        verify(solapi).sendMass(any(), eq(List.of(new SmsClient.OutgoingMessage("01012345678", "공지"))), eq("SMS"));
     }
 
     @Test
@@ -240,7 +356,7 @@ class SmsBatchControllerTest {
             mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId)))
                     .andExpect(status().isConflict());
         }
-        verify(aligo, never()).sendMass(any(), anyList(), anyString(), anyBoolean());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
     }
 
     private void replacePrimary(String id, String phone, boolean enabled) {
@@ -261,7 +377,7 @@ class SmsBatchControllerTest {
         mvc.perform(post("/api/sms/batches/preview").session(session(teacherId)).contentType("application/json")
                 .content(body(List.of(studentId), "GENERAL", "안내"))).andExpect(status().isForbidden());
         mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId))).andExpect(status().isForbidden());
-        verify(aligo, never()).sendMass(any(), anyList(), anyString(), anyBoolean());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
     }
 
     @Test
@@ -271,41 +387,50 @@ class SmsBatchControllerTest {
                 .setParameter("teacher", teacherId).executeUpdate());
         mvc.perform(get("/api/sms/account").session(session(teacherId))).andExpect(status().isForbidden());
         mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId))).andExpect(status().isForbidden());
-        verify(aligo, never()).sendMass(any(), anyList(), anyString(), anyBoolean());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
+    }
+
+    @Test
+    void balanceUsesAccountPricesAndPoints() throws Exception {
+        when(solapi.remain(any())).thenReturn(new SmsClient.Balance(BigDecimal.ZERO, BigDecimal.valueOf(300),
+                new BigDecimal("17.5"), BigDecimal.valueOf(45)));
+        mvc.perform(get("/api/sms/balance").session(session(teacherId))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.smsRemaining").value(17)).andExpect(jsonPath("$.lmsRemaining").value(6))
+                .andExpect(jsonPath("$.point").value(300)).andExpect(jsonPath("$.smsPrice").value(17.5));
     }
 
     @Test
     void lowBalanceDoesNotDispatchOrChangeDraft() throws Exception {
         long id = preview(teacherId, List.of(studentId), "GENERAL", "안내").path("id").asLong();
-        when(aligo.remain(any())).thenReturn(new AligoClient.Balance(0, 0));
+        when(solapi.remain(any())).thenReturn(balance(0));
         mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId))).andExpect(status().isConflict());
         assertThat(batches.findById(id).orElseThrow().getStatus()).isEqualTo("DRAFT");
-        verify(aligo, never()).sendMass(any(), anyList(), anyString(), anyBoolean());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
     }
 
     @Test
     void timeoutIsUnknownAndNeverAutomaticallyResent() throws Exception {
         long id = preview(teacherId, List.of(studentId), "GENERAL", "안내").path("id").asLong();
-        when(aligo.sendMass(any(), anyList(), anyString(), anyBoolean())).thenThrow(new IllegalStateException("transport failure"));
+        when(solapi.sendMass(any(), anyList(), anyString())).thenThrow(new IllegalStateException("transport failure"));
         for (int n = 0; n < 2; n++) {
             mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId)))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UNKNOWN"));
         }
-        verify(aligo, times(1)).sendMass(any(), anyList(), anyString(), anyBoolean());
+        verify(solapi, times(1)).sendMass(any(), anyList(), anyString());
     }
 
     @Test
     void partialResponseStaysPartialAndRefreshShowsPerPhoneResult() throws Exception {
         Long another = tx.execute(ignored -> student(em.find(AcademyClass.class, classId), "다른 번호", "01099998888").getId());
         long id = preview(teacherId, List.of(studentId, another), "GENERAL", "안내").path("id").asLong();
-        when(aligo.sendMass(any(), anyList(), anyString(), anyBoolean())).thenReturn(new AligoClient.SendResult("12345", 1, 1));
+        when(solapi.sendMass(any(), anyList(), anyString())).thenReturn(new SmsClient.SendResult("G4V12345", 1, Set.of("01099998888")));
         mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PARTIAL"));
-        when(aligo.deliveries(any(), eq("12345"))).thenReturn(List.of(
-                new AligoClient.Delivery("01012345678", "발송완료"), new AligoClient.Delivery("01099998888", "가입자없음")));
+        when(solapi.deliveries(any(), eq("G4V12345"))).thenReturn(List.of(
+                new SmsClient.Delivery("01012345678", "발송완료")));
         mvc.perform(post("/api/sms/batches/{id}/refresh", id).session(session(teacherId)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.recipients[0].deliveryState").value("발송완료"))
-                .andExpect(jsonPath("$.recipients[1].deliveryState").value("가입자없음"));
+                .andExpect(jsonPath("$.recipients[1].deliveryState").value("접수 실패"));
     }
 
     @Test
@@ -315,7 +440,7 @@ class SmsBatchControllerTest {
         mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId))).andExpect(status().isBadRequest());
         mvc.perform(post("/api/sms/batches/preview").session(session(teacherId)).contentType("application/json")
                 .content(body(List.of(studentId), "CONSENT", "안내"))).andExpect(status().isBadRequest());
-        verify(aligo, never()).sendMass(any(), anyList(), anyString(), anyBoolean());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
     }
 
     @Test
@@ -325,18 +450,15 @@ class SmsBatchControllerTest {
         mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId))).andExpect(status().isConflict());
         mvc.perform(delete("/api/sms/account").session(session(teacherId))).andExpect(status().isNoContent());
         mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId))).andExpect(status().isConflict());
-        verify(aligo, never()).sendMass(any(), anyList(), anyString(), anyBoolean());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
     }
 
     @Test
-    void changedPhoneAndModeRequireNewPreview() throws Exception {
+    void changedPhoneRequiresNewPreview() throws Exception {
         long id = preview(teacherId, List.of(studentId), "GENERAL", "안내").path("id").asLong();
-        properties.setTestMode(true);
-        mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId))).andExpect(status().isConflict());
-        properties.setTestMode(false);
         replacePrimary("primary", "01022223333", true);
         mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId))).andExpect(status().isConflict());
-        verify(aligo, never()).sendMass(any(), anyList(), anyString(), anyBoolean());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
     }
 
     @Test
@@ -383,8 +505,9 @@ class SmsBatchControllerTest {
 
     private void connect(Long teacher, String user) throws Exception {
         mvc.perform(put("/api/sms/account").session(session(teacher)).contentType("application/json")
-                .content(json.writeValueAsString(java.util.Map.of("userId", user, "apiKey", "secret-" + teacher, "sender", "0212345678"))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.apiKey").doesNotExist());
+                .content(json.writeValueAsString(java.util.Map.of("apiKey", user, "apiSecret", "secret-" + teacher, "sender", "0212345678"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.apiKey").doesNotExist())
+                .andExpect(jsonPath("$.apiSecret").doesNotExist());
     }
 
     private MockHttpSession session(Long teacher) {

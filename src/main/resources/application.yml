@@ -71,7 +71,7 @@ youtube:
 app:
   sms:
     encryption-key: ${SMS_ENCRYPTION_KEY:}
-    test-mode: ${SMS_TEST_MODE:true}
+    enabled: ${SMS_ENABLED:false}
   privacy:
     guardian:
       operator-teacher-ids: ${GUARDIAN_PRIVACY_OPERATOR_TEACHER_IDS:}

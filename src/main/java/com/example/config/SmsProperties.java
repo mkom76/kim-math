@@ -11,5 +11,5 @@ import org.springframework.stereotype.Component;
 @Setter
 public class SmsProperties {
     private String encryptionKey = "";
-    private boolean testMode = true;
+    private boolean enabled;
 }
