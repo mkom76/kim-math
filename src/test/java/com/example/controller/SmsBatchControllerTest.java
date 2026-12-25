@@ -257,6 +257,25 @@ class SmsBatchControllerTest {
     }
 
     @Test
+    void anotherKeyFromSameOrganizationCannotReplaceSecondTeachersConnectionOrSendFirstDraft() throws Exception {
+        long id = directPreview(UUID.randomUUID().toString(), List.of("01055556666")).path("id").asLong();
+        doReturn("org-" + userId).when(solapi).verifyAccount(argThat(c -> "replacement".equals(c.apiKey())));
+        mvc.perform(put("/api/sms/account").session(session(otherTeacherId)).contentType("application/json")
+                .content(json.writeValueAsString(java.util.Map.of(
+                        "apiKey", "replacement", "apiSecret", "secret", "sender", "0212345678"))))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/sms/account").session(session(otherTeacherId)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.userId").value("org-" + otherUserId));
+        mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(otherTeacherId)))
+                .andExpect(status().isForbidden());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
+        mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACCEPTED"));
+        verify(solapi).sendMass(argThat(c -> c.teacherId().equals(teacherId) && c.userId().equals("org-" + userId)),
+                anyList(), eq("SMS"));
+    }
+
+    @Test
     void secondTeacherUsesOwnAccountEvenWhenSameAcademy() throws Exception {
         Long secondStudent = tx.execute(ignored -> {
             AcademyClass clazz = AcademyClass.builder().name("두번째 반")

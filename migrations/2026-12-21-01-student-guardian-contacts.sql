@@ -31,13 +31,21 @@ SELECT id, CONCAT('legacy-', id, '-2'), secondary_parent_name, NULLIF(TRIM(secon
 FROM students
 WHERE NULLIF(TRIM(secondary_parent_name), '') IS NOT NULL OR NULLIF(TRIM(secondary_parent_phone), '') IS NOT NULL;
 
--- Clear the retired columns only for slots that were copied. Keep the columns for rollback.
+-- Compare the exact copied values across different MySQL collations before clearing the old slots.
 UPDATE students SET parent_name = NULL, parent_phone = NULL
-WHERE EXISTS (SELECT 1 FROM student_guardian_contacts c WHERE c.student_id = students.id
-              AND c.contact_id = CONCAT('legacy-', students.id, '-1'));
+WHERE id > 0 AND EXISTS (
+    SELECT 1 FROM student_guardian_contacts c WHERE c.student_id = students.id
+      AND CAST(c.contact_id AS BINARY(36)) = CAST(CONCAT('legacy-', students.id, '-1') AS BINARY(36))
+      AND CAST(COALESCE(c.guardian_name, '') AS BINARY(200)) = CAST(COALESCE(students.parent_name, '') AS BINARY(200))
+      AND CAST(COALESCE(c.phone, '') AS BINARY(80)) = CAST(COALESCE(TRIM(students.parent_phone), '') AS BINARY(80))
+);
 UPDATE students SET secondary_parent_name = NULL, secondary_parent_phone = NULL
-WHERE EXISTS (SELECT 1 FROM student_guardian_contacts c WHERE c.student_id = students.id
-              AND c.contact_id = CONCAT('legacy-', students.id, '-2'));
+WHERE id > 0 AND EXISTS (
+    SELECT 1 FROM student_guardian_contacts c WHERE c.student_id = students.id
+      AND CAST(c.contact_id AS BINARY(36)) = CAST(CONCAT('legacy-', students.id, '-2') AS BINARY(36))
+      AND CAST(COALESCE(c.guardian_name, '') AS BINARY(200)) = CAST(COALESCE(students.secondary_parent_name, '') AS BINARY(200))
+      AND CAST(COALESCE(c.phone, '') AS BINARY(80)) = CAST(COALESCE(TRIM(students.secondary_parent_phone), '') AS BINARY(80))
+);
 
 COMMIT;
 
