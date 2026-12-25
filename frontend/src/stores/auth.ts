@@ -22,6 +22,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAdmin = computed(() => activeRole.value === 'ACADEMY_ADMIN')
   const isAssistant = computed(() => activeRole.value === 'ASSISTANT')
+  const canUseSms = computed(() => role.value === 'TEACHER' &&
+    (activeRole.value === 'TEACHER' || isAdmin.value || isAssistant.value))
   const activeAcademy = computed(() =>
     memberships.value.find(m => m.academyId === activeAcademyId.value)
   )
@@ -109,7 +111,7 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     userId, name, role, memberships, activeAcademyId, activeRole, studentUiDefaultMode,
     studentClasses, activeStudentClassId, studentClassReadOnly, studentConsentRequired, guardianPrivacyOperator,
-    isAdmin, isAssistant, activeAcademy, activeStudentClass,
+    isAdmin, isAssistant, canUseSms, activeAcademy, activeStudentClass,
     loadCurrentUser, ensureActiveAcademy, switchAcademy, switchStudentClass, logout, clearLocalSession
   }
 })

@@ -143,6 +143,12 @@ const filteredData = computed(() => canEditContacts.value && onlyMissing.value ?
 const contactRows = computed(() => filteredData.value.filter(s => s.guardianContactVersion != null))
 
 function canSelectForSms(student: Student): student is Student & { id: number } {
+  if (authStore.isAssistant) {
+    // Assistants only see their active enrollments. Contact details stay on the server.
+    return authStore.canUseSms && student.id != null && student.academyId === authStore.activeAcademyId &&
+      student.status === 'ACTIVE' && !student.withdrawnAt && !!student.enrollments?.some(e =>
+        e.status === 'ACTIVE' && (selectedClassId.value == null || e.classId === selectedClassId.value))
+  }
   return student.id != null && student.guardianContactVersion != null && !!canInviteGuardian(student) &&
     (authStore.isAdmin || selectedClassId.value == null ||
       !!student.enrollments?.some(e => e.classId === selectedClassId.value && e.canInviteGuardian))
@@ -169,6 +175,7 @@ function selectForSms() {
 }
 
 function openSms(batch: SmsBatch | null = null, direct = false) {
+  if (authStore.isAssistant && (direct || batch?.purpose === 'DIRECT')) return
   smsHistoryVisible.value = false
   initialSms.value = batch
   directSms.value = direct || batch?.purpose === 'DIRECT'
@@ -394,9 +401,9 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <SmsComposerDialog v-if="canEditContacts" v-model:visible="smsVisible"
+    <SmsComposerDialog v-if="authStore.canUseSms" v-model:visible="smsVisible"
       :student-ids="smsStudentIds" :initial-batch="initialSms" :direct="directSms" />
-    <SmsHistoryDialog v-if="canEditContacts" v-model:visible="smsHistoryVisible" @resume="openSms" />
+    <SmsHistoryDialog v-if="authStore.canUseSms" v-model:visible="smsHistoryVisible" @resume="openSms" />
 
     <GuardianContactsDialog
       v-if="contactDialogOpen && canEditContacts"
@@ -481,7 +488,7 @@ onMounted(() => {
           >카카오 해제 대기</el-button>
         </el-col>
       </el-row>
-      <div v-if="canEditContacts" class="sms-toolbar">
+      <div v-if="authStore.canUseSms" class="sms-toolbar">
         <el-select v-model="selectedClassId" clearable placeholder="전체 반" aria-label="수강 중인 반"
           data-test="student-class-filter" style="width: 160px">
           <el-option v-for="cls in bulkCandidateClasses" :key="cls.id" :label="cls.name" :value="cls.id" />
@@ -490,14 +497,15 @@ onMounted(() => {
           @click="selectForSms">조회 결과 전체 선택 ({{ selectableRows.length }}명)</el-button>
         <el-button v-if="selectedStudentIds.length" link @click="selectedStudentIds = []">선택 해제</el-button>
         <span class="sms-count" aria-live="polite">
-          {{ selectedStudentIds.length }}명 선택 · 수신 가능한 대표번호 {{ readyCount }}개
+          {{ selectedStudentIds.length }}명 선택<template v-if="canEditContacts"> · 수신 가능한 대표번호 {{ readyCount }}개</template>
+          <template v-else> · 수신 가능 건수는 미리보기에서 확인하세요.</template>
         </span>
         <el-button type="primary" :disabled="loading || !selectedStudentIds.length || selectedStudentIds.length > 500"
           data-test="open-parent-sms" @click="openSms()">대표번호 문자</el-button>
-        <el-button data-test="open-direct-sms" @click="openSms(null, true)">번호 직접 입력</el-button>
+        <el-button v-if="!authStore.isAssistant" data-test="open-direct-sms" @click="openSms(null, true)">번호 직접 입력</el-button>
         <el-button data-test="sms-history" @click="smsHistoryVisible = true">문자 내역</el-button>
         <span v-if="selectableRows.length > 500" class="sms-hint">한 번에 최대 500명까지 선택할 수 있습니다.</span>
-        <span v-if="selectedStudentIds.length && !readyCount" class="sms-hint">
+        <span v-if="canEditContacts && selectedStudentIds.length && !readyCount" class="sms-hint">
           보호자 연락처에서 대표 보호자의 문자 수신을 켜 주세요.
         </span>
       </div>
@@ -511,7 +519,7 @@ onMounted(() => {
         style="width: 100%"
         stripe
       >
-        <el-table-column v-if="canEditContacts" label="선택" width="58" align="center">
+        <el-table-column v-if="authStore.canUseSms" label="선택" width="58" align="center">
           <template #default="{ row }">
             <el-checkbox v-if="canSelectForSms(row)" :model-value="selectedStudentIds.includes(row.id)"
               :aria-label="row.name + ' 보호자 문자 선택'" :disabled="selectedStudentIds.length >= 500 && !selectedStudentIds.includes(row.id)"

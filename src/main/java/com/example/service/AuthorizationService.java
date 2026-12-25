@@ -22,6 +22,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
@@ -228,14 +230,44 @@ public class AuthorizationService {
                         ctx.teacherId(), ctx.academyId(), ctx.role());
     }
 
+    // Personal SMS credentials do not grant access to the guardian address book or invitations.
+    public boolean hasSmsRole() {
+        var ctx = TenantContext.current();
+        if (ctx == null || ctx.teacherId() == null || ctx.academyId() == null) return false;
+        return ctx.role() == TeacherAcademyRole.ASSISTANT
+                ? teacherAcademyRepository.existsByTeacherIdAndAcademyIdAndRole(
+                        ctx.teacherId(), ctx.academyId(), TeacherAcademyRole.ASSISTANT)
+                : hasGuardianManagementRole();
+    }
+
+    public void assertCanSendSms(List<Student> students) {
+        var ctx = TenantContext.current();
+        if (ctx == null || ctx.role() != TeacherAcademyRole.ASSISTANT) {
+            assertCanContactGuardians(students);
+            return;
+        }
+        if (!hasSmsRole()) throw new ForbiddenException("문자 발송 권한이 없습니다");
+        Set<Long> assigned = classAssistantRepository.findByTeacherId(ctx.teacherId()).stream()
+                .map(a -> a.getClassId()).collect(Collectors.toSet());
+        assertActiveStudents(students, ctx, clazz -> clazz != null && !clazz.isEnded()
+                && clazz.getAcademy() != null && ctx.academyId().equals(clazz.getAcademy().getId())
+                && assigned.contains(clazz.getId()));
+    }
+
     public void assertCanInviteGuardian(Student student) {
         assertCanContactGuardians(List.of(student));
     }
 
-    // Completed enrollments and assistant assignments give no right to contact guardians.
+    // Contact management and invitations still require the owner or administrator role.
     public void assertCanContactGuardians(List<Student> students) {
         var ctx = TenantContext.current();
-        if (!hasGuardianManagementRole() || students.stream().anyMatch(student -> student.getAcademy() == null
+        if (!hasGuardianManagementRole()) throw new ForbiddenException("보호자에게 연락할 권한이 없습니다");
+        assertActiveStudents(students, ctx, clazz -> isCurrentOwner(clazz, ctx));
+    }
+
+    private void assertActiveStudents(List<Student> students, TenantContext.Context ctx,
+                                      Predicate<AcademyClass> canContact) {
+        if (students.stream().anyMatch(student -> student.getAcademy() == null
                 || !student.getAcademy().getId().equals(ctx.academyId()))) {
             throw new ForbiddenException("보호자에게 연락할 권한이 없습니다");
         }
@@ -246,10 +278,10 @@ public class AuthorizationService {
         for (Student student : students) {
             var enrollments = byStudent.getOrDefault(student.getId(), List.of());
             boolean assigned = enrollments.isEmpty()
-                    ? isCurrentOwner(student.getAcademyClass(), ctx)
+                    ? canContact.test(student.getAcademyClass())
                     : enrollments.stream().anyMatch(enrollment ->
                             enrollment.getStatus() == StudentClassEnrollmentStatus.ACTIVE
-                                    && isCurrentOwner(enrollment.getAcademyClass(), ctx));
+                                    && canContact.test(enrollment.getAcademyClass()));
             if (!assigned) throw new ForbiddenException("현재 담당하는 반의 학생에게만 보호자 연락이 가능합니다");
         }
     }

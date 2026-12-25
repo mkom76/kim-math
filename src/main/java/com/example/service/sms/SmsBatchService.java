@@ -54,6 +54,7 @@ public class SmsBatchService {
     }
 
     public SmsBatchDto preview(SmsPreviewRequest request) {
+        checkPurpose(request.purpose());
         if (DIRECT.equals(request.purpose()) && request.studentIds().isEmpty() && !request.phones().isEmpty()) {
             List<String> phones = request.phones().stream().map(SmsBatchService::directPhone).distinct().toList();
             return prepare(new SmsPreviewRequest(request.requestId(), List.of(), DIRECT, request.message(), phones));
@@ -207,8 +208,15 @@ public class SmsBatchService {
         return new Outbound(current, messages, batch.getMessageType());
     }
 
+    private void checkPurpose(String purpose) {
+        if (DIRECT.equals(purpose) && !authorization.hasGuardianManagementRole()) {
+            throw new ForbiddenException("조교는 배정된 반의 대표 보호자에게만 문자를 보낼 수 있습니다.");
+        }
+    }
+
     // A preview saved by a previous build must never turn into a billable request.
-    private static void requireSendable(boolean testMode, String purpose) {
+    private void requireSendable(boolean testMode, String purpose) {
+        checkPurpose(purpose);
         if (testMode || !("GENERAL".equals(purpose) || DIRECT.equals(purpose))) {
             throw conflict("이전 버전의 미리보기로는 발송할 수 없습니다. 새로 미리보기 해주세요.");
         }
@@ -374,12 +382,12 @@ public class SmsBatchService {
         List<Long> unique = ids.stream().distinct().sorted().toList();
         List<Student> locked = students.findAllLockedById(unique);
         if (locked.size() != unique.size()) throw new ForbiddenException("학생에 접근할 수 없습니다.");
-        authorization.assertCanContactGuardians(locked);
+        authorization.assertCanSendSms(locked);
         return locked;
     }
 
     private TenantContext.Context teacher() {
-        if (!authorization.hasGuardianManagementRole()) throw new ForbiddenException("선생님 권한이 필요합니다.");
+        if (!authorization.hasSmsRole()) throw new ForbiddenException("문자 발송 권한이 필요합니다.");
         return TenantContext.current();
     }
 

@@ -109,7 +109,7 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <SmsAccountSettings v-if="authStore.role === 'TEACHER' && (authStore.isAdmin || authStore.activeRole === 'TEACHER')" />
+    <SmsAccountSettings v-if="authStore.canUseSms" />
 
     <!-- AI Feedback Prompt Settings -->
     <el-card

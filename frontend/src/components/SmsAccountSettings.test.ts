@@ -74,6 +74,17 @@ describe('SmsAccountSettings', () => {
     for (const input of wrapper.findAll('input[type="password"]')) expect(input.element).toHaveProperty('value', '')
   })
 
+  it('allows assistant credentials without exposing direct recipient entry', async () => {
+    const { wrapper, auth } = setup()
+    auth.activeRole = 'ASSISTANT'
+    await flushPromises()
+    expect(wrapper.text()).toContain('배정된 반의 대표 보호자')
+    expect(wrapper.find('[data-test="sms-direct"]').exists()).toBe(false)
+    expect(wrapper.findAll('input[type="password"]')).toHaveLength(2)
+    expect(wrapper.find('[data-test="sms-account-save"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('포인트 300P')
+  })
+
   it('clears form secrets immediately when academy changes and ignores an old response', async () => {
     const { wrapper, auth } = setup()
     await flushPromises()

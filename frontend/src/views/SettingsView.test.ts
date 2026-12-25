@@ -21,11 +21,11 @@ vi.mock('@/api/client', () => ({
 
 const slotStub = { template: '<div><slot name="header"/><slot/></div>' }
 
-function mountAs(role: 'STUDENT' | 'TEACHER' | 'GUARDIAN', operator = false) {
+function mountAs(role: 'STUDENT' | 'TEACHER' | 'GUARDIAN', operator = false, staffRole: 'TEACHER' | 'ACADEMY_ADMIN' | 'ASSISTANT' = 'TEACHER') {
   const pinia = createPinia()
   const authStore = useAuthStore(pinia)
   authStore.role = role
-  if (role === 'TEACHER') authStore.activeRole = 'TEACHER'
+  if (role === 'TEACHER') authStore.activeRole = staffRole
   authStore.guardianPrivacyOperator = operator
 
   return mount(SettingsView, {
@@ -56,8 +56,10 @@ function mountAs(role: 'STUDENT' | 'TEACHER' | 'GUARDIAN', operator = false) {
 describe('SettingsView', () => {
   beforeEach(() => push.mockClear())
 
-  it('shows the personal SMS connection only in teacher settings', () => {
-    expect(mountAs('TEACHER').findComponent({ name: 'SmsAccountSettings' }).exists()).toBe(true)
+  it('shows a personal SMS connection for staff including assistants', () => {
+    for (const role of ['TEACHER', 'ACADEMY_ADMIN', 'ASSISTANT'] as const) {
+      expect(mountAs('TEACHER', false, role).findComponent({ name: 'SmsAccountSettings' }).exists()).toBe(true)
+    }
     expect(mountAs('STUDENT').findComponent({ name: 'SmsAccountSettings' }).exists()).toBe(false)
     expect(mountAs('GUARDIAN').findComponent({ name: 'SmsAccountSettings' }).exists()).toBe(false)
   })

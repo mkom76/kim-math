@@ -63,7 +63,7 @@ async function refresh() {
 }
 
 watch(() => props.visible, visible => { if (visible) void load() }, { immediate: true })
-watch(() => [auth.userId, auth.activeAcademyId], () => {
+watch(() => [auth.userId, auth.activeAcademyId, auth.activeRole], () => {
   generation++
   batches.value = []
   selected.value = null
@@ -94,7 +94,7 @@ onBeforeUnmount(() => { generation++ })
         <div class="sms-history-actions">
           <strong>내역 #{{ selected.id }} · {{ smsStatusLabel[selected.status] }}</strong>
           <el-button :disabled="busy" @click="refresh">{{ selected.providerMessageId && !selected.testMode ? '수신 결과 조회' : '접수 상태 확인' }}</el-button>
-          <el-button v-if="selected.status === 'DRAFT' && !selected.testMode && (selected.purpose === 'DIRECT' || selected.purpose === 'GENERAL')" type="primary" :disabled="busy" @click="emit('resume', selected)">미리보기 이어서 확인</el-button>
+          <el-button v-if="selected.status === 'DRAFT' && !selected.testMode && (selected.purpose === 'GENERAL' || (selected.purpose === 'DIRECT' && !auth.isAssistant))" type="primary" :disabled="busy" @click="emit('resume', selected)">미리보기 이어서 확인</el-button>
         </div>
         <el-alert v-if="selected.status === 'UNKNOWN' || selected.status === 'SENDING'" title="접수 여부 확인이 필요합니다. 중복 문자를 막기 위해 재발송 전에 솔라피 발송 내역도 확인해 주세요." type="warning" :closable="false" />
         <el-alert v-if="selected.note" :title="selected.note" type="info" :closable="false" />

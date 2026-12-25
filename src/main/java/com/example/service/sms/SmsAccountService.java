@@ -46,7 +46,7 @@ public class SmsAccountService {
         // Multiple keys can belong to one organization. Bind the verified billing ID, never a form value.
         String userId = client.verifyAccount(new SmsCredentials(null, teacherId, null, null, apiKey, secret, sender));
         if (repository.existsByUserIdIgnoreCaseAndTeacherIdNot(userId, teacherId)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "다른 선생님이 연결한 솔라피 계정입니다.");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "다른 사용자가 이미 연결한 솔라피 계정입니다. 본인 전용 솔라피 계정을 연결해 주세요.");
         }
         TeacherSmsAccount account = repository.findLockedByTeacherId(teacherId).orElseGet(TeacherSmsAccount::new);
         account.setTeacherId(teacherId);
@@ -116,9 +116,10 @@ public class SmsAccountService {
 
     private Long teacherId() {
         TenantContext.Context context = TenantContext.current();
-        if (context == null || context.teacherId() == null
-                || (context.role() != TeacherAcademyRole.TEACHER && context.role() != TeacherAcademyRole.ACADEMY_ADMIN)) {
-            throw new ForbiddenException("선생님 인증이 필요합니다.");
+        if (context == null || context.teacherId() == null || context.academyId() == null
+                || (context.role() != TeacherAcademyRole.TEACHER && context.role() != TeacherAcademyRole.ACADEMY_ADMIN
+                    && context.role() != TeacherAcademyRole.ASSISTANT)) {
+            throw new ForbiddenException("선생님 또는 조교 인증이 필요합니다.");
         }
         return context.teacherId();
     }

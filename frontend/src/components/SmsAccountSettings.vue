@@ -94,7 +94,7 @@ async function disconnect() {
   }
 }
 
-watch(() => [auth.userId, auth.activeAcademyId], load, { immediate: true })
+watch(() => [auth.userId, auth.activeAcademyId, auth.activeRole], load, { immediate: true })
 onBeforeUnmount(() => { generation++ })
 </script>
 
@@ -102,6 +102,7 @@ onBeforeUnmount(() => { generation++ })
   <el-card shadow="never" style="margin-bottom: 24px" data-test="sms-account-settings" v-loading="busy">
     <template #header><strong>내 문자 계정 연결</strong></template>
     <p class="sms-description">API Key를 발급한 솔라피 조직에 본인 명의의 발신번호를 등록해 주세요. 연결할 때는 계정과 발신번호만 확인하며 문자는 발송되지 않습니다.</p>
+    <p v-if="auth.isAssistant" class="sms-description">조교 본인의 솔라피 계정을 연결하세요. 배정된 반의 대표 보호자에게만 보낼 수 있으며, 요금은 본인 계정에서 차감됩니다.</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <el-alert v-if="account?.message" :title="account.message" type="info" :closable="false" />
     <template v-if="account">
@@ -128,7 +129,7 @@ onBeforeUnmount(() => { generation++ })
         <div>단문 {{ balance.smsPrice }}원 · 장문 {{ balance.lmsPrice }}원</div>
         <div class="sms-description">잔액과 포인트 기준으로 SMS {{ balance.smsRemaining.toLocaleString() }}건 / LMS {{ balance.lmsRemaining.toLocaleString() }}건을 보낼 수 있습니다. 하루 발송 한도는 별도입니다.</div>
       </div>
-      <div v-if="account.connected && account.available" class="sms-actions sms-direct">
+      <div v-if="account.connected && account.available && !auth.isAssistant" class="sms-actions sms-direct">
         <el-button :disabled="busy" data-test="sms-direct" @click="directVisible = true">수신번호 직접 입력</el-button>
         <SmsComposerDialog v-if="directVisible" v-model:visible="directVisible" direct :student-ids="[]" @sent="loadBalance()" />
       </div>

@@ -174,7 +174,7 @@ function newMessage() {
 
 watch(() => props.visible, visible => { if (visible) void load() }, { immediate: true })
 watch([message, phoneInput], () => { if (!draft.value && !busy.value) requestId = '' })
-watch(() => [auth.userId, auth.activeAcademyId], () => {
+watch(() => [auth.userId, auth.activeAcademyId, auth.activeRole], () => {
   reset()
   inputKey = ''
   emit('update:visible', false)
