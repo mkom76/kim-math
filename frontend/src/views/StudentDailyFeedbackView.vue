@@ -29,9 +29,10 @@ const editedAuthorName = ref('')
 // AI 피드백 생성 상태
 const isGeneratingAiFeedback = ref(false)
 const usedAiFeedback = ref(false)
-const selectedModel = ref('gpt-6-luna')
+const selectedModel = ref('gpt-6.1-sol')
 const modelOptions = [
-  { label: 'GPT-6 Luna (기본)', value: 'gpt-6-luna' },
+  { label: 'GPT-6.1 Sol (기본)', value: 'gpt-6.1-sol' },
+  { label: 'GPT-6 Luna', value: 'gpt-6-luna' },
   { label: 'GPT-5 Mini', value: 'gpt-5-mini' },
 ]
 
@@ -831,7 +832,7 @@ onMounted(() => {
         <!-- 읽기 모드 -->
         <div v-else>
           <div v-if="feedback.instructorFeedback">
-            <div style="margin-bottom: 12px">
+            <div v-if="isTeacherView" style="margin-bottom: 12px">
               <el-tag type="success">{{ feedback.feedbackAuthor || '선생님' }}</el-tag>
             </div>
             <div :style="{

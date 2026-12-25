@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HomeworkStatisticsPanel from '@/components/HomeworkStatisticsPanel.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
@@ -227,6 +228,7 @@ const attendanceLabel = (status?: string) =>
             >
           </div>
         </section>
+        <HomeworkStatisticsPanel :records="overview.homeworks" guardian />
         <section>
           <h2>최근 숙제</h2>
           <el-empty v-if="overview.homeworks.length === 0" description="기록이 없습니다." />

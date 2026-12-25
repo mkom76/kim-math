@@ -19,7 +19,7 @@ public class OpenAiApiClient {
 
     private final WebClient openAiWebClient;
 
-    @Value("${openai.api.model:gpt-6-luna}")
+    @Value("${openai.api.model:gpt-6.1-sol}")
     private String model;
 
     @Value("${openai.api.max-tokens:1024}")

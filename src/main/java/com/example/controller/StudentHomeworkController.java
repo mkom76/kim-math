@@ -22,10 +22,11 @@ public class StudentHomeworkController {
     @GetMapping("/student/{studentId}")
     public ResponseEntity<List<StudentHomeworkDto>> getByStudentId(
             @PathVariable Long studentId,
+            @RequestParam(defaultValue = "false") boolean units,
             HttpSession session) {
         Long activeClassId = studentClassContextService
                 .activeClassIdForStudentRequest(session, studentId);
-        return ResponseEntity.ok(studentHomeworkService.getByStudentId(studentId, activeClassId));
+        return ResponseEntity.ok(studentHomeworkService.getByStudentId(studentId, activeClassId, units));
     }
 
     @PutMapping("/student/{studentId}/homework/{homeworkId}")

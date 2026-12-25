@@ -28,7 +28,13 @@ public class StudentHomeworkService {
     private final AuthorizationService authorizationService;
     private final StudentClassEnrollmentService enrollmentService;
 
+    private final HomeworkUnitHistory unitHistory;
+
     public List<StudentHomeworkDto> getByStudentId(Long studentId, Long activeClassId) {
+        return getByStudentId(studentId, activeClassId, false);
+    }
+
+    public List<StudentHomeworkDto> getByStudentId(Long studentId, Long activeClassId, boolean units) {
         Student student = studentRepository.findById(studentId)
                 .orElseThrow(() -> new RuntimeException("Student not found"));
         authorizationService.assertCanAccessStudent(student);
@@ -37,8 +43,12 @@ public class StudentHomeworkService {
                 ? studentHomeworkRepository.findByStudentId(studentId)
                 : studentHomeworkRepository.findByStudentIdAndHomeworkAcademyClassId(
                         studentId, activeClassId);
-        return homeworks.stream()
-                .map(StudentHomeworkDto::from)
+        var rounds = units ? unitHistory.rounds(homeworks) : java.util.Map.<Long, com.example.dto.HomeworkRound>of();
+        return homeworks.stream().map(record -> {
+                    var dto = StudentHomeworkDto.from(record);
+                    dto.setUnitRound(rounds.get(record.getId()));
+                    return dto;
+                })
                 .collect(Collectors.toList());
     }
 

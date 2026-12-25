@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HomeworkStatisticsPanel from '@/components/HomeworkStatisticsPanel.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -16,7 +17,7 @@ import {
   type VideoProgress,
 } from '@/api/client'
 import StudentPageHeader from '@/components/student-v2/StudentPageHeader.vue'
-import ErrorCauseTrends from '@/components/ErrorCauseTrends.vue'
+import ExamStatisticsPanel from '@/components/ExamStatisticsPanel.vue'
 
 type StatisticsKind = 'tests' | 'homework' | 'attendance' | 'videos'
 
@@ -48,7 +49,7 @@ const pageCopy: Record<StatisticsKind, { eyebrow: string; title: string; descrip
   },
   videos: {
     eyebrow: 'VIDEO REPORT',
-    title: '영상 통계',
+    title: '영상시청현황',
     description: '수업 영상 학습 진도를 확인해요.',
   },
 }
@@ -56,12 +57,6 @@ const currentCopy = computed(() => pageCopy[kind.value])
 
 const visibleScores = computed(() =>
   submissions.value.filter((item) => typeof item.totalScore === 'number'),
-)
-const sortedSubmissions = computed(() =>
-  [...submissions.value].sort((a, b) => dateValue(b.submittedAt) - dateValue(a.submittedAt)),
-)
-const sortedScoredSubmissions = computed(() =>
-  sortedSubmissions.value.filter((item) => typeof item.totalScore === 'number'),
 )
 const averageScore = computed(() =>
   average(
@@ -182,7 +177,7 @@ async function fetchStatistics() {
       const response = await submissionAPI.getStudentSubmissions(studentId)
       submissions.value = response.data.content || response.data
     } else if (kind.value === 'homework') {
-      const response = await studentHomeworkAPI.getByStudentId(studentId)
+      const response = await studentHomeworkAPI.getByStudentId(studentId, true)
       homeworks.value = response.data.content || response.data
     } else if (kind.value === 'attendance') {
       attendance.value = await lessonAPI.getAttendanceStats(studentId)
@@ -244,62 +239,48 @@ onMounted(fetchStatistics)
         </div>
       </section>
 
-      <section class="statistics-section" aria-labelledby="test-history-title">
-        <div class="student-section-heading">
-          <div>
-            <p class="student-section-heading__eyebrow">SCORE FLOW</p>
-            <h2 id="test-history-title" class="student-section-heading__title">점수 흐름</h2>
+      <ExamStatisticsPanel :submissions="submissions">
+        <template #score-records="{ records }">
+          <div class="student-surface statistics-list">
+            <button
+              v-for="submission in records.filter(
+                (record) => typeof record.totalScore === 'number',
+              )"
+              :key="submission.id"
+              type="button"
+              class="statistics-score-row"
+              @click="
+                submission.testId && router.push(`/student/tests/${submission.testId}/result`)
+              "
+            >
+              <span class="statistics-row-title"
+                ><strong>{{ submission.testTitle || submission.test?.title || '시험' }}</strong
+                ><small>{{ formatDate(submission.submittedAt) }}</small></span
+              >
+              <span class="statistics-score-chart">
+                <span><i :style="{ width: `${clampPercent(submission.totalScore)}%` }" /></span>
+                <i
+                  v-if="submission.classAverage != null"
+                  :style="{ left: `${clampPercent(submission.classAverage)}%` }"
+                />
+              </span>
+              <span class="statistics-score-value"
+                ><strong>{{ submission.totalScore ?? '-' }}점</strong
+                ><small v-if="submission.classAverage != null"
+                  >평균 {{ Math.round(submission.classAverage) }}</small
+                ></span
+              >
+              <el-icon><ArrowRight /></el-icon>
+            </button>
           </div>
-        </div>
-        <div
-          v-if="sortedSubmissions.length && visibleScores.length"
-          class="student-surface statistics-list"
-        >
-          <button
-            v-for="submission in sortedScoredSubmissions"
-            :key="submission.id"
-            type="button"
-            class="statistics-score-row"
-            @click="submission.testId && router.push(`/student/tests/${submission.testId}/result`)"
-          >
-            <span class="statistics-row-title"
-              ><strong>{{ submission.testTitle || submission.test?.title || '시험' }}</strong
-              ><small>{{ formatDate(submission.submittedAt) }}</small></span
-            >
-            <span class="statistics-score-chart">
-              <span><i :style="{ width: `${clampPercent(submission.totalScore)}%` }" /></span>
-              <i
-                v-if="submission.classAverage != null"
-                :style="{ left: `${clampPercent(submission.classAverage)}%` }"
-              />
-            </span>
-            <span class="statistics-score-value"
-              ><strong>{{ submission.totalScore ?? '-' }}점</strong
-              ><small v-if="submission.classAverage != null"
-                >평균 {{ Math.round(submission.classAverage) }}</small
-              ></span
-            >
-            <el-icon><ArrowRight /></el-icon>
-          </button>
-        </div>
-        <div
-          v-else-if="submissions.length"
-          class="student-empty-state student-empty-state--compact"
-        >
-          <p>점수 통계가 비공개되어 있어요.</p>
-        </div>
-        <div v-else class="student-empty-state">
-          <span class="student-empty-state__icon"
-            ><el-icon><DataLine /></el-icon
-          ></span>
-          <h3>응시 기록이 없어요</h3>
-          <p>시험을 완료하면 점수 흐름이 쌓여요.</p>
-        </div>
-      </section>
-      <ErrorCauseTrends :submissions="submissions" />
+        </template>
+      </ExamStatisticsPanel>
     </template>
 
     <template v-else-if="kind === 'homework'">
+      <HomeworkStatisticsPanel :records="homeworks" />
+      <details :open="!homeworks.some(h => h.unitRound)" style="margin: 18px 0">
+        <summary style="cursor: pointer; padding: 12px 0">전체 숙제 요약</summary>
       <section class="statistics-summary-grid" aria-label="숙제 통계 요약">
         <div class="statistics-summary-card">
           <span>평균 완성도</span
@@ -319,6 +300,7 @@ onMounted(fetchStatistics)
         </div>
       </section>
 
+      </details>
       <section class="statistics-section" aria-labelledby="homework-history-title">
         <div class="student-section-heading">
           <div>
@@ -398,7 +380,7 @@ onMounted(fetchStatistics)
     </template>
 
     <template v-else>
-      <section class="statistics-summary-grid" aria-label="영상 통계 요약">
+      <section class="statistics-summary-grid" aria-label="영상시청현황 요약">
         <div class="statistics-summary-card">
           <span>등록 영상</span><strong>{{ videoRecords.length }}<small>개</small></strong>
         </div>
@@ -461,6 +443,9 @@ onMounted(fetchStatistics)
 </template>
 
 <style scoped>
+.statistics-page :deep(.exam-report) {
+  margin-top: 0;
+}
 .statistics-page {
   display: grid;
   min-width: 0;

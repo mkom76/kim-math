@@ -11,7 +11,7 @@ import {
   type ErrorCauseKey,
 } from '@/utils/errorCauses'
 
-const props = defineProps<{ submissions: Submission[] }>()
+const props = defineProps<{ submissions: Submission[]; collapseDetails?: boolean }>()
 const selectedClass = ref('')
 const selectedCauses = ref<ErrorCauseKey[]>(ERROR_CAUSES.map((cause) => cause.key))
 const sorted = computed(() => sortErrorCauseRecords(props.submissions))
@@ -44,7 +44,7 @@ const series = computed(() =>
   })),
 )
 const hasPoints = computed(() => series.value.some((item) => item.segments.length))
-const width = computed(() => Math.max(640, records.value.length * 130 + 70))
+const width = computed(() => Math.max(320, records.value.length * 110 + 70))
 const maximum = computed(() =>
   Math.max(
     1,
@@ -179,44 +179,79 @@ function dateLabel(item: Submission) {
         }}
       </p>
       <p class="cause-trends__note">
-        원인 중복 기록이 가능합니다. 미입력은 0건으로 계산하며, 재확인 필요 구간은 그래프와 증감 비교에서 제외합니다.
+        원인 중복 기록이 가능합니다. 미입력은 0건으로 계산하며, 재확인 필요 구간은 그래프와 증감
+        비교에서 제외합니다.
       </p>
-      <div
-        class="cause-trends__scroll"
-        tabindex="0"
-        aria-label="회차별 원인 건수 표, 가로로 스크롤할 수 있습니다"
-      >
-        <table>
-          <caption>
-            회차별 원인 기록과 직전 시험 대비 변화
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col">시험</th>
-              <th scope="col">등록 상태</th>
-              <th v-for="cause in ERROR_CAUSES" :key="cause.key" scope="col">{{ cause.label }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(record, index) in records" :key="record.id ?? record.testId ?? index">
-              <th scope="row">
-                <strong>{{ record.testTitle || record.test?.title || '시험' }}</strong
-                ><small>{{ dateLabel(record) }}</small>
-              </th>
-              <td>{{ errorCauseStatus(record.errorCauses) }}</td>
-              <td v-for="cause in ERROR_CAUSES" :key="cause.key">
-                <strong>{{ record.errorCauses?.[cause.key] ?? 0 }}건</strong>
-                <small>{{ deltaLabel(index, cause.key) }}</small>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <component :is="collapseDetails ? 'details' : 'div'" class="cause-trends__records">
+        <summary v-if="collapseDetails">
+          상세 기록 보기 <span>{{ records.length }}개 시험</span>
+        </summary>
+        <div
+          class="cause-trends__scroll"
+          tabindex="0"
+          aria-label="회차별 원인 건수 표, 가로로 스크롤할 수 있습니다"
+        >
+          <table>
+            <caption>
+              회차별 원인 기록과 직전 시험 대비 변화
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">시험</th>
+                <th scope="col">등록 상태</th>
+                <th v-for="cause in ERROR_CAUSES" :key="cause.key" scope="col">
+                  {{ cause.label }}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(record, index) in records" :key="record.id ?? record.testId ?? index">
+                <th scope="row">
+                  <strong>{{ record.testTitle || record.test?.title || '시험' }}</strong
+                  ><small>{{ dateLabel(record) }}</small>
+                </th>
+                <td>{{ errorCauseStatus(record.errorCauses) }}</td>
+                <td v-for="cause in ERROR_CAUSES" :key="cause.key">
+                  <strong>{{ record.errorCauses?.[cause.key] ?? 0 }}건</strong>
+                  <small>{{ deltaLabel(index, cause.key) }}</small>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </component>
     </template>
   </section>
 </template>
 
 <style scoped>
+.cause-trends__records summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  border-top: 1px solid var(--student-border);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  list-style: none;
+}
+.cause-trends__records summary::-webkit-details-marker {
+  display: none;
+}
+.cause-trends__records summary::after {
+  content: '＋';
+  margin-left: auto;
+  color: var(--student-muted);
+}
+.cause-trends__records[open] summary::after {
+  content: '−';
+}
+.cause-trends__records summary span {
+  font-size: 12px;
+  color: var(--student-muted);
+  font-weight: 400;
+}
 .cause-trends {
   margin-top: 24px;
   padding: 20px;

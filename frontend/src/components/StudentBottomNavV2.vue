@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { House, DocumentChecked, Service, MoreFilled } from '@element-plus/icons-vue'
+import { House, DataLine, Notebook, MoreFilled } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -23,22 +23,28 @@ const tabs: Tab[] = [
     matchPrefix: ['/student/dashboard', '/student/daily-feedback', '/student/videos'],
   },
   {
-    label: '시험',
-    path: '/student/exams',
-    icon: DocumentChecked,
-    matchPrefix: ['/student/exams', '/student/tests'],
+    label: '시험통계',
+    path: '/student/statistics/tests',
+    icon: DataLine,
+    matchPrefix: ['/student/statistics/tests', '/student/exams', '/student/tests'],
   },
-  { label: '클리닉 신청', path: '/student/clinic', icon: Service, matchPrefix: ['/student/clinic'] },
+  {
+    label: '숙제통계',
+    path: '/student/statistics/homework',
+    icon: Notebook,
+    matchPrefix: ['/student/statistics/homework'],
+  },
   {
     label: '더보기',
     path: '/student/more',
     icon: MoreFilled,
     matchPrefix: [
       '/student/more',
+      '/student/clinic',
       '/student/solution-notebook',
-      '/student/statistics',
-      '/student/stats',
       '/student/notifications',
+      '/student/statistics/attendance',
+      '/student/statistics/videos',
     ],
   },
 ]

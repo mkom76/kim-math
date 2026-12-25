@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 @Builder
 public class StudentHomeworkDto {
     private Long id;
+    private HomeworkRound unitRound;
     private Long studentId;
     private String studentName;
     private Long homeworkId;

@@ -33,7 +33,7 @@ class BulkFeedbackMemoryTest {
     private final StudentLessonRepository students = mock(StudentLessonRepository.class);
     private final BulkAiFeedbackProcessor processor = mock(BulkAiFeedbackProcessor.class);
     private final AiFeedbackService service = new AiFeedbackService(null, null, students, null, lessons, null,
-            processor, mock(AuthorizationService.class), null);
+            processor, mock(AuthorizationService.class), null, null);
     private final Instant start = Instant.parse("2026-11-27T00:00:00Z");
 
     @BeforeEach void prepare() {

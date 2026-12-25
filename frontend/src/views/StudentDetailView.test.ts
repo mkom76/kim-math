@@ -44,6 +44,7 @@ async function mountDetail() {
   const wrapper = shallowMount(StudentDetailView, {
     global: {
       stubs: {
+        ExamStatisticsPanel: false, ErrorCauseTrends: false,
         ElCard: slotStub, ElTabs: slotStub, ElTabPane: slotStub,
         ElRow: slotStub, ElCol: slotStub, ElTag: slotStub,
         ElButton: { template: '<button><slot/></button>' },
@@ -58,6 +59,9 @@ async function mountDetail() {
     },
   })
   await flushPromises()
+  await wrapper.findAll('[role="tab"]')[0]!.trigger('click')
+  const scoreDetail = wrapper.find('.exam-report__details')
+  if (scoreDetail.exists()) { (scoreDetail.element as HTMLDetailsElement).open = true; await scoreDetail.trigger('toggle') }
   return wrapper
 }
 
@@ -83,16 +87,19 @@ describe('student test statistics by class', () => {
     expect(wrapper.text()).toMatch(/80\s*평균 점수/)
     expect(wrapper.text()).toMatch(/90\s*최고 점수/)
     expect(wrapper.text()).toMatch(/70\s*최저 점수/)
-    expect(wrapper.find('svg').findAll('circle title').map(title => title.text())).toEqual([
+    expect(wrapper.find('.score-chart svg').findAll('circle title').map(title => title.text())).toEqual([
       '70점 (평균: 60점)', '90점 (평균: 60점)',
     ])
     expect(wrapper.findComponent({ name: 'ElTable' }).props('data').map((item: Submission) => item.testId)).toEqual([1, 2])
     expect(wrapper.findComponent(ErrorCauseTrends).props('submissions').map((item: Submission) => item.testId)).toEqual([1, 2])
 
     await select.setValue('2')
+    const switchedDetails = wrapper.get('.exam-report__details')
+    ;(switchedDetails.element as HTMLDetailsElement).open = true
+    await switchedDetails.trigger('toggle')
     expect(wrapper.text()).toMatch(/1\s*총 응시 시험/)
     expect(wrapper.text()).toMatch(/10\s*평균 점수/)
-    expect(wrapper.find('svg').findAll('polyline')).toHaveLength(0)
+    expect(wrapper.find('.score-chart svg').findAll('polyline')).toHaveLength(0)
     expect(wrapper.findComponent({ name: 'ElTable' }).props('data').map((item: Submission) => item.testId)).toEqual([3])
     expect(wrapper.findComponent(ErrorCauseTrends).props('submissions').map((item: Submission) => item.testId)).toEqual([3])
     await wrapper.findAll('button').find(button => button.text() === '확대하여 보기')!.trigger('click')
@@ -106,7 +113,7 @@ describe('student test statistics by class', () => {
     expect((wrapper.get('select').element as HTMLSelectElement).value).toBe('3')
     expect(wrapper.text()).toMatch(/0\s*총 응시 시험/)
     expect(wrapper.text()).toContain('선택한 반에서 응시한 시험이 없습니다')
-    expect(wrapper.find('svg').exists()).toBe(false)
+    expect(wrapper.find('.score-chart svg').exists()).toBe(false)
     expect(wrapper.findComponent(ErrorCauseTrends).props('submissions')).toEqual([])
   })
 
@@ -124,9 +131,12 @@ describe('student test statistics by class', () => {
   it('filters mobile exam cards by the same selection', async () => {
     window.innerWidth = 390
     const wrapper = await mountDetail()
-    expect(wrapper.findAll('h3').map(title => title.text())).toEqual(['현재 첫 시험', '현재 둘째 시험'])
+    expect(wrapper.findAll('.exam-report__details h3').map(title => title.text())).toEqual(['현재 첫 시험', '현재 둘째 시험'])
     await wrapper.get('select').setValue('2')
-    expect(wrapper.findAll('h3').map(title => title.text())).toEqual(['종강반 시험'])
+    const switchedDetails = wrapper.get('.exam-report__details')
+    ;(switchedDetails.element as HTMLDetailsElement).open = true
+    await switchedDetails.trigger('toggle')
+    expect(wrapper.findAll('.exam-report__details h3').map(title => title.text())).toEqual(['종강반 시험'])
   })
 
   it('aligns mobile zero and full scores with their axis ticks and keeps dates inside the viewBox', async () => {
@@ -135,7 +145,7 @@ describe('student test statistics by class', () => {
       { ...records[0], totalScore: 0 }, { ...records[1], totalScore: 100 },
     ] } as never)
     const wrapper = await mountDetail()
-    const svg = wrapper.get('svg[viewBox="0 0 350 240"]')
+    const svg = wrapper.get('.score-chart svg[viewBox="0 0 350 240"]')
     const scorePoints = svg.findAll('circle').filter(point => point.find('title').exists())
     expect(scorePoints[0]!.attributes('cy')).toBe(svg.get('line[stroke="#303133"]').attributes('y1'))
     expect(scorePoints[1]!.attributes('cy')).toBe(svg.findAll('g line')[0]!.attributes('y1'))

@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowRight, Bell, DataLine, EditPen, Setting, VideoPlay } from '@element-plus/icons-vue'
+import {
+  ArrowRight,
+  Bell,
+  DataLine,
+  MoreFilled,
+  Notebook,
+  Setting,
+  VideoPlay,
+} from '@element-plus/icons-vue'
 import {
   authAPI,
   lessonAPI,
@@ -56,9 +64,9 @@ const latestScore = computed(() => {
   return latest.pendingEssayCount ? '채점 중' : '비공개'
 })
 const shortcuts = [
-  { title: '수업 영상', path: '/student/videos', icon: VideoPlay },
-  { title: '시험 통계', path: '/student/statistics/tests', icon: DataLine },
-  { title: 'Q&A', path: '/student/solution-notebook', icon: EditPen },
+  { title: '시험통계', path: '/student/statistics/tests', icon: DataLine },
+  { title: '숙제통계', path: '/student/statistics/homework', icon: Notebook },
+  { title: '수업영상', path: '/student/videos', icon: VideoPlay },
 ]
 function homeworkTime(item: StudentHomework) {
   const value = Date.parse(item.lessonDate || item.createdAt || item.dueDate || '')
@@ -137,6 +145,14 @@ onBeforeUnmount(() => {
       >
         <template #action>
           <div class="dashboard-header-actions">
+            <button
+              type="button"
+              class="student-icon-button"
+              aria-label="전체 메뉴 열기"
+              @click="router.push('/student/more')"
+            >
+              <el-icon><MoreFilled /></el-icon>
+            </button>
             <button
               type="button"
               class="student-icon-button notification-button"
