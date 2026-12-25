@@ -503,6 +503,7 @@ class SmsBatchControllerTest {
             em.createQuery("update TeacherAcademy m set m.role=:role where m.teacherId=:id and m.academyId=:academy")
                     .setParameter("role", TeacherAcademyRole.ASSISTANT).setParameter("id", otherTeacherId)
                     .setParameter("academy", academyId).executeUpdate();
+            em.find(Teacher.class, otherTeacherId).setName("조교1");
             em.persist(ClassAssistant.builder().classId(classId).teacherId(otherTeacherId).build());
         });
         var assistant = session(otherTeacherId);
@@ -512,7 +513,7 @@ class SmsBatchControllerTest {
 
     private String assistantRequest(Long student, String phone) throws Exception {
         return json.writeValueAsString(phone == null
-                ? new SmsPreviewRequest(UUID.randomUUID().toString(), List.of(student), "GENERAL", "안내")
+                ? new SmsPreviewRequest(UUID.randomUUID().toString(), List.of(student), "GENERAL", "안내", List.of(), classId)
                 : new SmsPreviewRequest(UUID.randomUUID().toString(), List.of(), "DIRECT", "안내", List.of(phone)));
     }
 
@@ -521,51 +522,150 @@ class SmsBatchControllerTest {
                         .contentType("application/json").content(request))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.recipients.length()").value(1)).andReturn();
         String response = result.getResponse().getContentAsString();
-        assertThat(response).doesNotContain("01012345678", "01022223333", "apiSecret", "apiKey");
+        assertThat(response).doesNotContain("01012345678", "0212345678", "apiSecret", "apiKey", "balance", "smsRemaining", "org-");
+        var draft = json.readTree(response);
+        assertThat(draft.path("assistantClassId").asLong()).isEqualTo(classId);
+        assertThat(draft.path("billing").path("estimatedCost").asInt()).isEqualTo(18);
         return json.readTree(response).path("id").asLong();
     }
 
     @Test
-    void assistantConnectsPersonalAccountAndPaysForPrimaryGuardianSms() throws Exception {
+    void assistantUsesOwnersAccountAndOnlyOwnerCanManageIt() throws Exception {
+        tx.executeWithoutResult(ignored -> em.createQuery("delete from TeacherSmsAccount where teacherId = :id")
+                .setParameter("id", otherTeacherId).executeUpdate());
         var assistant = assignedAssistant();
-        mvc.perform(delete("/api/sms/account").session(assistant)).andExpect(status().isNoContent());
-        mvc.perform(post("/api/sms/batches/preview").session(assistant).contentType("application/json")
-                .content(assistantRequest(studentId, null))).andExpect(status().isConflict());
+        mvc.perform(get("/api/sms/account").session(assistant)).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/sms/account").session(assistant)).andExpect(status().isForbidden());
         mvc.perform(put("/api/sms/account").session(assistant).contentType("application/json")
                 .content(json.writeValueAsString(java.util.Map.of(
-                        "apiKey", "assistantAccount", "apiSecret", "only-mine", "sender", "01055556666"))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.userId").value("org-assistantAccount"))
-                .andExpect(jsonPath("$.apiKey").doesNotExist()).andExpect(jsonPath("$.apiSecret").doesNotExist());
-        mvc.perform(get("/api/sms/balance").session(assistant)).andExpect(status().isOk());
-        long id = assistantPreview(assistant, assistantRequest(studentId, null));
+                        "apiKey", "anotherKey", "apiSecret", "secret", "sender", "0212345678"))))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/sms/balance").session(assistant)).andExpect(status().isForbidden());
+        String request = assistantRequest(studentId, null);
+        long id = assistantPreview(assistant, request);
+        assertThat(assistantPreview(assistant, request)).isEqualTo(id);
         mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(teacherId)))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/sms/batches/{id}/send", id).session(assistant))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACCEPTED"));
-        mvc.perform(get("/api/sms/batches/{id}", id).session(session(teacherId)))
-                .andExpect(status().isForbidden());
-        verify(solapi).sendMass(argThat(c -> c.teacherId().equals(otherTeacherId)
-                && c.apiKey().equals("assistantAccount") && c.apiSecret().equals("only-mine")
-                && c.sender().equals("01055556666")), argThat(messages -> messages.size() == 1
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/sms/batches/{id}/send", id).session(assistant))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACCEPTED"));
+        }
+        verify(solapi).sendMass(argThat(c -> c.teacherId().equals(teacherId)
+                && c.apiKey().equals(userId) && c.apiSecret().equals("secret-" + teacherId)
+                && c.sender().equals("0212345678")), argThat(messages -> messages.size() == 1
                 && messages.getFirst().phone().equals("01012345678")), eq("SMS"));
-        mvc.perform(get("/api/sms/batches").session(assistant))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
-        mvc.perform(get("/api/sms/batches").session(session(teacherId)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        verify(solapi, never()).remain(argThat(c -> !teacherId.equals(c.teacherId())));
+        when(solapi.deliveries(any(), eq("G4V12345"))).thenReturn(List.of(new SmsClient.Delivery("01012345678", "수신 완료")));
+        for (var viewer : List.of(assistant, session(teacherId))) {
+            mvc.perform(get("/api/sms/batches").session(viewer))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].actorName").value("조교1"))
+                    .andExpect(jsonPath("$[0].ownerName").value("선생님"))
+                    .andExpect(jsonPath("$[0].className").value("문자 반"));
+            mvc.perform(post("/api/sms/batches/{id}/refresh", id).session(viewer)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.recipients[0].deliveryState").value("수신 완료"));
+        }
+        verify(solapi, times(2)).deliveries(argThat(c -> teacherId.equals(c.teacherId())), eq("G4V12345"));
         mvc.perform(get("/api/students/guardian-contacts/{id}/history", studentId).session(assistant))
                 .andExpect(status().isForbidden());
     }
 
     @Test
-    void assistantCannotBorrowOwnersOrganizationOrBypassAssignmentThroughDirectNumbers() throws Exception {
+    void missingOwnerAccountNeverFallsBackToAssistantCredentials() throws Exception {
         var assistant = assignedAssistant();
-        doReturn("org-" + userId).when(solapi).verifyAccount(any());
-        mvc.perform(put("/api/sms/account").session(assistant).contentType("application/json")
-                .content(json.writeValueAsString(java.util.Map.of(
-                        "apiKey", "anotherKey", "apiSecret", "secret", "sender", "0212345678"))))
+        mvc.perform(delete("/api/sms/account").session(session(teacherId))).andExpect(status().isNoContent());
+        clearInvocations(solapi);
+        mvc.perform(post("/api/sms/batches/preview").session(assistant).contentType("application/json")
+                .content(assistantRequest(studentId, null))).andExpect(status().isConflict());
+        verifyNoInteractions(solapi);
+    }
+
+    @Test
+    void ownerChangeDuringBalanceCheckPreventsDispatch() throws Exception {
+        var assistant = assignedAssistant();
+        long id = assistantPreview(assistant, assistantRequest(studentId, null));
+        var replacement = tx.execute(ignored -> teacher().getId());
+        connect(replacement, "new" + replacement);
+        when(solapi.remain(any())).thenAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            tx.executeWithoutResult(ignored -> em.find(AcademyClass.class, classId).setOwnerTeacherId(replacement));
+            return balance(1000);
+        });
+        mvc.perform(post("/api/sms/batches/{id}/send", id).session(assistant)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/sms/batches/{id}", id).session(assistant)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/sms/batches").session(assistant)).andExpect(jsonPath("$.length()").value(0));
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
+    }
+
+    @Test
+    void assistantCannotMixClassesOrChooseAnotherPayer() throws Exception {
+        var assistant = assignedAssistant();
+        var otherOwner = tx.execute(ignored -> teacher().getId());
+        connect(otherOwner, "extra" + otherOwner);
+        var otherClass = tx.execute(ignored -> {
+            var clazz = AcademyClass.builder().name("다른 반").academy(em.find(Academy.class, academyId))
+                    .ownerTeacherId(otherOwner).build();
+            em.persist(clazz);
+            em.persist(ClassAssistant.builder().classId(clazz.getId()).teacherId(otherTeacherId).build());
+            return clazz.getId();
+        });
+        clearInvocations(solapi);
+        for (var request : List.of(body(List.of(studentId), "GENERAL", "안내"), json.writeValueAsString(
+                new SmsPreviewRequest(UUID.randomUUID().toString(), List.of(studentId), "GENERAL", "안내", List.of(), otherClass)))) {
+            mvc.perform(post("/api/sms/batches/preview").session(assistant)
+                    .contentType("application/json").content(request)).andExpect(status().isForbidden());
+        }
+        mvc.perform(post("/api/sms/batches/preview").session(session(teacherId))
+                .contentType("application/json").content(assistantRequest(studentId, null))).andExpect(status().isForbidden());
+        verifyNoInteractions(solapi);
+    }
+
+    @Test
+    void selectedEnrollmentDeterminesPayerForStudentInTwoClasses() throws Exception {
+        var assistant = assignedAssistant();
+        var anotherOwner = tx.execute(ignored -> teacher().getId());
+        connect(anotherOwner, "owner" + anotherOwner);
+        var anotherClass = tx.execute(ignored -> {
+            var clazz = AcademyClass.builder().name("심화반").academy(em.find(Academy.class, academyId))
+                    .ownerTeacherId(anotherOwner).build();
+            em.persist(clazz);
+            em.persist(ClassAssistant.builder().classId(clazz.getId()).teacherId(otherTeacherId).build());
+            for (var current : List.of(clazz, em.find(AcademyClass.class, classId))) {
+                em.persist(StudentClassEnrollment.builder().student(em.find(Student.class, studentId))
+                        .academyClass(current).startedAt(LocalDateTime.now()).status(StudentClassEnrollmentStatus.ACTIVE).build());
+            }
+            return clazz.getId();
+        });
+        var key = UUID.randomUUID().toString();
+        var request = new SmsPreviewRequest(key, List.of(studentId), "GENERAL", "안내", List.of(), anotherClass);
+        var result = mvc.perform(post("/api/sms/batches/preview").session(assistant)
+                        .contentType("application/json").content(json.writeValueAsString(request)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.billing.className").value("심화반")).andReturn();
+        long id = json.readTree(result.getResponse().getContentAsString()).path("id").asLong();
+        mvc.perform(post("/api/sms/batches/preview").session(assistant).contentType("application/json")
+                .content(json.writeValueAsString(new SmsPreviewRequest(key, List.of(studentId), "GENERAL", "안내", List.of(), classId))))
                 .andExpect(status().isConflict());
-        mvc.perform(get("/api/sms/account").session(assistant))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.userId").value("org-" + otherUserId));
+        mvc.perform(post("/api/sms/batches/{id}/send", id).session(assistant)).andExpect(status().isOk());
+        verify(solapi).sendMass(argThat(c -> anotherOwner.equals(c.teacherId())), anyList(), eq("SMS"));
+        mvc.perform(get("/api/sms/batches/{id}", id).session(session(teacherId))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/sms/batches/{id}", id).session(session(anotherOwner))).andExpect(status().isOk());
+    }
+
+    @Test
+    void assistantCannotSendWhenClassEndsOrOwnerReconnects() throws Exception {
+        var assistant = assignedAssistant();
+        long id = assistantPreview(assistant, assistantRequest(studentId, null));
+        connect(teacherId, "changed" + teacherId);
+        mvc.perform(post("/api/sms/batches/{id}/send", id).session(assistant)).andExpect(status().isConflict());
+        long next = assistantPreview(assistant, assistantRequest(studentId, null));
+        tx.executeWithoutResult(ignored -> em.find(AcademyClass.class, classId).setEndedAt(LocalDateTime.now()));
+        mvc.perform(post("/api/sms/batches/{id}/send", next).session(assistant)).andExpect(status().isForbidden());
+        verify(solapi, never()).sendMass(any(), anyList(), anyString());
+    }
+
+    @Test
+    void assistantCannotBypassAssignmentThroughDirectNumbers() throws Exception {
+        var assistant = assignedAssistant();
         var unrelated = tx.execute(ignored -> {
             var clazz = AcademyClass.builder().name("다른반").academy(em.find(Academy.class, academyId))
                     .ownerTeacherId(teacherId).build();

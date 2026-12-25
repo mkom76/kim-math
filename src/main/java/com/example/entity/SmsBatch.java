@@ -18,6 +18,8 @@ public class SmsBatch {
     private Long id;
     @Column(nullable = false) private Long teacherId;
     @Column(nullable = false) private Long academyId;
+    // teacherId is the initiating staff member. accountId identifies the payer.
+    @Column(name = "assistant_class_id") private Long assistantClassId;
     @Column(nullable = false) private Long accountId;
     @Column(nullable = false, length = 36) private String accountRevision;
     @Column(nullable = false, length = 36) private String requestId;

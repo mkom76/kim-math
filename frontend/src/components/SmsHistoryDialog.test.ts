@@ -12,17 +12,18 @@ vi.mock('@/api/sms', async importOriginal => ({
 }))
 
 it.each([
-  ['TEACHER', 'GENERAL', true],
-  ['TEACHER', 'DIRECT', true],
-  ['ASSISTANT', 'GENERAL', true],
-  ['ASSISTANT', 'DIRECT', false],
-] as const)('limits draft resumption for %s viewing %s history', async (role, purpose, canResume) => {
+  ['TEACHER', 'GENERAL', true, null],
+  ['TEACHER', 'DIRECT', true, null],
+  ['TEACHER', 'GENERAL', false, 11],
+  ['ASSISTANT', 'GENERAL', false, 11],
+  ['ASSISTANT', 'DIRECT', false, null],
+] as const)('limits draft resumption for %s viewing %s history', async (role, purpose, canResume, assistantClassId) => {
   vi.clearAllMocks()
   const pinia = createPinia()
   const auth = useAuthStore(pinia)
   auth.role = 'TEACHER'
   auth.activeRole = role
-  const summary = { id: 1, status: 'DRAFT', testMode: false, createdAt: '2026-12-21T12:00:00', messageType: 'SMS', recipientCount: 1 } as const
+  const summary = { id: 1, assistantClassId, status: 'DRAFT', testMode: false, createdAt: '2026-12-21T12:00:00', messageType: 'SMS', recipientCount: 1 } as const
   const draft: SmsBatch = {
     ...summary, sender: '0212345678', purpose,
     recipients: [{ studentId: 3, phone: '010-****-1234', text: '공지', studentName: '학생' }],

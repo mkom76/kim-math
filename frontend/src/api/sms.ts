@@ -25,6 +25,8 @@ export interface SmsBatch {
   status: SmsBatchStatus
   messageType: 'SMS' | 'LMS'
   sender: string
+  assistantClassId?: number | null
+  billing?: { ownerName: string; className: string; estimatedCost: number } | null
   testMode: boolean
   createdAt: string
   providerMessageId?: string
@@ -39,7 +41,10 @@ export interface SmsBatch {
   skipped: { studentId: number; studentName: string; reason: string }[]
 }
 
-export type SmsBatchSummary = Pick<SmsBatch, 'id' | 'createdAt' | 'status' | 'messageType' | 'testMode' | 'purpose'> & {
+export type SmsBatchSummary = Pick<SmsBatch, 'id' | 'createdAt' | 'status' | 'messageType' | 'testMode' | 'purpose' | 'assistantClassId'> & {
+  actorName?: string
+  ownerName?: string
+  className?: string | null
   recipientCount: number
 }
 
@@ -50,7 +55,7 @@ export const smsAPI = {
   disconnectAccount: () => client.delete('/sms/account'),
   getBalance: () => client.get<SmsBalance>('/sms/balance'),
   preview: (data: { requestId: string; message: string } & (
-    { purpose: 'GENERAL'; studentIds: number[] } | { purpose: 'DIRECT'; phones: string[] }
+    { purpose: 'GENERAL'; studentIds: number[]; assistantClassId?: number } | { purpose: 'DIRECT'; phones: string[] }
   )) =>
     client.post<SmsBatch>('/sms/batches/preview', data),
   send: (id: number) => client.post<SmsBatch>(`/sms/batches/${id}/send`),

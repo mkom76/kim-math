@@ -22,7 +22,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
-import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -230,7 +229,7 @@ public class AuthorizationService {
                         ctx.teacherId(), ctx.academyId(), ctx.role());
     }
 
-    // Personal SMS credentials do not grant access to the guardian address book or invitations.
+    // An assistant assignment does not grant access to the guardian address book or invitations.
     public boolean hasSmsRole() {
         var ctx = TenantContext.current();
         if (ctx == null || ctx.teacherId() == null || ctx.academyId() == null) return false;
@@ -240,18 +239,17 @@ public class AuthorizationService {
                 : hasGuardianManagementRole();
     }
 
-    public void assertCanSendSms(List<Student> students) {
+    public void assertCanSendSms(List<Student> students, Long assistantClassId) {
         var ctx = TenantContext.current();
         if (ctx == null || ctx.role() != TeacherAcademyRole.ASSISTANT) {
             assertCanContactGuardians(students);
             return;
         }
         if (!hasSmsRole()) throw new ForbiddenException("문자 발송 권한이 없습니다");
-        Set<Long> assigned = classAssistantRepository.findByTeacherId(ctx.teacherId()).stream()
-                .map(a -> a.getClassId()).collect(Collectors.toSet());
+        assertAssistantAssigned(assistantClassId);
         assertActiveStudents(students, ctx, clazz -> clazz != null && !clazz.isEnded()
                 && clazz.getAcademy() != null && ctx.academyId().equals(clazz.getAcademy().getId())
-                && assigned.contains(clazz.getId()));
+                && assistantClassId.equals(clazz.getId()));
     }
 
     public void assertCanInviteGuardian(Student student) {

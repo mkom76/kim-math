@@ -147,7 +147,7 @@ function canSelectForSms(student: Student): student is Student & { id: number } 
     // Assistants only see their active enrollments. Contact details stay on the server.
     return authStore.canUseSms && student.id != null && student.academyId === authStore.activeAcademyId &&
       student.status === 'ACTIVE' && !student.withdrawnAt && !!student.enrollments?.some(e =>
-        e.status === 'ACTIVE' && (selectedClassId.value == null || e.classId === selectedClassId.value))
+        e.status === 'ACTIVE' && selectedClassId.value != null && e.classId === selectedClassId.value)
   }
   return student.id != null && student.guardianContactVersion != null && !!canInviteGuardian(student) &&
     (authStore.isAdmin || selectedClassId.value == null ||
@@ -175,7 +175,7 @@ function selectForSms() {
 }
 
 function openSms(batch: SmsBatch | null = null, direct = false) {
-  if (authStore.isAssistant && (direct || batch?.purpose === 'DIRECT')) return
+  if (authStore.isAssistant && (direct || batch || selectedClassId.value == null)) return
   smsHistoryVisible.value = false
   initialSms.value = batch
   directSms.value = direct || batch?.purpose === 'DIRECT'
@@ -402,6 +402,7 @@ onMounted(() => {
     </el-card>
 
     <SmsComposerDialog v-if="authStore.canUseSms" v-model:visible="smsVisible"
+      :assistant-class-id="authStore.isAssistant ? selectedClassId : undefined"
       :student-ids="smsStudentIds" :initial-batch="initialSms" :direct="directSms" />
     <SmsHistoryDialog v-if="authStore.canUseSms" v-model:visible="smsHistoryVisible" @resume="openSms" />
 
@@ -489,7 +490,7 @@ onMounted(() => {
         </el-col>
       </el-row>
       <div v-if="authStore.canUseSms" class="sms-toolbar">
-        <el-select v-model="selectedClassId" clearable placeholder="전체 반" aria-label="수강 중인 반"
+        <el-select v-model="selectedClassId" clearable :placeholder="authStore.isAssistant ? '발송할 반 선택' : '전체 반'" aria-label="수강 중인 반"
           data-test="student-class-filter" style="width: 160px">
           <el-option v-for="cls in bulkCandidateClasses" :key="cls.id" :label="cls.name" :value="cls.id" />
         </el-select>
@@ -504,6 +505,7 @@ onMounted(() => {
           data-test="open-parent-sms" @click="openSms()">대표번호 문자</el-button>
         <el-button v-if="!authStore.isAssistant" data-test="open-direct-sms" @click="openSms(null, true)">번호 직접 입력</el-button>
         <el-button data-test="sms-history" @click="smsHistoryVisible = true">문자 내역</el-button>
+        <span v-if="authStore.isAssistant" class="sms-hint">배정된 반을 하나 선택한 뒤 학생을 선택하세요. 해당 반 담당 선생님의 발신번호와 솔라피 잔액을 사용합니다.</span>
         <span v-if="selectableRows.length > 500" class="sms-hint">한 번에 최대 500명까지 선택할 수 있습니다.</span>
         <span v-if="canEditContacts && selectedStudentIds.length && !readyCount" class="sms-hint">
           보호자 연락처에서 대표 보호자의 문자 수신을 켜 주세요.

@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { isAxiosError } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { academyClassAPI, adminClassAPI, adminTeacherAPI, type AdminTeacherDto } from '@/api/client'
 
-const classes = ref<any[]>([])
+type ClassRow = { id: number; name: string; ownerTeacherId?: number | null }
+const classes = ref<ClassRow[]>([])
 const teachers = ref<AdminTeacherDto[]>([])
 const assistantsByClass = ref<Record<number, number[]>>({})
 const loading = ref(false)
@@ -13,6 +15,10 @@ const ownerCandidates = computed(() =>
   teachers.value.filter(t => t.role !== 'ASSISTANT')
 )
 
+function errorMessage(error: unknown, fallback: string) {
+  return isAxiosError<{ message?: string }>(error) && error.response?.data?.message || fallback
+}
+
 async function loadAll() {
   loading.value = true
   try {
@@ -21,8 +27,8 @@ async function loadAll() {
       adminTeacherAPI.list(),
       adminClassAPI.listAssistants(),
     ])
-    const data: any = classRes.data
-    classes.value = data?.content || data || []
+    const data: ClassRow[] | { content: ClassRow[] } = classRes.data
+    classes.value = Array.isArray(data) ? data : data?.content ?? []
     teachers.value = teacherRes.data
     // Backend returns Map<Long, List<Long>> — JSON keys are strings, normalize to number
     const normalized: Record<number, number[]> = {}
@@ -30,21 +36,21 @@ async function loadAll() {
       normalized[Number(k)] = v as number[]
     }
     assistantsByClass.value = normalized
-  } catch (e: any) {
-    ElMessage.error(e.response?.data?.message || '데이터 로드 실패')
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '데이터 로드 실패'))
   } finally {
     loading.value = false
   }
 }
 
-async function changeOwner(classRow: any, newTeacherId: number) {
+async function changeOwner(classRow: ClassRow, newTeacherId: number) {
   if (classRow.ownerTeacherId === newTeacherId) return
   try {
     await adminClassAPI.updateOwner(classRow.id, newTeacherId)
     ElMessage.success('담당자가 변경되었습니다')
     await loadAll()
-  } catch (e: any) {
-    ElMessage.error(e.response?.data?.message || '담당자 변경 실패')
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '담당자 변경 실패'))
   }
 }
 
@@ -54,7 +60,7 @@ function teacherName(id?: number) {
   return t ? t.name : `#${id}`
 }
 
-function assistantCandidates(classRow: any): AdminTeacherDto[] {
+function assistantCandidates(classRow: ClassRow): AdminTeacherDto[] {
   const assigned = new Set(assistantsByClass.value[classRow.id] || [])
   return teachers.value.filter(t =>
     // exclude the owner (owner already has full power) and already-assigned
@@ -62,18 +68,18 @@ function assistantCandidates(classRow: any): AdminTeacherDto[] {
   )
 }
 
-async function addAssistant(classRow: any, teacherId: number) {
+async function addAssistant(classRow: ClassRow, teacherId: number) {
   if (!teacherId) return
   try {
     await adminClassAPI.addAssistant(classRow.id, teacherId)
     ElMessage.success('조교가 추가되었습니다')
     await loadAll()
-  } catch (e: any) {
-    ElMessage.error(e.response?.data?.message || '조교 추가 실패')
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '조교 추가 실패'))
   }
 }
 
-async function removeAssistant(classRow: any, teacherId: number) {
+async function removeAssistant(classRow: ClassRow, teacherId: number) {
   try {
     await ElMessageBox.confirm(
       `${teacherName(teacherId)} 조교를 ${classRow.name} 반에서 제거하시겠습니까?`,
@@ -87,8 +93,8 @@ async function removeAssistant(classRow: any, teacherId: number) {
     await adminClassAPI.removeAssistant(classRow.id, teacherId)
     ElMessage.success('조교가 제거되었습니다')
     await loadAll()
-  } catch (e: any) {
-    ElMessage.error(e.response?.data?.message || '조교 제거 실패')
+  } catch (e) {
+    ElMessage.error(errorMessage(e, '조교 제거 실패'))
   }
 }
 
@@ -105,6 +111,7 @@ onMounted(loadAll)
   <div>
     <h2 style="margin-top: 0;">반 담당자 / 조교 관리</h2>
 
+    <p>학원에서 조교 역할인 회원을 반에 배정하면 담당 선생님의 발신번호와 솔라피 잔액으로 해당 반의 대표 보호자에게 문자를 보낼 수 있습니다.</p>
     <el-card v-loading="loading" shadow="never">
       <el-table :data="classes" stripe>
         <el-table-column prop="name" label="반 이름" width="180" />

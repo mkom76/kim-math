@@ -110,7 +110,7 @@ describe('StudentsView enrollment management', () => {
     expect(composer.props('studentIds')).toEqual([])
   })
 
-  it('lets an assistant use their own SMS account with no address book access', async () => {
+  it('requires an assigned class for assistant SMS with no address book access', async () => {
     const assigned: Student = { id: 3, name: '학생', grade: '고1', school: '고등학교', status: 'ACTIVE', academyId: 1,
       enrollments: [{ classId: 11, className: '기본반', status: 'ACTIVE', canManage: false, canInviteGuardian: false }] }
     const completed: Student = { ...assigned, id: 4,
@@ -119,19 +119,25 @@ describe('StudentsView enrollment management', () => {
       assigned, completed, { ...assigned, id: 5, withdrawnAt: '2026-11-15' }, { ...assigned, id: 6, academyId: 2 },
     ] } } as never)
     const assistant = await mountView('ASSISTANT', assigned)
+    expect(assistant.find('[data-test="sms-row"]').exists()).toBe(false)
+    expect(assistant.get('[data-test="select-for-sms"]').attributes('disabled')).toBeDefined()
+    await assistant.get('[data-test="student-class-filter"]').setValue('11')
     expect(assistant.find('[data-test="sms-row"]').exists()).toBe(true)
     await assistant.get('[data-test="select-for-sms"]').trigger('click')
     expect(assistant.text()).toContain('수신 가능 건수는 미리보기')
     expect(assistant.text()).not.toContain('수신 가능한 대표번호 0개')
     await assistant.get('[data-test="open-parent-sms"]').trigger('click')
     const composer = assistant.findComponent({ name: 'SmsComposerDialog' })
+    expect(composer.props('assistantClassId')).toBe(11)
     expect(composer.props('studentIds')).toEqual([3])
     expect(composer.props('direct')).toBe(false)
     expect(assistant.find('[data-test="open-direct-sms"]').exists()).toBe(false)
     expect(assistant.find('[data-test="sms-history"]').exists()).toBe(true)
     expect(assistant.find('[data-test="edit-contacts"]').exists()).toBe(false)
     expect(assistant.find('[data-test="bulk-contacts"]').exists()).toBe(false)
-    expect((await mountView('ASSISTANT', completed)).find('[data-test="sms-row"]').exists()).toBe(false)
+    const ended = await mountView('ASSISTANT', completed)
+    await ended.get('[data-test="student-class-filter"]').setValue('11')
+    expect(ended.find('[data-test="sms-row"]').exists()).toBe(false)
   })
 
   it('issues only for a managed student and copies the invitation without the PIN', async () => {

@@ -46,7 +46,7 @@ public class SmsAccountService {
         // Multiple keys can belong to one organization. Bind the verified billing ID, never a form value.
         String userId = client.verifyAccount(new SmsCredentials(null, teacherId, null, null, apiKey, secret, sender));
         if (repository.existsByUserIdIgnoreCaseAndTeacherIdNot(userId, teacherId)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "다른 사용자가 이미 연결한 솔라피 계정입니다. 본인 전용 솔라피 계정을 연결해 주세요.");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "다른 선생님이 연결한 솔라피 계정입니다.");
         }
         TeacherSmsAccount account = repository.findLockedByTeacherId(teacherId).orElseGet(TeacherSmsAccount::new);
         account.setTeacherId(teacherId);
@@ -77,11 +77,17 @@ public class SmsAccountService {
 
     @Transactional(readOnly = true)
     public SmsCredentials credentials() {
-        Long teacherId = teacherId();
+        return credentialsFor(teacherId(), false);
+    }
+
+    // Batch callers must derive the payer from a verified class assignment or a stored batch.
+    SmsCredentials credentialsFor(Long teacherId, boolean lock) {
         requireAvailable();
-        TeacherSmsAccount account = repository.findByTeacherId(teacherId)
-                .filter(this::isSolapiAccount)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "먼저 본인의 솔라피 계정을 연결해 주세요."));
+        var result = lock ? repository.findLockedByTeacherId(teacherId) : repository.findByTeacherId(teacherId);
+        TeacherSmsAccount account = result.filter(this::isSolapiAccount)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                        teacherId.equals(TenantContext.current().teacherId()) ? "먼저 본인의 솔라피 계정을 연결해 주세요."
+                                : "담당 선생님의 솔라피 계정 연결이 필요합니다."));
         String encrypted = account.getEncryptedApiKey().substring(SOLAPI_PREFIX.length());
         String[] pair = cipher.decrypt(teacherId, encrypted).split("\n", 2);
         if (pair.length != 2) throw new ResponseStatusException(HttpStatus.CONFLICT, "솔라피 계정을 다시 연결해 주세요.");
@@ -117,9 +123,8 @@ public class SmsAccountService {
     private Long teacherId() {
         TenantContext.Context context = TenantContext.current();
         if (context == null || context.teacherId() == null || context.academyId() == null
-                || (context.role() != TeacherAcademyRole.TEACHER && context.role() != TeacherAcademyRole.ACADEMY_ADMIN
-                    && context.role() != TeacherAcademyRole.ASSISTANT)) {
-            throw new ForbiddenException("선생님 또는 조교 인증이 필요합니다.");
+                || (context.role() != TeacherAcademyRole.TEACHER && context.role() != TeacherAcademyRole.ACADEMY_ADMIN)) {
+            throw new ForbiddenException("선생님 인증이 필요합니다.");
         }
         return context.teacherId();
     }

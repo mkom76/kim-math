@@ -8,7 +8,8 @@ public record SmsPreviewRequest(
         @Size(max = 500) List<@NotNull @Positive Long> studentIds,
         @NotNull @Pattern(regexp = "GENERAL|DIRECT") String purpose,
         @NotBlank @Size(max = 2000) String message,
-        @Size(max = 500) List<@NotBlank @Size(max = 32) String> phones) {
+        @Size(max = 500) List<@NotBlank @Size(max = 32) String> phones,
+        @Positive Long assistantClassId) {
 
     public SmsPreviewRequest {
         if (studentIds == null) studentIds = List.of();
@@ -17,6 +18,10 @@ public record SmsPreviewRequest(
 
     public SmsPreviewRequest(String requestId, List<Long> studentIds, String purpose, String message) {
         this(requestId, studentIds, purpose, message, List.of());
+    }
+
+    public SmsPreviewRequest(String requestId, List<Long> studentIds, String purpose, String message, List<String> phones) {
+        this(requestId, studentIds, purpose, message, phones, null);
     }
 
     @Override public String toString() { return "SmsPreviewRequest[content=REDACTED]"; }

@@ -102,7 +102,7 @@ onBeforeUnmount(() => { generation++ })
   <el-card shadow="never" style="margin-bottom: 24px" data-test="sms-account-settings" v-loading="busy">
     <template #header><strong>내 문자 계정 연결</strong></template>
     <p class="sms-description">API Key를 발급한 솔라피 조직에 본인 명의의 발신번호를 등록해 주세요. 연결할 때는 계정과 발신번호만 확인하며 문자는 발송되지 않습니다.</p>
-    <p v-if="auth.isAssistant" class="sms-description">조교 본인의 솔라피 계정을 연결하세요. 배정된 반의 대표 보호자에게만 보낼 수 있으며, 요금은 본인 계정에서 차감됩니다.</p>
+    <p class="sms-description">내 반에 배정된 조교도 이 발신번호로 해당 반의 대표 보호자에게 문자를 보낼 수 있습니다. 요금은 내 솔라피 계정에서 차감됩니다.</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <el-alert v-if="account?.message" :title="account.message" type="info" :closable="false" />
     <template v-if="account">

@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { smsAPI, smsError, smsStatusLabel, type SmsAccount, type SmsBalance, type SmsBatch } from '@/api/sms'
 
-const props = defineProps<{ visible: boolean; studentIds: number[]; direct?: boolean; initialBatch?: SmsBatch | null }>()
+const props = defineProps<{ visible: boolean; studentIds: number[]; assistantClassId?: number; direct?: boolean; initialBatch?: SmsBatch | null }>()
 const emit = defineEmits<{ (e: 'update:visible', value: boolean): void; (e: 'sent'): void }>()
 const auth = useAuthStore()
 const router = useRouter()
@@ -32,7 +32,10 @@ let generation = 0
 let requestId = ''
 let inputKey = ''
 let initialBatchId: number | undefined
-const canPreview = computed(() => account.value?.available && account.value.connected && message.value.trim().length > 0 &&
+const accountReady = computed(() => auth.isAssistant
+  ? !isDirect.value && props.assistantClassId != null
+  : account.value?.available && account.value.connected)
+const canPreview = computed(() => accountReady.value && message.value.trim().length > 0 &&
   (isDirect.value ? phones.value.length > 0 && !phoneIssue.value : props.studentIds.length > 0 && props.studentIds.length <= 500))
 // Keep the full, locally typed numbers only for the current preview. History stays masked.
 const displayedRecipients = computed(() => {
@@ -42,13 +45,17 @@ const displayedRecipients = computed(() => {
   return current.recipients.map((recipient, i) => ({ ...recipient, phone: phones.value[i] ?? recipient.phone }))
 })
 const estimatedCost = computed(() => {
-  if (!draft.value || !balance.value || draft.value.status !== 'DRAFT') return null
+  if (!draft.value || draft.value.status !== 'DRAFT') return null
+  if (draft.value.billing) return draft.value.billing.estimatedCost.toLocaleString('ko-KR')
+  if (!balance.value) return null
   const price = draft.value.messageType === 'SMS' ? balance.value.smsPrice : balance.value.lmsPrice
   return (price * draft.value.recipients.length).toLocaleString('ko-KR')
 })
 const canSend = computed(() =>
   draft.value?.status === 'DRAFT' && draft.value.recipients.length > 0 && !needsStatusCheck.value &&
-  account.value?.connected && account.value.available && !draft.value.testMode
+  accountReady.value && !draft.value.testMode &&
+  (auth.isAssistant ? draft.value.assistantClassId === props.assistantClassId && !!draft.value.billing
+    : draft.value.assistantClassId == null)
 )
 
 function reset() {
@@ -65,12 +72,13 @@ function reset() {
 }
 
 async function load() {
-  const key = isDirect.value ? 'direct' : props.studentIds.join(',')
+  const key = isDirect.value ? 'direct' : [props.assistantClassId, ...props.studentIds].join(',')
   if (key !== inputKey || initialBatchId !== props.initialBatch?.id || !needsStatusCheck.value) {
     reset()
     inputKey = key
     initialBatchId = props.initialBatch?.id
   }
+  if (auth.isAssistant) return
   const run = generation
   busy.value = true
   try {
@@ -107,7 +115,8 @@ async function preview() {
   try {
     const response = await smsAPI.preview(isDirect.value
       ? { requestId, phones: phones.value, purpose: 'DIRECT', message: message.value }
-      : { requestId, studentIds: [...props.studentIds], purpose: 'GENERAL', message: message.value })
+      : { requestId, studentIds: [...props.studentIds], purpose: 'GENERAL', message: message.value,
+          ...(auth.isAssistant ? { assistantClassId: props.assistantClassId } : {}) })
     if (run === generation) draft.value = response.data
   } catch (cause) {
     if (run === generation) error.value = smsError(cause, '미리보기를 불러오지 못했습니다. 다시 누르면 같은 요청을 확인합니다.')
@@ -127,7 +136,7 @@ async function send() {
     if (run !== generation) return
     draft.value = response.data
     emit('sent')
-    if (!response.data.testMode && ['ACCEPTED', 'PARTIAL'].includes(response.data.status)) await loadBalance(run)
+    if (!auth.isAssistant && !response.data.testMode && ['ACCEPTED', 'PARTIAL'].includes(response.data.status)) await loadBalance(run)
   } catch (cause) {
     if (run !== generation) return
     // A validation conflict occurs before dispatch. A lost response needs a status check.
@@ -174,7 +183,7 @@ function newMessage() {
 
 watch(() => props.visible, visible => { if (visible) void load() }, { immediate: true })
 watch([message, phoneInput], () => { if (!draft.value && !busy.value) requestId = '' })
-watch(() => [auth.userId, auth.activeAcademyId, auth.activeRole], () => {
+watch(() => [auth.userId, auth.activeAcademyId, auth.activeRole, props.assistantClassId], () => {
   reset()
   inputKey = ''
   emit('update:visible', false)
@@ -191,6 +200,7 @@ onBeforeUnmount(() => { generation++ })
       <el-button v-if="account?.available && !account.connected" @click="emit('update:visible', false); router.push('/settings')">문자 계정 연결하기</el-button>
       <p v-if="balance">솔라피 잔액 {{ balance.balance.toLocaleString() }}원 · 포인트 {{ balance.point.toLocaleString() }}P · 하루 발송 한도 별도</p>
       <template v-if="!draft">
+        <p v-if="auth.isAssistant">반 담당 선생님의 발신번호와 솔라피 잔액을 사용합니다. 미리보기에서 담당 선생님과 예상 차감액을 확인하세요.</p>
         <p v-if="isDirect">입력한 번호에만 보냅니다. 학생 선택 목록은 포함되지 않습니다.</p>
         <p v-else>선택한 학생 {{ studentIds.length }}명 · 학생별로 문자 수신을 켠 대표 보호자 한 명에게만 보냅니다. 같은 번호는 한 번만 발송합니다.</p>
         <el-alert v-if="studentIds.length > 500" title="한 번에 최대 500명을 선택해 주세요." type="warning" :closable="false" />
@@ -210,6 +220,7 @@ onBeforeUnmount(() => { generation++ })
       <template v-else>
         <div class="sms-summary">
           <el-tag>{{ smsStatusLabel[draft.status] }}</el-tag>
+          <strong v-if="draft.billing">{{ draft.billing.className }} · {{ draft.billing.ownerName }} 선생님 계정</strong>
           <strong>{{ draft.messageType }} {{ draft.recipients.length }}건</strong>
           <span v-if="estimatedCost !== null">예상 차감액 {{ estimatedCost }}원</span>
           <span>발신번호 {{ draft.sender }}</span>
@@ -220,6 +231,7 @@ onBeforeUnmount(() => { generation++ })
         <el-alert v-if="draft.note" :title="draft.note" type="info" :closable="false" />
         <el-alert v-if="draft.testMode && draft.status === 'DRAFT'" title="이전 미리보기는 발송할 수 없습니다. 새로 미리보기 해주세요." type="warning" :closable="false" />
         <el-alert v-else-if="!draft.recipients.length" title="발송할 대표번호가 없습니다. 아래 제외 사유를 확인해 주세요." type="warning" :closable="false" />
+        <el-alert v-else-if="auth.isAssistant && draft.status === 'DRAFT' && !draft.billing && !needsStatusCheck" title="내용 수정 후 다시 미리보기에서 발송 계정을 확인하세요." type="info" :closable="false" />
         <el-alert v-else-if="draft.status === 'DRAFT' && !needsStatusCheck" title="수신자와 내용을 확인해 주세요. 발송 버튼을 누르면 솔라피 포인트와 잔액에서 요금이 차감됩니다." type="info" :closable="false" />
         <el-alert v-else-if="draft.status === 'UNKNOWN' || draft.status === 'SENDING' || needsStatusCheck" title="접수 여부가 확정되지 않았습니다. 새 문자를 만들어 재발송하기 전에 상태와 솔라피 내역을 확인해 주세요." type="warning" :closable="false" />
         <p v-else-if="!draft.testMode" class="sms-help">발송 접수는 수신 완료를 뜻하지 않습니다. 결과 조회로 수신 상태를 확인해 주세요.</p>

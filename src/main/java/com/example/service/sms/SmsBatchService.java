@@ -6,6 +6,8 @@ import com.example.dto.SmsBatchSummary;
 import com.example.dto.SmsPreviewRequest;
 import com.example.entity.*;
 import com.example.exception.ForbiddenException;
+import com.example.repository.ClassAssistantRepository;
+import com.example.repository.ClassAssistantRepository.SmsAssignment;
 import com.example.repository.SmsBatchRepository;
 import com.example.repository.StudentRepository;
 import com.example.service.AuthorizationService;
@@ -18,6 +20,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -29,6 +32,7 @@ import java.util.stream.Collectors;
 public class SmsBatchService {
     private final SmsBatchRepository batches;
     private final StudentRepository students;
+    private final ClassAssistantRepository assignments;
     private final AuthorizationService authorization;
     private final SmsAccountService accounts;
     private final SmsClient client;
@@ -39,11 +43,12 @@ public class SmsBatchService {
     private static final Charset SMS_CHARSET = Charset.forName("EUC-KR");
 
     public SmsBatchService(SmsBatchRepository batches,
-            StudentRepository students,
+            StudentRepository students, ClassAssistantRepository assignments,
             AuthorizationService authorization, SmsAccountService accounts, SmsClient client,
             EntityManager em, PlatformTransactionManager manager) {
         this.batches = batches;
         this.students = students;
+        this.assignments = assignments;
         this.authorization = authorization;
         this.accounts = accounts;
         this.client = client;
@@ -54,36 +59,39 @@ public class SmsBatchService {
     }
 
     public SmsBatchDto preview(SmsPreviewRequest request) {
+        var ctx = teacher();
         checkPurpose(request.purpose());
+        if ((ctx.role() == TeacherAcademyRole.ASSISTANT) != (request.assistantClassId() != null)) {
+            throw new ForbiddenException("조교는 배정된 반을 하나 선택해 주세요.");
+        }
         if (DIRECT.equals(request.purpose()) && request.studentIds().isEmpty() && !request.phones().isEmpty()) {
             List<String> phones = request.phones().stream().map(SmsBatchService::directPhone).distinct().toList();
-            return prepare(new SmsPreviewRequest(request.requestId(), List.of(), DIRECT, request.message(), phones));
+            return prepare(ctx, new SmsPreviewRequest(request.requestId(), List.of(), DIRECT, request.message(), phones));
         }
         if ("GENERAL".equals(request.purpose()) && !request.studentIds().isEmpty() && request.phones().isEmpty()) {
-            return prepare(request);
+            return prepare(ctx, request);
         }
         throw new IllegalArgumentException("학생 선택 또는 번호 직접 입력 중 한 가지 방법으로 수신자를 지정해 주세요.");
     }
 
-    private SmsBatchDto prepare(SmsPreviewRequest request) {
-        var ctx = teacher();
+    private SmsBatchDto prepare(TenantContext.Context ctx, SmsPreviewRequest request) {
         int bytes = messageBytes(request.message());
-        // Serializing preparation on the personal account also makes duplicate request IDs safe.
-        return tx.execute(ignored -> {
-            var initial = accounts.credentials();
-            TeacherSmsAccount account = em.find(TeacherSmsAccount.class, initial.accountId(), LockModeType.PESSIMISTIC_WRITE);
-            em.refresh(account);
-            var credentials = accounts.credentials();
+        Prepared prepared = tx.execute(ignored -> {
+            var assignment = request.assistantClassId() == null ? null : assignment(ctx, request.assistantClassId());
+            Long payer = assignment == null ? ctx.teacherId() : assignment.getOwnerId();
+            var credentials = accounts.credentialsFor(payer, true);
             String hash = requestHash(request, ctx.academyId());
             var existing = batches.findByTeacherIdAndRequestId(ctx.teacherId(), request.requestId());
             if (existing.isPresent()) {
                 if (!hash.equals(existing.get().getRequestHash())) {
                     throw conflict("같은 요청 번호로 다른 문자를 준비할 수 없습니다. 새로 미리보기 해주세요.");
                 }
-                return SmsBatchDto.from(existing.get());
+                if (assignment != null) checkAccount(existing.get(), credentials);
+                return new Prepared(SmsBatchDto.from(existing.get()), assignment, credentials);
             }
             SmsBatch batch = new SmsBatch();
             batch.setTeacherId(ctx.teacherId());
+            batch.setAssistantClassId(request.assistantClassId());
             batch.setAcademyId(ctx.academyId());
             batch.setAccountId(credentials.accountId());
             batch.setAccountRevision(credentials.revision());
@@ -109,10 +117,10 @@ public class SmsBatchService {
                     recipient.setText(request.message());
                     batch.getRecipients().add(recipient);
                 }
-                return SmsBatchDto.from(batches.saveAndFlush(batch));
+                return new Prepared(SmsBatchDto.from(batches.saveAndFlush(batch)), assignment, credentials);
             }
             Set<String> seenPhones = new HashSet<>();
-            for (Student student : lockStudents(request.studentIds())) {
+            for (Student student : lockStudents(request.studentIds(), request.assistantClassId())) {
                 SmsRecipient recipient = new SmsRecipient();
                 recipient.setBatch(batch);
                 recipient.setStudentId(student.getId());
@@ -133,8 +141,26 @@ public class SmsBatchService {
                 recipient.setPhone(phone);
                 recipient.setText(request.message());
             }
-            return SmsBatchDto.from(batches.saveAndFlush(batch));
+            return new Prepared(SmsBatchDto.from(batches.saveAndFlush(batch)), assignment, credentials);
         });
+        var dto = prepared.dto();
+        if (prepared.assignment() == null || !"DRAFT".equals(dto.status())) return dto;
+        BigDecimal cost = BigDecimal.ZERO;
+        if (!dto.recipients().isEmpty()) {
+            // Never hold database locks while calling the provider or expose the owner's balance.
+            var rates = client.remain(prepared.credentials());
+            var price = "SMS".equals(dto.messageType()) ? rates.smsPrice() : rates.lmsPrice();
+            cost = price.multiply(BigDecimal.valueOf(dto.recipients().size()));
+        }
+        return dto.withBilling(new SmsBatchDto.Billing(prepared.assignment().getOwnerName(),
+                prepared.assignment().getClassName(), cost));
+    }
+
+    private record Prepared(SmsBatchDto dto, SmsAssignment assignment, SmsCredentials credentials) {}
+
+    private SmsAssignment assignment(TenantContext.Context ctx, Long classId) {
+        return assignments.lockSmsAssignment(classId, ctx.teacherId(), ctx.academyId())
+                .orElseThrow(() -> new ForbiddenException("배정된 진행 중인 반과 담당 선생님을 확인해 주세요."));
     }
 
     private static GuardianContact primaryContact(Student student) {
@@ -153,10 +179,13 @@ public class SmsBatchService {
     }
 
     public SmsBatchDto send(Long id) {
-        SmsBatchDto before = get(id);
-        if (!"DRAFT".equals(before.status())) return before;
-        requireSendable(before.testMode(), before.purpose());
-        SmsCredentials credentials = accounts.credentials();
+        SmsCredentials credentials = tx.execute(ignored -> {
+            SmsBatch batch = owned(id, true);
+            if (!"DRAFT".equals(batch.getStatus())) return null;
+            requireSendable(batch.isTestMode(), batch.getPurpose());
+            return batchCredentials(batch);
+        });
+        if (credentials == null) return get(id);
         SmsClient.Balance balance = client.remain(credentials);
         Outbound outbound = tx.execute(ignored -> claim(id, credentials, balance));
         if (outbound == null) return get(id);
@@ -188,10 +217,8 @@ public class SmsBatchService {
         if (!"DRAFT".equals(batch.getStatus())) return null;
         TeacherSmsAccount account = em.find(TeacherSmsAccount.class, expected.accountId(), LockModeType.PESSIMISTIC_WRITE);
         em.refresh(account);
-        SmsCredentials current = accounts.credentials();
-        if (!batch.getAccountId().equals(current.accountId())
-                || !batch.getAccountRevision().equals(current.revision())
-                || !current.revision().equals(expected.revision())) {
+        SmsCredentials current = batchCredentials(batch);
+        if (!current.accountId().equals(expected.accountId()) || !current.revision().equals(expected.revision())) {
             throw conflict("연결된 문자 계정이 변경되었습니다. 새로 미리보기 해주세요.");
         }
         requireSendable(batch.isTestMode(), batch.getPurpose());
@@ -201,7 +228,10 @@ public class SmsBatchService {
         List<SmsClient.OutgoingMessage> messages = DIRECT.equals(batch.getPurpose())
                 ? directMessages(batch) : guardianMessages(batch);
         long remaining = "SMS".equals(batch.getMessageType()) ? balance.smsRemaining() : balance.lmsRemaining();
-        if (remaining < messages.size()) throw conflict("문자 잔액이 부족합니다. 솔라피에서 충전해주세요.");
+        if (remaining < messages.size()) {
+            throw conflict(batch.getAssistantClassId() == null ? "문자 잔액이 부족합니다. 솔라피에서 충전해주세요."
+                    : "문자 잔액이 부족합니다. 담당 선생님께 충전을 요청해 주세요.");
+        }
         batch.setStatus("SENDING");
         batch.setSentAt(LocalDateTime.now());
         batches.flush();
@@ -238,7 +268,7 @@ public class SmsBatchService {
         if (ids.isEmpty()) return Map.of();
         Set<String> requested = new HashSet<>(phones);
         Map<String, ContactRef> contacts = new HashMap<>();
-        for (Student student : lockStudents(ids)) {
+        for (Student student : lockStudents(ids, null)) {
             for (GuardianContact contact : student.getGuardianContacts()) {
                 String phone = normalizePhone(contact.getPhone());
                 if (!requested.contains(phone)) continue;
@@ -278,11 +308,11 @@ public class SmsBatchService {
         // A purge or account merge may have removed or reassigned rows since preview.
         var snapshot = new SmsPreviewRequest(batch.getRequestId(),
                 batch.getRecipients().stream().map(SmsRecipient::getStudentId).toList(),
-                batch.getPurpose(), recipients.getFirst().getText());
+                batch.getPurpose(), recipients.getFirst().getText(), List.of(), batch.getAssistantClassId());
         if (!batch.getRequestHash().equals(requestHash(snapshot, batch.getAcademyId()))) {
             throw conflict("학생 목록이 변경되었습니다. 다시 미리보기 해주세요.");
         }
-        var selected = lockStudents(recipients.stream().map(SmsRecipient::getStudentId).toList());
+        var selected = lockStudents(recipients.stream().map(SmsRecipient::getStudentId).toList(), batch.getAssistantClassId());
         var byId = selected.stream().collect(Collectors.toMap(Student::getId, s -> s));
         Set<String> seen = new HashSet<>();
         List<SmsClient.OutgoingMessage> messages = new ArrayList<>();
@@ -307,7 +337,8 @@ public class SmsBatchService {
 
     private void finish(Long id, String status, String messageId, String note, Set<String> rejectedPhones) {
         tx.executeWithoutResult(ignored -> {
-            SmsBatch batch = owned(id, true);
+            // Persist the provider result even if the assignment changed during the HTTP call.
+            SmsBatch batch = locked(id);
             batch.setStatus(status);
             batch.setProviderMessageId(messageId);
             batch.setNote(note);
@@ -320,28 +351,22 @@ public class SmsBatchService {
     }
 
     public SmsBatchDto get(Long id) {
-        return tx.execute(ignored -> SmsBatchDto.from(owned(id, true)));
+        return tx.execute(ignored -> SmsBatchDto.from(owned(id, false)));
     }
 
     public List<SmsBatchSummary> list() {
         var ctx = teacher();
-        return batches.history(ctx.teacherId(), ctx.academyId(), LocalDateTime.now().minusMinutes(1), PageRequest.of(0, 50));
+        return batches.history(ctx.teacherId(), ctx.academyId(),
+                ctx.role() == TeacherAcademyRole.ASSISTANT, LocalDateTime.now().minusMinutes(1), PageRequest.of(0, 50));
     }
 
     public SmsBatchDto refresh(Long id) {
         SmsBatchDto batch = get(id);
         if (batch.testMode() || batch.providerMessageId() == null) return batch;
-        SmsCredentials credentials = accounts.credentials();
-        tx.executeWithoutResult(ignored -> {
-            SmsBatch stored = owned(id, false);
-            if (!stored.getAccountId().equals(credentials.accountId())
-                    || !stored.getAccountRevision().equals(credentials.revision())) {
-                throw conflict("발송 당시 계정 연결이 변경되어 솔라피 사이트에서 결과를 확인해주세요.");
-            }
-        });
+        SmsCredentials credentials = tx.execute(ignored -> batchCredentials(owned(id, false)));
         var deliveries = client.deliveries(credentials, batch.providerMessageId());
         return tx.execute(ignored -> {
-            SmsBatch stored = owned(id, true);
+            SmsBatch stored = owned(id, false);
             for (SmsRecipient recipient : stored.getRecipients()) {
                 if (recipient.getSkipReason() != null || "접수 실패".equals(recipient.getDeliveryState())) continue;
                 var matching = deliveries.stream()
@@ -356,18 +381,50 @@ public class SmsBatchService {
         });
     }
 
-    private SmsBatch owned(Long id, boolean lock) {
-        var ctx = teacher();
-        SmsBatch batch = (lock ? batches.findLockedById(id) : batches.findById(id))
+    private SmsBatch locked(Long id) {
+        var batch = batches.findLockedById(id)
                 .orElseThrow(() -> new ForbiddenException("문자 내역에 접근할 수 없습니다."));
-        // OSIV can retain an earlier DRAFT from get() across transactions in the same request.
-        // The lock must refresh that snapshot before deciding whether to send.
-        if (lock) em.refresh(batch);
-        if (!ctx.teacherId().equals(batch.getTeacherId()) || !ctx.academyId().equals(batch.getAcademyId())) {
-            throw new ForbiddenException("본인의 현재 학원 문자 내역만 확인할 수 있습니다.");
-        }
-        if (lock) markStale(batch);
+        // OSIV can retain an earlier DRAFT across transactions in the same request.
+        em.refresh(batch);
         return batch;
+    }
+
+    private SmsBatch owned(Long id, boolean sending) {
+        var ctx = teacher();
+        SmsBatch batch = locked(id);
+        boolean actor = ctx.teacherId().equals(batch.getTeacherId());
+        if (!ctx.academyId().equals(batch.getAcademyId()) || (sending && !actor)) {
+            throw new ForbiddenException("본인의 현재 학원 문자만 발송할 수 있습니다.");
+        }
+        Long payer = ctx.teacherId();
+        if (ctx.role() == TeacherAcademyRole.ASSISTANT) {
+            if (!actor || batch.getAssistantClassId() == null) {
+                throw new ForbiddenException("배정된 반에서 직접 작성한 문자만 확인할 수 있습니다.");
+            }
+            payer = assignment(ctx, batch.getAssistantClassId()).getOwnerId();
+        } else if (sending && batch.getAssistantClassId() != null) {
+            throw new ForbiddenException("조교가 작성한 문자는 해당 조교만 발송할 수 있습니다.");
+        }
+        if (!payer.equals(em.find(TeacherSmsAccount.class, batch.getAccountId()).getTeacherId())) {
+            throw new ForbiddenException("발송 계정이 다릅니다. 반 담당자를 확인해 주세요.");
+        }
+        markStale(batch);
+        return batch;
+    }
+
+    private SmsCredentials batchCredentials(SmsBatch batch) {
+        Long payer = em.find(TeacherSmsAccount.class, batch.getAccountId()).getTeacherId();
+        var credentials = accounts.credentialsFor(payer, false);
+        checkAccount(batch, credentials);
+        return credentials;
+    }
+
+    private static void checkAccount(SmsBatch batch, SmsCredentials credentials) {
+        if (!batch.getAccountId().equals(credentials.accountId())
+                || !batch.getAccountRevision().equals(credentials.revision())) {
+            throw conflict("DRAFT".equals(batch.getStatus()) ? "연결된 문자 계정이 변경되었습니다. 새로 미리보기 해주세요."
+                    : "발송 당시 계정 연결이 변경되어 솔라피 사이트에서 결과를 확인해주세요.");
+        }
     }
 
     private void markStale(SmsBatch batch) {
@@ -378,11 +435,11 @@ public class SmsBatchService {
         }
     }
 
-    private List<Student> lockStudents(List<Long> ids) {
+    private List<Student> lockStudents(List<Long> ids, Long assistantClassId) {
         List<Long> unique = ids.stream().distinct().sorted().toList();
         List<Student> locked = students.findAllLockedById(unique);
         if (locked.size() != unique.size()) throw new ForbiddenException("학생에 접근할 수 없습니다.");
-        authorization.assertCanSendSms(locked);
+        authorization.assertCanSendSms(locked, assistantClassId);
         return locked;
     }
 
@@ -407,7 +464,9 @@ public class SmsBatchService {
 
     private static String requestHash(SmsPreviewRequest request, Long academyId) {
         try {
-            String content = academyId + "|" + request.purpose() + "|"
+            String content = academyId + "|"
+                    + (request.assistantClassId() == null ? "" : "class=" + request.assistantClassId() + "|")
+                    + request.purpose() + "|"
                     + (DIRECT.equals(request.purpose()) ? request.phones() : request.studentIds().stream().distinct().sorted().toList())
                     + "|" + Objects.toString(request.message(), "");
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content.getBytes(StandardCharsets.UTF_8)));

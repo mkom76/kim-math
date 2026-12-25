@@ -19,13 +19,24 @@ public interface SmsBatchRepository extends JpaRepository<SmsBatch, Long> {
             select new com.example.dto.SmsBatchSummary(b.id, b.createdAt,
                 case when b.status = 'SENDING' and b.sentAt < :stale then 'UNKNOWN' else b.status end,
                 b.testMode, b.messageType, count(r.id),
-                b.purpose)
+                b.purpose, b.assistantClassId, actor.name, owner.name, c.name)
             from SmsBatch b left join b.recipients r on r.skipReason is null
-            where b.teacherId = :teacherId and b.academyId = :academyId
-            group by b.id, b.createdAt, b.status, b.sentAt, b.testMode, b.messageType, b.purpose
+            join TeacherSmsAccount account on account.id = b.accountId
+            join Teacher actor on actor.id = b.teacherId
+            join Teacher owner on owner.id = account.teacherId
+            left join AcademyClass c on c.id = b.assistantClassId and c.academy.id = b.academyId
+            where b.academyId = :academyId and (
+                (:assistant = false and account.teacherId = :teacherId)
+                or (:assistant = true and b.teacherId = :teacherId and c.endedAt is null
+                    and c.ownerTeacherId = account.teacherId
+                    and exists (select 1 from ClassAssistant ca where ca.classId = c.id and ca.teacherId = :teacherId)
+                    and exists (select 1 from TeacherAcademy ta where ta.academyId = b.academyId
+                        and ta.teacherId = account.teacherId and ta.role in ('TEACHER', 'ACADEMY_ADMIN'))))
+            group by b.id, b.createdAt, b.status, b.sentAt, b.testMode, b.messageType, b.purpose,
+                     b.assistantClassId, actor.name, owner.name, c.name
             order by b.id desc
             """)
-    List<SmsBatchSummary> history(Long teacherId, Long academyId, LocalDateTime stale, Pageable page);
+    List<SmsBatchSummary> history(Long teacherId, Long academyId, boolean assistant, LocalDateTime stale, Pageable page);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select b from SmsBatch b where b.id = :id")

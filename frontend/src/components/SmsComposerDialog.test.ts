@@ -28,18 +28,38 @@ describe('SmsComposerDialog', () => {
     vi.mocked(smsAPI.send).mockResolvedValue({ data: { ...draft, status: 'ACCEPTED', providerMessageId: 'provider-1' } } as never)
   })
 
-  async function setup(direct = false) {
+  async function setup(direct = false, assistantClassId?: number) {
     const pinia = createPinia()
     const auth = useAuthStore(pinia)
     auth.userId = 10
+    if (assistantClassId) auth.activeRole = 'ASSISTANT'
     auth.activeAcademyId = 1
     const wrapper = mount(SmsComposerDialog, {
-      props: { visible: true, studentIds: [3, 4], direct },
+      props: { visible: true, studentIds: [3, 4], direct, assistantClassId },
       global: { plugins: [pinia], stubs: smsTestStubs, directives: { loading: () => {} } },
     })
     await flushPromises()
     return { wrapper, auth }
   }
+
+  it('shows the selected class payer and charge without accessing personal credentials or balances', async () => {
+    vi.mocked(smsAPI.preview).mockResolvedValue({ data: {
+      ...draft, assistantClassId: 11, billing: { ownerName: '김수학', className: '심화반', estimatedCost: 45 },
+    } } as never)
+    const { wrapper } = await setup(false, 11)
+    await wrapper.get('[data-test="sms-message"]').setValue('수업 안내')
+    await wrapper.get('[data-test="sms-preview"]').trigger('click')
+    await flushPromises()
+    expect(smsAPI.preview).toHaveBeenCalledExactlyOnceWith({ requestId: expect.any(String), studentIds: [3, 4],
+      assistantClassId: 11, purpose: 'GENERAL', message: '수업 안내' })
+    expect(wrapper.text()).toContain('심화반 · 김수학 선생님 계정')
+    expect(wrapper.text()).toContain('예상 차감액 45원')
+    await wrapper.get('[data-test="sms-send"]').trigger('click')
+    await flushPromises()
+    expect(smsAPI.send).toHaveBeenCalledExactlyOnceWith(41)
+    expect(smsAPI.getAccount).not.toHaveBeenCalled()
+    expect(smsAPI.getBalance).not.toHaveBeenCalled()
+  })
 
   it('previews server counts and requires a separate click to send the saved batch', async () => {
     const { wrapper } = await setup()
