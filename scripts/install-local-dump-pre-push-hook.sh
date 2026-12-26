@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-HOOK_DIR="$REPO_ROOT/.git/hooks"
+HOOK_DIR="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
 HOOK_PATH="$HOOK_DIR/pre-push"
 BACKUP_PATH="$HOOK_DIR/pre-push.before-local-mysql-dump"
 MARKER="kim-math-local-mysql-dump"
@@ -29,9 +29,14 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 
-"$REPO_ROOT/scripts/dump-mysql-local.sh" --label prepush
+COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir)"
+# Linked worktrees can share the primary checkout's local-only backup settings.
+if [[ -z "${MYSQL_DUMP_ENV_FILE:-}" && ! -f "$REPO_ROOT/.env.local-mysql-dump" && -f "$COMMON_DIR/../.env.local-mysql-dump" ]]; then
+    export MYSQL_DUMP_ENV_FILE="$COMMON_DIR/../.env.local-mysql-dump"
+fi
+(umask 077; "$REPO_ROOT/scripts/dump-mysql-local.sh" --label prepush)
 
-PREVIOUS_HOOK="$REPO_ROOT/.git/hooks/pre-push.before-local-mysql-dump"
+PREVIOUS_HOOK="$COMMON_DIR/hooks/pre-push.before-local-mysql-dump"
 if [[ -x "$PREVIOUS_HOOK" ]]; then
     exec "$PREVIOUS_HOOK" "$@"
 fi
