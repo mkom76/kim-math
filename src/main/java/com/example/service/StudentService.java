@@ -70,7 +70,6 @@ public class StudentService {
         if (ctx == null) {
             throw new ForbiddenException("인증 컨텍스트가 없습니다");
         }
-        authorizationService.assertNotAssistant();
 
         // Force active academy from session — ignore dto.academyId if it differs
         if (dto.getAcademyId() != null && !dto.getAcademyId().equals(ctx.academyId())) {
@@ -84,6 +83,7 @@ public class StudentService {
 
         // Ensure target class belongs to the active academy and caller may access it
         authorizationService.assertCanModifyClass(academyClass);
+        authorizationService.assertAssistantAssigned(academyClass.getId());
         AcademyClassPolicy.assertActive(academyClass);
 
         String pin = StudentBulkService.last4Digits(dto.getParentPhone());

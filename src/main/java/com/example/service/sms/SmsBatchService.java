@@ -60,9 +60,8 @@ public class SmsBatchService {
 
     public SmsBatchDto preview(SmsPreviewRequest request) {
         var ctx = teacher();
-        checkPurpose(request.purpose());
-        if ((ctx.role() == TeacherAcademyRole.ASSISTANT) != (request.assistantClassId() != null)) {
-            throw new ForbiddenException("조교는 배정된 반을 하나 선택해 주세요.");
+        if (request.assistantClassId() != null && (ctx.role() != TeacherAcademyRole.ASSISTANT || DIRECT.equals(request.purpose()))) {
+            throw new ForbiddenException("담당 선생님 계정은 배정된 반의 대표번호 발송에만 사용할 수 있습니다.");
         }
         if (DIRECT.equals(request.purpose()) && request.studentIds().isEmpty() && !request.phones().isEmpty()) {
             List<String> phones = request.phones().stream().map(SmsBatchService::directPhone).distinct().toList();
@@ -238,15 +237,8 @@ public class SmsBatchService {
         return new Outbound(current, messages, batch.getMessageType());
     }
 
-    private void checkPurpose(String purpose) {
-        if (DIRECT.equals(purpose) && !authorization.hasGuardianManagementRole()) {
-            throw new ForbiddenException("조교는 배정된 반의 대표 보호자에게만 문자를 보낼 수 있습니다.");
-        }
-    }
-
     // A preview saved by a previous build must never turn into a billable request.
     private void requireSendable(boolean testMode, String purpose) {
-        checkPurpose(purpose);
         if (testMode || !("GENERAL".equals(purpose) || DIRECT.equals(purpose))) {
             throw conflict("이전 버전의 미리보기로는 발송할 수 없습니다. 새로 미리보기 해주세요.");
         }
@@ -398,10 +390,13 @@ public class SmsBatchService {
         }
         Long payer = ctx.teacherId();
         if (ctx.role() == TeacherAcademyRole.ASSISTANT) {
-            if (!actor || batch.getAssistantClassId() == null) {
-                throw new ForbiddenException("배정된 반에서 직접 작성한 문자만 확인할 수 있습니다.");
+            if (!actor) {
+                throw new ForbiddenException("직접 작성한 문자만 확인할 수 있습니다.");
             }
-            payer = assignment(ctx, batch.getAssistantClassId()).getOwnerId();
+            if (batch.getAssistantClassId() != null) {
+                if (DIRECT.equals(batch.getPurpose())) throw new ForbiddenException("직접 발송은 본인 계정만 가능합니다.");
+                payer = assignment(ctx, batch.getAssistantClassId()).getOwnerId();
+            }
         } else if (sending && batch.getAssistantClassId() != null) {
             throw new ForbiddenException("조교가 작성한 문자는 해당 조교만 발송할 수 있습니다.");
         }

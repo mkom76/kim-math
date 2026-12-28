@@ -110,7 +110,7 @@ describe('StudentsView enrollment management', () => {
     expect(composer.props('studentIds')).toEqual([])
   })
 
-  it('requires an assigned class for assistant SMS with no address book access', async () => {
+  it('supports own and assigned class SMS without address book access', async () => {
     const assigned: Student = { id: 3, name: '학생', grade: '고1', school: '고등학교', status: 'ACTIVE', academyId: 1,
       enrollments: [{ classId: 11, className: '기본반', status: 'ACTIVE', canManage: false, canInviteGuardian: false }] }
     const completed: Student = { ...assigned, id: 4,
@@ -119,8 +119,10 @@ describe('StudentsView enrollment management', () => {
       assigned, completed, { ...assigned, id: 5, withdrawnAt: '2026-11-15' }, { ...assigned, id: 6, academyId: 2 },
     ] } } as never)
     const assistant = await mountView('ASSISTANT', assigned)
-    expect(assistant.find('[data-test="sms-row"]').exists()).toBe(false)
-    expect(assistant.get('[data-test="select-for-sms"]').attributes('disabled')).toBeDefined()
+    expect(assistant.find('[data-test="sms-row"]').exists()).toBe(true)
+    await assistant.get('[data-test="select-for-sms"]').trigger('click')
+    await assistant.get('[data-test="open-parent-sms"]').trigger('click')
+    expect(assistant.findComponent({ name: 'SmsComposerDialog' }).props('assistantClassId')).toBeUndefined()
     await assistant.get('[data-test="student-class-filter"]').setValue('11')
     expect(assistant.find('[data-test="sms-row"]').exists()).toBe(true)
     await assistant.get('[data-test="select-for-sms"]').trigger('click')
@@ -131,7 +133,10 @@ describe('StudentsView enrollment management', () => {
     expect(composer.props('assistantClassId')).toBe(11)
     expect(composer.props('studentIds')).toEqual([3])
     expect(composer.props('direct')).toBe(false)
-    expect(assistant.find('[data-test="open-direct-sms"]').exists()).toBe(false)
+    await assistant.get('[data-test="open-direct-sms"]').trigger('click')
+    const directComposer = assistant.findComponent({ name: 'SmsComposerDialog' })
+    expect(directComposer.props('direct')).toBe(true)
+    expect(directComposer.props('assistantClassId')).toBeUndefined()
     expect(assistant.find('[data-test="sms-history"]').exists()).toBe(true)
     expect(assistant.find('[data-test="edit-contacts"]').exists()).toBe(false)
     expect(assistant.find('[data-test="bulk-contacts"]').exists()).toBe(false)
@@ -325,6 +330,8 @@ describe('StudentsView enrollment management', () => {
   it('shows a read-only membership action and hides basic edits for assistants', async () => {
     const wrapper = await mountView('ASSISTANT')
     expect(wrapper.text()).toContain('소속 보기')
+    expect(wrapper.text()).toContain('학생 추가')
+    expect(wrapper.text()).toContain('일괄 등록')
     expect(wrapper.find('[data-test="edit-student"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="student-privacy"]').exists()).toBe(false)
   })

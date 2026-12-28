@@ -16,7 +16,7 @@ it.each([
   ['TEACHER', 'DIRECT', true, null],
   ['TEACHER', 'GENERAL', false, 11],
   ['ASSISTANT', 'GENERAL', false, 11],
-  ['ASSISTANT', 'DIRECT', false, null],
+  ['ASSISTANT', 'DIRECT', true, null],
 ] as const)('limits draft resumption for %s viewing %s history', async (role, purpose, canResume, assistantClassId) => {
   vi.clearAllMocks()
   const pinia = createPinia()

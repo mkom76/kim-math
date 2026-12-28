@@ -123,7 +123,7 @@ public class SmsAccountService {
     private Long teacherId() {
         TenantContext.Context context = TenantContext.current();
         if (context == null || context.teacherId() == null || context.academyId() == null
-                || (context.role() != TeacherAcademyRole.TEACHER && context.role() != TeacherAcademyRole.ACADEMY_ADMIN)) {
+                || (context.role() != TeacherAcademyRole.ASSISTANT && context.role() != TeacherAcademyRole.TEACHER && context.role() != TeacherAcademyRole.ACADEMY_ADMIN)) {
             throw new ForbiddenException("선생님 인증이 필요합니다.");
         }
         return context.teacherId();

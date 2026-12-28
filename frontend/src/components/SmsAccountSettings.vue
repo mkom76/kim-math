@@ -129,7 +129,7 @@ onBeforeUnmount(() => { generation++ })
         <div>단문 {{ balance.smsPrice }}원 · 장문 {{ balance.lmsPrice }}원</div>
         <div class="sms-description">잔액과 포인트 기준으로 SMS {{ balance.smsRemaining.toLocaleString() }}건 / LMS {{ balance.lmsRemaining.toLocaleString() }}건을 보낼 수 있습니다. 하루 발송 한도는 별도입니다.</div>
       </div>
-      <div v-if="account.connected && account.available && !auth.isAssistant" class="sms-actions sms-direct">
+      <div v-if="account.connected && account.available" class="sms-actions sms-direct">
         <el-button :disabled="busy" data-test="sms-direct" @click="directVisible = true">수신번호 직접 입력</el-button>
         <SmsComposerDialog v-if="directVisible" v-model:visible="directVisible" direct :student-ids="[]" @sent="loadBalance()" />
       </div>

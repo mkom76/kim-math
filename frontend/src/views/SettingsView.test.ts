@@ -56,8 +56,8 @@ function mountAs(role: 'STUDENT' | 'TEACHER' | 'GUARDIAN', operator = false, sta
 describe('SettingsView', () => {
   beforeEach(() => push.mockClear())
 
-  it('limits personal SMS connections to teachers and administrators', () => {
-    expect(mountAs('TEACHER', false, 'ASSISTANT').findComponent({ name: 'SmsAccountSettings' }).exists()).toBe(false)
+  it('allows personal SMS connections for all staff', () => {
+    expect(mountAs('TEACHER', false, 'ASSISTANT').findComponent({ name: 'SmsAccountSettings' }).exists()).toBe(true)
     for (const role of ['TEACHER', 'ACADEMY_ADMIN'] as const) {
       expect(mountAs('TEACHER', false, role).findComponent({ name: 'SmsAccountSettings' }).exists()).toBe(true)
     }

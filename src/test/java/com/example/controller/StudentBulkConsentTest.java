@@ -48,7 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   <li>Re-using the token after consent is rejected.</li>
  *   <li>Expired token is rejected.</li>
  *   <li>Student login is blocked while PENDING_CONSENT, unblocked after consent.</li>
- *   <li>ASSISTANT role cannot bulk-create.</li>
+ *   <li>ASSISTANT role requires assignment.</li>
  * </ul>
  */
 @SpringBootTest(properties = "app.consent.parent-required=true")
@@ -205,7 +205,7 @@ class StudentBulkConsentTest {
     }
 
     @Test
-    void assistant_cannot_single_create() throws Exception {
+    void assistant_needs_assignment_for_single_create() throws Exception {
         String body = """
                 {
                   "name": "조교등록",
@@ -223,6 +223,13 @@ class StudentBulkConsentTest {
                         .contentType("application/json")
                         .content(body))
                 .andExpect(status().isForbidden());
+        em.persist(com.example.entity.ClassAssistant.builder().classId(clazz.getId()).teacherId(assistant.getId()).build());
+        em.flush();
+        mockMvc.perform(post("/api/students")
+                        .session(session(assistant, TeacherAcademyRole.ASSISTANT))
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().is2xxSuccessful());
     }
 
     // ---------------- bulk create ----------------
@@ -252,7 +259,7 @@ class StudentBulkConsentTest {
     }
 
     @Test
-    void assistant_cannot_bulk_create() throws Exception {
+    void assistant_needs_assignment_for_bulk_create() throws Exception {
         String body = """
                 {
                   "classId": %d,
@@ -266,6 +273,13 @@ class StudentBulkConsentTest {
                         .contentType("application/json")
                         .content(body))
                 .andExpect(status().isForbidden());
+        em.persist(com.example.entity.ClassAssistant.builder().classId(clazz.getId()).teacherId(assistant.getId()).build());
+        em.flush();
+        mockMvc.perform(post("/api/students/bulk")
+                        .session(session(assistant, TeacherAcademyRole.ASSISTANT))
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().is2xxSuccessful());
     }
 
     @Test

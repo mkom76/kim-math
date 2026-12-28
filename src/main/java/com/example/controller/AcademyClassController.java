@@ -26,6 +26,11 @@ public class AcademyClassController {
         return ResponseEntity.ok(academyClassService.getClasses(includeEnded, pageable));
     }
 
+    @GetMapping("/owner-options")
+    public java.util.List<AcademyClassService.OwnerOption> ownerOptions() {
+        return academyClassService.ownerOptions();
+    }
+
     @PostMapping
     public ResponseEntity<AcademyClassDto> createClass(@RequestBody AcademyClassDto dto) {
         return ResponseEntity.status(HttpStatus.CREATED)

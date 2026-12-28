@@ -39,6 +39,20 @@ class PrintNotebookIntegrationTest {
     @Autowired TestQuestionRepository questions;
     @Autowired TeacherAcademyRepository memberships;
     @Autowired PrintNotebookJobRepository jobs;
+    @Autowired ClassAssistantRepository assignments;
+
+    @Test void assistantWorkerRequiresCurrentAssignment() {
+        var classId = tests.findById(tid).orElseThrow().getAcademyClass().getId();
+        memberships.save(TeacherAcademy.builder().teacherId(9002L).academyId(aid).role(TeacherAcademyRole.ASSISTANT).build());
+        var assignment = assignments.save(ClassAssistant.builder().classId(classId).teacherId(9002L).build());
+        TenantContext.set(9002L, aid, TeacherAcademyRole.ASSISTANT);
+        var pc = service.register(tid, "조교 PC");
+        TenantContext.clear();
+        service.advertise(pc.token(), List.of(new Material("sample", version, tid, "자료", Set.of(1))));
+        assignments.delete(assignment);
+        assignments.flush();
+        assertThrows(com.example.exception.ForbiddenException.class, () -> service.claim(pc.token()));
+    }
     Long aid,tid,sid;
     final String version="a".repeat(64);
     void teacher(){TenantContext.set(9001L,aid,TeacherAcademyRole.TEACHER);}

@@ -7,6 +7,12 @@ import com.example.entity.AcademyClass;
 import com.example.exception.ForbiddenException;
 import com.example.repository.AcademyRepository;
 import com.example.repository.AcademyClassRepository;
+import com.example.entity.ClassAssistant;
+import com.example.entity.TeacherAcademyRole;
+import com.example.repository.ClassAssistantRepository;
+import com.example.repository.TeacherAcademyRepository;
+import com.example.repository.TeacherRepository;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -25,6 +31,24 @@ public class AcademyClassService {
     private final AuthorizationService authorizationService;
     private final StudentClassEnrollmentService studentClassEnrollmentService;
 
+    private final TeacherAcademyRepository memberships;
+    private final TeacherRepository teachers;
+    private final ClassAssistantRepository assistants;
+
+    public record OwnerOption(Long id, String name) {}
+
+    public List<OwnerOption> ownerOptions() {
+        var ctx = TenantContext.current();
+        if (ctx == null || ctx.role() != TeacherAcademyRole.ASSISTANT ||
+                !memberships.existsByTeacherIdAndAcademyIdAndRole(ctx.teacherId(), ctx.academyId(), ctx.role())) {
+            throw new ForbiddenException("조교 권한이 필요합니다.");
+        }
+        var ids = memberships.findByAcademyId(ctx.academyId()).stream()
+                .filter(m -> m.getRole() != TeacherAcademyRole.ASSISTANT)
+                .map(m -> m.getTeacherId()).toList();
+        return teachers.findAllById(ids).stream().map(t -> new OwnerOption(t.getId(), t.getName())).toList();
+    }
+
     public Page<AcademyClassDto> getClasses(boolean includeEnded, Pageable pageable) {
         Page<AcademyClass> classes = includeEnded
                 ? academyClassRepository.findAll(pageable)
@@ -37,8 +61,7 @@ public class AcademyClassService {
         if (ctx == null) {
             throw new ForbiddenException("인증 컨텍스트가 없습니다");
         }
-        // Assistants operate only on existing classes they are assigned to.
-        authorizationService.assertNotAssistant();
+        boolean assistant = ctx.role() == TeacherAcademyRole.ASSISTANT;
 
         // Force active academy from session — ignore dto.academyId if it differs
         if (dto.getAcademyId() != null && !dto.getAcademyId().equals(ctx.academyId())) {
@@ -48,9 +71,14 @@ public class AcademyClassService {
         Academy academy = academyRepository.findById(ctx.academyId())
                 .orElseThrow(() -> new RuntimeException("Academy not found"));
 
-        // Owner: defaults to current teacher. Cross-owner assignment is admin-only.
+        // Assistants must choose an eligible owner. Other teachers default to themselves.
         Long ownerTeacherId;
-        if (dto.getOwnerTeacherId() == null || dto.getOwnerTeacherId().equals(ctx.teacherId())) {
+        if (assistant) {
+            ownerTeacherId = dto.getOwnerTeacherId();
+            if (ownerTeacherId == null || ownerOptions().stream().noneMatch(o -> o.id().equals(ownerTeacherId))) {
+                throw new ForbiddenException("같은 학원의 담당 선생님을 선택해 주세요.");
+            }
+        } else if (dto.getOwnerTeacherId() == null || dto.getOwnerTeacherId().equals(ctx.teacherId())) {
             ownerTeacherId = ctx.teacherId();
         } else {
             authorizationService.assertIsAcademyAdmin();
@@ -73,6 +101,9 @@ public class AcademyClassService {
                 .build();
 
         academyClass = academyClassRepository.save(academyClass);
+        if (assistant) {
+            assistants.save(ClassAssistant.builder().classId(academyClass.getId()).teacherId(ctx.teacherId()).build());
+        }
         return AcademyClassDto.from(academyClass);
     }
 
@@ -123,7 +154,7 @@ public class AcademyClassService {
     }
 
     public AcademyClassDto endClass(Long id) {
-        authorizationService.assertNotAssistant();
+        authorizationService.assertAssistantAssigned(id);
 
         AcademyClass academyClass = academyClassRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Class not found"));
@@ -138,7 +169,7 @@ public class AcademyClassService {
     }
 
     public AcademyClassDto reopenClass(Long id) {
-        authorizationService.assertNotAssistant();
+        authorizationService.assertAssistantAssigned(id);
 
         AcademyClass academyClass = academyClassRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Class not found"));
