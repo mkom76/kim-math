@@ -40,6 +40,7 @@ public class StudentService {
     @Value("${app.consent.parent-required:false}")
     private boolean parentConsentRequired;
 
+    @Transactional(readOnly = true)
     public Page<StudentDto> getStudents(String name, Pageable pageable) {
         Page<Student> students;
         if (name != null && !name.isEmpty()) {
@@ -47,8 +48,12 @@ public class StudentService {
         } else {
             students = studentRepository.findAll(pageable);
         }
+        var ctx = TenantContext.current();
+        if (ctx == null || ctx.role() == null) return students.map(StudentDto::from);
+
         boolean canManageGuardians = authorizationService.hasGuardianManagementRole();
-        return students.map(student -> toDto(student, canManageGuardians));
+        var enrollments = enrollmentManagementService.visibleEnrollmentsForPage(students.getContent());
+        return students.map(student -> staffDto(student, canManageGuardians, enrollments.get(student.getId())));
     }
 
     public StudentDto getStudent(Long id, Long activeClassId) {
@@ -164,30 +169,29 @@ public class StudentService {
     }
 
     private StudentDto toDto(Student student) {
-        return toDto(student, authorizationService.hasGuardianManagementRole());
+        var ctx = TenantContext.current();
+        if (ctx == null || ctx.role() == null) return StudentDto.from(student);
+        return staffDto(student, authorizationService.hasGuardianManagementRole(),
+                enrollmentManagementService.visibleEnrollments(student));
     }
 
-    private StudentDto toDto(Student student, boolean canManageGuardians) {
+    private StudentDto staffDto(Student student, boolean canManageGuardians, List<StudentEnrollmentDto> enrollments) {
         StudentDto dto = StudentDto.from(student);
-        TenantContext.Context ctx = TenantContext.current();
-        if (ctx != null && ctx.role() != null) {
-            var enrollments = enrollmentManagementService.visibleEnrollments(student);
-            dto.setEnrollments(enrollments);
-            // Do not attach guardian contacts to submissions, student or assistant responses.
-            if (canManageGuardians && GuardianContactService.canManage(student, enrollments)) {
-                dto.setParentName(student.getParentName());
-                dto.setParentPhone(student.getParentPhone());
-                dto.setGuardianContacts(List.copyOf(student.getGuardianContacts()));
-                dto.setGuardianContactVersion(student.getGuardianContactVersion());
-            }
-            // Do not expose another teacher's representative class through the shared profile.
-            StudentEnrollmentDto displayClass = enrollments.stream()
-                    .filter(enrollment -> enrollment.getStatus() == StudentClassEnrollmentStatus.ACTIVE)
-                    .findFirst()
-                    .orElse(enrollments.isEmpty() ? null : enrollments.get(0));
-            dto.setClassId(displayClass == null ? null : displayClass.getClassId());
-            dto.setClassName(displayClass == null ? null : displayClass.getClassName());
+        dto.setEnrollments(enrollments);
+        // Do not attach guardian contacts to submissions, student or assistant responses.
+        if (canManageGuardians && GuardianContactService.canManage(student, enrollments)) {
+            dto.setParentName(student.getParentName());
+            dto.setParentPhone(student.getParentPhone());
+            dto.setGuardianContacts(List.copyOf(student.getGuardianContacts()));
+            dto.setGuardianContactVersion(student.getGuardianContactVersion());
         }
+        // Do not expose another teacher's representative class through the shared profile.
+        StudentEnrollmentDto displayClass = enrollments.stream()
+                .filter(enrollment -> enrollment.getStatus() == StudentClassEnrollmentStatus.ACTIVE)
+                .findFirst()
+                .orElse(enrollments.isEmpty() ? null : enrollments.get(0));
+        dto.setClassId(displayClass == null ? null : displayClass.getClassId());
+        dto.setClassName(displayClass == null ? null : displayClass.getClassName());
         return dto;
     }
 

@@ -16,7 +16,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -40,9 +44,35 @@ public class StudentEnrollmentManagementService {
     public List<StudentEnrollmentDto> visibleEnrollments(Student student) {
         List<StudentClassEnrollment> enrollments = enrollmentRepository
                 .findByStudentIdOrderByStartedAtDescIdDesc(student.getId());
+        return visibleEnrollments(student, enrollments, authorizationService::canAccessClass);
+    }
+
+    /** Load only the current roster page. Keep the access decisions local to this request. */
+    @Transactional(readOnly = true)
+    public Map<Long, List<StudentEnrollmentDto>> visibleEnrollmentsForPage(List<Student> students) {
+        if (students.isEmpty()) return Map.of();
+
+        var ids = students.stream().map(Student::getId).toList();
+        var byStudent = enrollmentRepository.findByStudentIdInOrderByStartedAtDescIdDesc(ids)
+                .stream().collect(Collectors.groupingBy(e -> e.getStudent().getId()));
+        Map<Long, Boolean> classAccess = new HashMap<>();
+        Predicate<AcademyClass> visible = clazz -> classAccess.computeIfAbsent(
+                clazz.getId(), id -> authorizationService.canAccessClass(clazz));
+
+        Map<Long, List<StudentEnrollmentDto>> result = new HashMap<>();
+        for (Student student : students) {
+            // Fall back to the legacy class only when no enrollment exists, never after filtering.
+            var rows = byStudent.getOrDefault(student.getId(), List.of());
+            result.put(student.getId(), visibleEnrollments(student, rows, visible));
+        }
+        return result;
+    }
+
+    private List<StudentEnrollmentDto> visibleEnrollments(Student student,
+            List<StudentClassEnrollment> enrollments, Predicate<AcademyClass> visible) {
         if (enrollments.isEmpty()) {
             AcademyClass legacyClass = student.getAcademyClass();
-            if (legacyClass == null || !authorizationService.canAccessClass(legacyClass)) {
+            if (legacyClass == null || !visible.test(legacyClass)) {
                 return List.of();
             }
             return List.of(StudentEnrollmentDto.builder()
@@ -55,7 +85,7 @@ public class StudentEnrollmentManagementService {
                     .build());
         }
         return enrollments.stream()
-                .filter(enrollment -> authorizationService.canAccessClass(enrollment.getAcademyClass()))
+                .filter(enrollment -> visible.test(enrollment.getAcademyClass()))
                 .map(enrollment -> StudentEnrollmentDto.builder()
                         .classId(enrollment.getAcademyClass().getId())
                         .className(enrollment.getAcademyClass().getName())
