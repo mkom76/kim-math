@@ -70,6 +70,59 @@ class TeacherMultiClassAuthorizationTest {
     }
 
     @Test
+    void rosterBatchesEnrollmentsAndRetainsVisibilityAcrossRequests() throws Exception {
+        for (int i = 0; i < 84; i++) {
+            var row = student("학생" + i, secondClass);
+            row.addInitialGuardian("보호자", "01000000000");
+            enroll(row, secondClass, StudentClassEnrollmentStatus.ACTIVE);
+        }
+        student.addInitialGuardian("보호자", "01000000001");
+        secondEnrollment.setStartedAt(firstEnrollment.getStartedAt().plusDays(1));
+        em.flush();
+        em.clear();
+
+        var statements = new java.util.concurrent.atomic.AtomicInteger();
+        em.unwrap(Session.class).addEventListeners(new org.hibernate.BaseSessionEventListener() {
+            @Override public void jdbcPrepareStatementStart() { statements.incrementAndGet(); }
+        });
+        mockMvc.perform(get("/api/students").param("size", "10000").param("sort", "id,asc")
+                        .session(session(admin, TeacherAcademyRole.ACADEMY_ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content", hasSize(86)))
+                .andExpect(jsonPath("$.content[0].classId").value(secondClass.getId()))
+                .andExpect(jsonPath("$.content[0].enrollments", hasSize(2)))
+                .andExpect(jsonPath("$.content[0].enrollments[1].classId").value(firstClass.getId()))
+                .andExpect(jsonPath("$.content[0].guardianContacts", hasSize(1)))
+                .andExpect(jsonPath("$.content[1].classId").value(firstClass.getId()));
+        assertThat(statements.get()).isBetween(1, 12);
+
+        em.clear();
+        statements.set(0);
+        mockMvc.perform(get("/api/students").param("size", "10000").param("sort", "id,asc")
+                        .session(session(assistant, TeacherAcademyRole.ASSISTANT)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content", hasSize(85)))
+                .andExpect(jsonPath("$.content[0].enrollments", hasSize(1)))
+                .andExpect(jsonPath("$.content[0].classId").value(secondClass.getId()))
+                .andExpect(jsonPath("$.content[0].guardianContacts").doesNotExist());
+        assertThat(statements.get()).isBetween(1, 12);
+    }
+
+    @Test
+    void rosterSearchKeepsPagingAndDoesNotExposeOtherClasses() throws Exception {
+        mockMvc.perform(get("/api/students").param("name", "다중").param("size", "1")
+                        .session(session(firstTeacher, TeacherAcademyRole.TEACHER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].enrollments", hasSize(1)))
+                .andExpect(jsonPath("$.content[0].classId").value(firstClass.getId()));
+        mockMvc.perform(get("/api/students").param("name", "다중").param("page", "1").param("size", "1")
+                        .session(session(firstTeacher, TeacherAcademyRole.TEACHER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content", hasSize(0)));
+    }
+
+    @Test
     void secondaryClassTeacherCanListAndReadStudent() throws Exception {
         assertVisibleStudent(secondTeacher, TeacherAcademyRole.TEACHER);
     }
