@@ -1,0 +1,33 @@
+name: Assistant Linux verification
+on:
+  push:
+    branches: ['verify/assistant-linux-d609b32']
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d609b32735fabe96166f2e456745ac11c71f05c8
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify exact commit and storage safeguards
+        run: |
+          test "$(git rev-parse HEAD)" = d609b32735fabe96166f2e456745ac11c71f05c8
+          ./gradlew --no-daemon --max-workers=2 test --tests 'com.example.service.printnotebook.PrintFilesDeletionTest'
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases = ET.parse('build/test-results/test/TEST-com.example.service.printnotebook.PrintFilesDeletionTest.xml').findall('testcase')
+          for name in ['refuses_a_symbolic_link_storage_directory', 'refuses_a_symbolic_link_artifact_instead_of_deleting_the_link_or_destination']:
+              assert any(c.get('name').rstrip('()') == name and not len(c) for c in cases), name
+              print(name, 'PASS')
+          PY
+      - name: Verify assistant permissions
+        run: |
+          ./gradlew --no-daemon --max-workers=2 test --tests '*ClassAssistantTest' --tests '*StudentBulkConsentTest' --tests '*SmsBatchControllerTest' --tests '*PrintNotebookIntegrationTest' --tests '*SmsAccountServiceTest'
