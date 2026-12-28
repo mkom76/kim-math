@@ -147,12 +147,20 @@ class SmsAccountServiceTest {
     }
 
     @Test
-    void studentAndAssistantCannotManagePersonalSmsAccounts() {
+    void studentCannotManagePersonalSmsAccounts() {
         TenantContext.setStudent(11L, 1L);
         assertThatThrownBy(service::status).isInstanceOf(ForbiddenException.class);
-        TenantContext.set(11L, 1L, TeacherAcademyRole.ASSISTANT);
         assertThatThrownBy(service::credentials).isInstanceOf(ForbiddenException.class);
         verifyNoInteractions(repository, client);
+    }
+
+    @Test
+    void assistantUsesOwnPersonalSmsAccount() {
+        TenantContext.set(11L, 1L, TeacherAcademyRole.ASSISTANT);
+        when(repository.findByTeacherId(11L)).thenReturn(Optional.of(account(11L)));
+        assertThat(service.credentials().teacherId()).isEqualTo(11L);
+        assertThat(service.credentials().sender()).isEqualTo("021234567");
+        verifyNoInteractions(client);
     }
 
     private TeacherSmsAccount account(Long teacherId) {
