@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/sms")
-@PreAuthorize("hasRole('TEACHER') and @authorizationService.hasGuardianManagementRole()")
+@PreAuthorize("hasRole('TEACHER') and @authorizationService.hasSmsRole()")
 @RequiredArgsConstructor
 public class SmsAccountController {
     private final SmsAccountService service;

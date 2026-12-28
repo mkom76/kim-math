@@ -26,7 +26,7 @@ public interface SmsBatchRepository extends JpaRepository<SmsBatch, Long> {
             join Teacher owner on owner.id = account.teacherId
             left join AcademyClass c on c.id = b.assistantClassId and c.academy.id = b.academyId
             where b.academyId = :academyId and (
-                (:assistant = false and account.teacherId = :teacherId)
+                (account.teacherId = :teacherId and (:assistant = false or (b.teacherId = :teacherId and b.assistantClassId is null)))
                 or (:assistant = true and b.teacherId = :teacherId and c.endedAt is null
                     and c.ownerTeacherId = account.teacherId
                     and exists (select 1 from ClassAssistant ca where ca.classId = c.id and ca.teacherId = :teacherId)

@@ -109,7 +109,7 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <SmsAccountSettings v-if="authStore.canUseSms && !authStore.isAssistant" />
+    <SmsAccountSettings v-if="authStore.canUseSms" />
 
     <!-- AI Feedback Prompt Settings -->
     <el-card

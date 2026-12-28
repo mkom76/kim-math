@@ -40,7 +40,6 @@ public class StudentBulkService {
         if (ctx == null) {
             throw new ForbiddenException("인증 컨텍스트가 없습니다");
         }
-        authorizationService.assertNotAssistant();
 
         Academy academy = academyRepository.findById(ctx.academyId())
                 .orElseThrow(() -> new RuntimeException("학원을 찾을 수 없습니다"));
@@ -48,6 +47,7 @@ public class StudentBulkService {
         AcademyClass clazz = academyClassRepository.findById(req.getClassId())
                 .orElseThrow(() -> new RuntimeException("반을 찾을 수 없습니다"));
         authorizationService.assertCanModifyClass(clazz);
+        authorizationService.assertAssistantAssigned(clazz.getId());
         AcademyClassPolicy.assertActive(clazz);
 
         LocalDateTime now = LocalDateTime.now();

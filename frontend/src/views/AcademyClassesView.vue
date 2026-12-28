@@ -5,6 +5,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { academyClassAPI, academyAPI, type AcademyClass, type Academy } from '../api/client'
 import { usePagination } from '../composables/usePagination'
 
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const owners = ref<{ id: number; name: string }[]>([])
 const router = useRouter()
 const loading = ref(false)
 const academyClasses = ref<AcademyClass[]>([])
@@ -69,9 +73,17 @@ const dayOfWeekOptions = [
   { label: '일요일', value: 'SUNDAY' }
 ]
 
-const openAddDialog = () => {
+const openAddDialog = async () => {
+  if (auth.isAssistant) {
+    try {
+      owners.value = (await academyClassAPI.ownerOptions()).data
+      if (!owners.value.length) return ElMessage.warning('담당 가능한 선생님이 없습니다.')
+    } catch {
+      return ElMessage.error('담당 선생님 목록을 불러오지 못했습니다.')
+    }
+  }
   editMode.value = false
-  currentClass.value = { name: '', academyId: undefined, clinicDayOfWeek: undefined, clinicTime: undefined }
+  currentClass.value = { name: '', academyId: auth.activeAcademyId ?? undefined, clinicDayOfWeek: undefined, clinicTime: undefined }
   dialogVisible.value = true
 }
 
@@ -82,6 +94,10 @@ const openEditDialog = (cls: AcademyClass) => {
 }
 
 const handleSubmit = async () => {
+  if (auth.isAssistant && !currentClass.value.ownerTeacherId) {
+    ElMessage.warning('담당 선생님을 선택해 주세요.')
+    return
+  }
   if (!currentClass.value.academyId) {
     ElMessage.error('학원을 선택해주세요.')
     return
@@ -247,10 +263,10 @@ onMounted(() => {
               <el-icon style="margin-right: 4px"><Calendar /></el-icon>
               수업 보기
             </el-button>
-            <el-button v-if="!row.ended" size="small" @click="openEditDialog(row)">수정</el-button>
+            <el-button v-if="!auth.isAssistant && !row.ended" size="small" @click="openEditDialog(row)">수정</el-button>
             <el-button v-if="!row.ended" size="small" type="warning" @click="handleEnd(row)">종강</el-button>
             <el-button v-else size="small" type="success" plain @click="handleReopen(row)">운영 재개</el-button>
-            <el-button v-if="!row.ended" size="small" type="danger" @click="handleDelete(row)">삭제</el-button>
+            <el-button v-if="!auth.isAssistant && !row.ended" size="small" type="danger" @click="handleDelete(row)">삭제</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -279,6 +295,7 @@ onMounted(() => {
         <el-form-item label="학원">
           <el-select
             v-model="currentClass.academyId"
+            :disabled="auth.isAssistant"
             placeholder="학원을 선택하세요"
             style="width: 100%"
           >
@@ -289,6 +306,12 @@ onMounted(() => {
               :value="academy.id"
             />
           </el-select>
+        </el-form-item>
+        <el-form-item v-if="auth.isAssistant && !editMode" label="담당 선생님" required>
+          <el-select v-model="currentClass.ownerTeacherId" placeholder="담당 선생님 선택">
+            <el-option v-for="teacher in owners" :key="teacher.id" :label="teacher.name" :value="teacher.id" />
+          </el-select>
+          <small>새 반에 조교로 자동 배정됩니다.</small>
         </el-form-item>
         <el-form-item label="반명">
           <el-input v-model="currentClass.name" placeholder="반명을 입력하세요" />

@@ -87,6 +87,7 @@ interface Academy {
 }
 
 interface AcademyClass {
+  ownerTeacherId?: number;
   id?: number;
   name: string;
   academyId?: number;
@@ -609,6 +610,7 @@ export const academyAPI = {
 
 // Academy Classes API
 export const academyClassAPI = {
+  ownerOptions: () => client.get<{ id: number; name: string }[]>('/classes/owner-options'),
   getAcademyClasses: (params?: ListQueryParams) => client.get('/classes', { params }),
   createAcademyClass: (data: AcademyClass) => client.post('/classes', data),
   updateAcademyClass: (id: number, data: AcademyClass) => client.put(`/classes/${id}`, data),

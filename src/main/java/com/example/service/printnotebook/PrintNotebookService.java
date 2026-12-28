@@ -40,7 +40,7 @@ public class PrintNotebookService {
     private com.example.entity.Test teacherTest(Long id) {
         ready();
         if(TenantContext.current()==null || TenantContext.current().role()==null)throw error(HttpStatus.FORBIDDEN,"교사 권한이 필요합니다.");
-        var t=tests.findById(id).orElseThrow(()->error(HttpStatus.NOT_FOUND,"시험 없음"));auth.assertCanAccessTest(t);return t;
+        var t=tests.findById(id).orElseThrow(()->error(HttpStatus.NOT_FOUND,"시험 없음"));auth.assertCanAccessTest(t);auth.assertAssistantAssigned(t.getAcademyClass().getId());return t;
     }
     private String json(Object o){try{return mapper.writeValueAsString(o);}catch(Exception e){throw new IllegalStateException(e);}}
     private Snapshot snapshot(PrintNotebookJob j){try{return mapper.readValue(j.payload,Snapshot.class);}catch(Exception e){throw new IllegalStateException(e);}}
@@ -60,7 +60,7 @@ public class PrintNotebookService {
     public List<WorkerView> workerList(Long testId){var t=teacherTest(testId);return workers.findByAcademyIdAndClassId(t.getAcademy().getId(),t.getAcademyClass().getId()).stream().map(w->new WorkerView(w.id,w.name,w.lastSeen,w.revoked)).toList();}
     @Transactional
     public Registration register(Long testId,String name){
-        var t=teacherTest(testId);auth.assertNotAssistant();
+        var t=teacherTest(testId);
         if(name==null||name.isBlank()||name.length()>80)throw error(HttpStatus.BAD_REQUEST,"PC 이름을 입력하세요.");
         if(workers.findByAcademyIdAndClassId(t.getAcademy().getId(),t.getAcademyClass().getId()).stream().filter(w->!w.revoked).count()>=20)throw error(HttpStatus.CONFLICT,"반별 PC 등록 한도입니다.");
         byte[] secret=new byte[32];new SecureRandom().nextBytes(secret);String token=Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
@@ -68,7 +68,7 @@ public class PrintNotebookService {
         return new Registration(w.id,w.id+"."+token);
     }
     @Transactional
-    public void revoke(Long testId,String id){var t=teacherTest(testId);auth.assertNotAssistant();var w=workers.locked(id).orElseThrow(()->error(HttpStatus.NOT_FOUND,"PC 없음"));if(!w.academyId.equals(t.getAcademy().getId())||!w.classId.equals(t.getAcademyClass().getId()))throw error(HttpStatus.FORBIDDEN,"다른 반 PC입니다.");w.revoked=true;w.tokenHash="revoked";}
+    public void revoke(Long testId,String id){var t=teacherTest(testId);var w=workers.locked(id).orElseThrow(()->error(HttpStatus.NOT_FOUND,"PC 없음"));if(!w.academyId.equals(t.getAcademy().getId())||!w.classId.equals(t.getAcademyClass().getId()))throw error(HttpStatus.FORBIDDEN,"다른 반 PC입니다.");w.revoked=true;w.tokenHash="revoked";}
 
     @Transactional
     public JobView create(Long testId,CreateRequest request){
@@ -127,9 +127,8 @@ public class PrintNotebookService {
         if(w.revoked||!MessageDigest.isEqual(w.tokenHash.getBytes(StandardCharsets.UTF_8),PrintFiles.hash(s[1].getBytes(StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8)))throw error(HttpStatus.UNAUTHORIZED,"PC 인증 실패");
         // Re-check the registering teacher's current scope on every request, not only at registration.
         var membership=memberships.findByTeacherIdAndAcademyId(w.ownerId,w.academyId).orElseThrow(()->error(HttpStatus.UNAUTHORIZED,"PC 등록자의 학원 권한이 만료되었습니다."));
-        if(membership.getRole()==TeacherAcademyRole.ASSISTANT)throw error(HttpStatus.FORBIDDEN,"PC 등록 권한 만료");
         TenantContext.set(w.ownerId,w.academyId,membership.getRole());
-        try{auth.assertCanAccess(w.academyId,w.classId);}finally{TenantContext.clear();}
+        try{auth.assertCanAccess(w.academyId,w.classId);auth.assertAssistantAssigned(w.classId);}finally{TenantContext.clear();}
         w.lastSeen=Instant.now();return w;
     }
     @Transactional

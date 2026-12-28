@@ -49,7 +49,7 @@ class PdfNotebookLink {
     }
 
     private void authorize(Test test) {
-        auth.assertNotAssistant();
+        auth.assertAssistantAssigned(test.getAcademyClass().getId());
         auth.assertCanAccessTest(test);
         auth.assertCanModifyClass(test.getAcademyClass());
     }

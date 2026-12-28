@@ -35,7 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * - Role guard on owner reassignment
  * - Role guard on demoting an owner to ASSISTANT
  * - Hibernate ownerFilter scoping for assistants (can see assigned classes only)
- * - Class create/update/delete blocked for assistants
+ * - Class creation requires a teacher, update/delete blocked for assistants
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -340,7 +340,33 @@ class ClassAssistantTest {
     }
 
     @Test
-    void assistant_cannot_create_class() throws Exception {
+    void assistant_creates_with_owner_and_manages_only_assigned_classes() throws Exception {
+        mockMvc.perform(get("/api/classes/owner-options").session(assistantSession()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+        for (var invalid : List.of(assistant, outsider)) {
+            mockMvc.perform(post("/api/classes").session(assistantSession()).contentType("application/json")
+                    .content("{\"name\":\"새반\",\"ownerTeacherId\":" + invalid.getId() + "}"))
+                    .andExpect(status().isForbidden());
+        }
+        var result = mockMvc.perform(post("/api/classes").session(assistantSession()).contentType("application/json")
+                .content("{\"name\":\"새반\",\"ownerTeacherId\":" + owner.getId() + "}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.ownerTeacherId").value(owner.getId())).andReturn();
+        long createdId = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(result.getResponse().getContentAsByteArray()).get("id").asLong();
+        em.flush();
+        mockMvc.perform(get("/api/classes").session(assistantSession()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(createdId));
+        assertThat(classAssistantRepository.existsByClassIdAndTeacherId(createdId, assistant.getId())).isTrue();
+        for (var action : List.of("end", "reopen")) {
+            mockMvc.perform(patch("/api/classes/{id}/" + action, createdId).session(assistantSession()))
+                    .andExpect(status().isOk());
+            mockMvc.perform(patch("/api/classes/{id}/" + action, classB.getId()).session(assistantSession()))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    void assistant_cannot_create_class_without_owner() throws Exception {
         mockMvc.perform(post("/api/classes")
                         .session(assistantSession())
                         .contentType("application/json")

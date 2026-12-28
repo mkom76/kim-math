@@ -534,13 +534,9 @@ class SmsBatchControllerTest {
         tx.executeWithoutResult(ignored -> em.createQuery("delete from TeacherSmsAccount where teacherId = :id")
                 .setParameter("id", otherTeacherId).executeUpdate());
         var assistant = assignedAssistant();
-        mvc.perform(get("/api/sms/account").session(assistant)).andExpect(status().isForbidden());
-        mvc.perform(delete("/api/sms/account").session(assistant)).andExpect(status().isForbidden());
-        mvc.perform(put("/api/sms/account").session(assistant).contentType("application/json")
-                .content(json.writeValueAsString(java.util.Map.of(
-                        "apiKey", "anotherKey", "apiSecret", "secret", "sender", "0212345678"))))
-                .andExpect(status().isForbidden());
-        mvc.perform(get("/api/sms/balance").session(assistant)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/sms/account").session(assistant)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.connected").value(false));
+        mvc.perform(delete("/api/sms/account").session(assistant)).andExpect(status().is2xxSuccessful());
         String request = assistantRequest(studentId, null);
         long id = assistantPreview(assistant, request);
         assertThat(assistantPreview(assistant, request)).isEqualTo(id);
@@ -598,6 +594,25 @@ class SmsBatchControllerTest {
     }
 
     @Test
+    void assistantCanSendAcrossAssignedClassesWithOwnAccount() throws Exception {
+        var assistant = assignedAssistant();
+        var second = tx.execute(ignored -> {
+            var clazz = AcademyClass.builder().name("추가 반").academy(em.find(Academy.class, academyId))
+                    .ownerTeacherId(teacherId).build();
+            em.persist(clazz);
+            em.persist(ClassAssistant.builder().classId(clazz.getId()).teacherId(otherTeacherId).build());
+            return student(clazz, "추가 학생", "010-7777-8888").getId();
+        });
+        var response = mvc.perform(post("/api/sms/batches/preview").session(assistant)
+                .contentType("application/json").content(body(List.of(studentId, second), "GENERAL", "안내")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.recipients.length()").value(2)).andReturn();
+        long id = json.readTree(response.getResponse().getContentAsString()).path("id").asLong();
+        mvc.perform(post("/api/sms/batches/{id}/send", id).session(assistant)).andExpect(status().isOk());
+        verify(solapi).sendMass(argThat(c -> c.teacherId().equals(otherTeacherId)), argThat(m -> m.size() == 2), eq("SMS"));
+        mvc.perform(get("/api/sms/batches").session(assistant)).andExpect(jsonPath("$[0].id").value(id));
+    }
+
+    @Test
     void assistantCannotMixClassesOrChooseAnotherPayer() throws Exception {
         var assistant = assignedAssistant();
         var otherOwner = tx.execute(ignored -> teacher().getId());
@@ -610,7 +625,10 @@ class SmsBatchControllerTest {
             return clazz.getId();
         });
         clearInvocations(solapi);
-        for (var request : List.of(body(List.of(studentId), "GENERAL", "안내"), json.writeValueAsString(
+        for (var request : List.of(
+                json.writeValueAsString(new SmsPreviewRequest(UUID.randomUUID().toString(), List.of(),
+                        "DIRECT", "안내", List.of("01077778888"), classId)),
+                json.writeValueAsString(
                 new SmsPreviewRequest(UUID.randomUUID().toString(), List.of(studentId), "GENERAL", "안내", List.of(), otherClass)))) {
             mvc.perform(post("/api/sms/batches/preview").session(assistant)
                     .contentType("application/json").content(request)).andExpect(status().isForbidden());
@@ -672,7 +690,7 @@ class SmsBatchControllerTest {
             em.persist(clazz);
             return student(clazz, "다른 학생", "010-7777-8888").getId();
         });
-        for (String request : List.of(assistantRequest(unrelated, null), assistantRequest(null, "01077778888"))) {
+        for (String request : List.of(assistantRequest(unrelated, null), assistantRequest(null, "01077778888"), body(List.of(unrelated), "GENERAL", "안내"))) {
             mvc.perform(post("/api/sms/batches/preview").session(assistant)
                     .contentType("application/json").content(request)).andExpect(status().isForbidden());
         }
@@ -685,7 +703,7 @@ class SmsBatchControllerTest {
     }
 
     @Test
-    void assistantCannotEnterNumbersOrConfirmAnOldDirectDraftAfterRoleChange() throws Exception {
+    void assistantDirectMessagesUseOwnAccountAndRejectStaleRole() throws Exception {
         var oldDraft = mvc.perform(post("/api/sms/batches/preview").session(session(otherTeacherId))
                 .contentType("application/json").content(assistantRequest(null, "01022223333")))
                 .andExpect(status().isOk()).andReturn();
@@ -695,13 +713,13 @@ class SmsBatchControllerTest {
         for (String phone : List.of("01012345678", "01022223333")) {
             mvc.perform(post("/api/sms/batches/preview").session(assistant)
                     .contentType("application/json").content(assistantRequest(null, phone)))
-                    .andExpect(status().isForbidden());
+                    .andExpect(status().isOk());
         }
         mvc.perform(post("/api/sms/batches/{id}/send", id).session(assistant))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk());
         mvc.perform(post("/api/sms/batches/{id}/send", id).session(session(otherTeacherId)))
                 .andExpect(status().isForbidden());
-        verifyNoInteractions(solapi);
+        verify(solapi).sendMass(argThat(c -> c.teacherId().equals(otherTeacherId)), anyList(), anyString());
     }
 
     @Test

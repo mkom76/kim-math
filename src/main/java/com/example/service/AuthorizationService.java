@@ -107,11 +107,7 @@ public class AuthorizationService {
                 || classAssistantRepository.existsByClassIdAndTeacherId(clazz.getId(), ctx.teacherId());
     }
 
-    /**
-     * Reject ASSISTANT role from operations that create new top-level entities
-     * (a new class, a new student, etc.). Assistants only operate on existing
-     * entities scoped to their assigned classes.
-     */
+    /** Restrict operations such as class edits and enrollment transfers to teachers and admins. */
     public void assertNotAssistant() {
         TenantContext.Context ctx = TenantContext.current();
         if (ctx == null) {
@@ -246,10 +242,11 @@ public class AuthorizationService {
             return;
         }
         if (!hasSmsRole()) throw new ForbiddenException("문자 발송 권한이 없습니다");
-        assertAssistantAssigned(assistantClassId);
+        if (assistantClassId != null) assertAssistantAssigned(assistantClassId);
         assertActiveStudents(students, ctx, clazz -> clazz != null && !clazz.isEnded()
                 && clazz.getAcademy() != null && ctx.academyId().equals(clazz.getAcademy().getId())
-                && assistantClassId.equals(clazz.getId()));
+                && (assistantClassId == null ? classAssistantRepository.existsByClassIdAndTeacherId(clazz.getId(), ctx.teacherId())
+                        : assistantClassId.equals(clazz.getId())));
     }
 
     public void assertCanInviteGuardian(Student student) {
@@ -300,7 +297,7 @@ public class AuthorizationService {
         assertCanAccess(academyId, classId);
     }
 
-    // PDF imports and OMR require an explicit assignment even for a former class owner.
+    // Require explicit assistant assignment even for a former class owner.
     public void assertAssistantAssigned(Long classId) {
         var ctx = TenantContext.current();
         if (ctx != null && ctx.role() == TeacherAcademyRole.ASSISTANT
