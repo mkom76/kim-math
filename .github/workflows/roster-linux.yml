@@ -1,0 +1,33 @@
+name: Roster Linux verification
+on:
+  push:
+    branches: ['verify/roster-linux-f7f92ae']
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f7f92aecfe4a8e2db769788e08fc248cd8ee98ac
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run full backend suite
+        run: |
+          test "$(git rev-parse HEAD)" = f7f92aecfe4a8e2db769788e08fc248cd8ee98ac
+          echo 'allprojects { tasks.withType(Test).configureEach { maxHeapSize = "1536m" } }' > "$RUNNER_TEMP/heap.gradle"
+          ./gradlew --no-daemon --max-workers=2 --init-script "$RUNNER_TEMP/heap.gradle" test
+      - name: Check results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in glob.glob('build/test-results/test/TEST-*.xml')]
+          print('Suite totals', {k: sum(int(s.get(k)) for s in suites) for k in ['tests','failures','errors','skipped']})
+          assert any(c.get('name','').startswith('rosterBatchesEnrollments') and c.find('skipped') is None and c.find('failure') is None for s in suites for c in s.findall('testcase'))
+          PY
