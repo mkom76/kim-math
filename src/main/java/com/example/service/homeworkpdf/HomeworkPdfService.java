@@ -51,8 +51,8 @@ public class HomeworkPdfService {
         enabled=env.getProperty("app.homework-pdf.enabled",Boolean.class,false);
         mock=env.getProperty("app.homework-pdf.mock",Boolean.class,false)
                 && env.acceptsProfiles(Profiles.of("local","test")) && !env.acceptsProfiles(Profiles.of("prod"));
-        dailyLimit=bounded(env.getProperty("app.homework-pdf.daily-limit",Integer.class,3),1,20);
-        globalDailyLimit=bounded(env.getProperty("app.homework-pdf.global-daily-limit",Integer.class,20),1,100);
+        dailyLimit=bounded(env.getProperty("app.homework-pdf.daily-limit",Integer.class,8),1,20);
+        globalDailyLimit=bounded(env.getProperty("app.homework-pdf.global-daily-limit",Integer.class,50),1,100);
         if(enabled) cleaner.scheduleWithFixedDelay(()->{try{purgeDrafts();}catch(RuntimeException ignored){}},60,60,TimeUnit.SECONDS);
     }
     private boolean ready() {

@@ -341,7 +341,7 @@ class HomeworkPdfControllerTest {
             mvc.perform(get("/api/homeworks/pdf-imports/{id}/document",view.path("id").asText()).session(who.session())).andExpect(status().isNotFound());
         }
         mvc.perform(get("/api/homeworks/pdf-config").session(assistant.session())).andExpect(status().isOk())
-                .andExpect(jsonPath("$.quota.dailyLimit").isNumber())
+                .andExpect(jsonPath("$.quota.dailyLimit").value(8))
                 .andExpect(jsonPath("$.quota.remaining").isNumber())
                 .andExpect(jsonPath("$.quota.limitedBySite").isBoolean());
         mvc.perform(get("/api/homeworks/pdf-config")).andExpect(status().isUnauthorized());

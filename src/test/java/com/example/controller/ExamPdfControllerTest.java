@@ -268,7 +268,7 @@ class ExamPdfControllerTest {
             mvc.perform(get("/api/tests/pdf-imports/{id}/document",view.path("id").asText()).session(who.session())).andExpect(status().isNotFound());
         }
         mvc.perform(get("/api/tests/pdf-config").session(assistant.session())).andExpect(status().isOk())
-                .andExpect(jsonPath("$.quota.dailyLimit").isNumber())
+                .andExpect(jsonPath("$.quota.dailyLimit").value(8))
                 .andExpect(jsonPath("$.quota.remaining").isNumber())
                 .andExpect(jsonPath("$.quota.limitedBySite").isBoolean());
         var student=new MockHttpSession();student.setAttribute("userId",1L);student.setAttribute("userRole","STUDENT");
