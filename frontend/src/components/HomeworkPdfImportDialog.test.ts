@@ -118,3 +118,25 @@ describe('PDF 숙제 등록 검토', () => {
     expect(vi.mocked(homeworkPdfAPI.register).mock.calls[0]![1].questions[0]!.typeId).toBeNull()
   }, 15000)
 })
+
+it('공용 한도가 소진되면 분석을 막고 이유를 안내한다', async () => {
+  vi.mocked(homeworkPdfAPI.config).mockResolvedValueOnce({ data: { ...configuration,
+    quota: { remaining: 0, dailyLimit: 8, limitedBySite: true } } } as never)
+  const wrapper = await open()
+  expect(wrapper.text()).toContain('0 / 8건')
+  expect(wrapper.text()).toContain('사이트 전체 한도')
+  await chooseAndAnalyze(wrapper)
+  expect(homeworkPdfAPI.upload).not.toHaveBeenCalled()
+})
+
+it('분석 시작 후 서버에서 남은 횟수를 다시 조회한다', async () => {
+  const config = vi.mocked(homeworkPdfAPI.config)
+  for (const remaining of [5, 4]) {
+    config.mockResolvedValueOnce({ data: { ...configuration,
+      quota: { remaining, dailyLimit: 8, limitedBySite: false } } } as never)
+  }
+  const wrapper = await open()
+  expect(wrapper.text()).toContain('5 / 8건')
+  await chooseAndAnalyze(wrapper)
+  expect(wrapper.text()).toContain('4 / 8건')
+})

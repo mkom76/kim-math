@@ -326,7 +326,7 @@ def migrate(expected, source):
     atomic_file(directory / 'manifest.json', json.dumps(manifest, indent=2).encode())
     prepare_volume(directory)
     settings = {'HOMEWORK_PDF_ENABLED':'false', 'HOMEWORK_PDF_MODEL':'gpt-6.1-sol',
-                'HOMEWORK_PDF_DAILY_LIMIT':'3', 'HOMEWORK_PDF_GLOBAL_DAILY_LIMIT':'20'}
+                'HOMEWORK_PDF_DAILY_LIMIT':'8', 'HOMEWORK_PDF_GLOBAL_DAILY_LIMIT':'50'}
     # Preserve the live key if the existing environment file lacks it. Never send it to the runner.
     resolved = json.loads(run(['docker-compose', '-f', str(ROOT / 'docker-compose.prod.yml'), 'config', '--format', 'json']))
     if not resolved['services']['backend']['environment'].get('OPENAI_API_KEY'):
@@ -371,7 +371,7 @@ def verify_runtime(expected):
         if inspect(container, '{{index .Config.Labels "org.opencontainers.image.revision"}}') != expected:
             raise RuntimeError(container + ' image is not the expected deployed revision')
     required = {'HOMEWORK_PDF_ENABLED':'true', 'HOMEWORK_PDF_STORAGE_DIR':'/var/lib/kim-math/homework-pdfs',
-                'HOMEWORK_PDF_MODEL':'gpt-6.1-sol', 'HOMEWORK_PDF_DAILY_LIMIT':'3', 'HOMEWORK_PDF_GLOBAL_DAILY_LIMIT':'20'}
+                'HOMEWORK_PDF_MODEL':'gpt-6.1-sol', 'HOMEWORK_PDF_DAILY_LIMIT':'8', 'HOMEWORK_PDF_GLOBAL_DAILY_LIMIT':'50'}
     if any(env.get(key) != value for key, value in required.items()) or not env.get('OPENAI_API_KEY'):
         raise RuntimeError('PDF runtime settings are not ready')
     if env.get('APP_HOMEWORK_PDF_MOCK', 'false').lower() == 'true':

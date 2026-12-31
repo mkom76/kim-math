@@ -82,8 +82,8 @@ app:
     enabled: ${HOMEWORK_PDF_ENABLED:false}
     storage-dir: ${HOMEWORK_PDF_STORAGE_DIR:}
     model: ${HOMEWORK_PDF_MODEL:gpt-6.1-sol}
-    daily-limit: ${HOMEWORK_PDF_DAILY_LIMIT:3}
-    global-daily-limit: ${HOMEWORK_PDF_GLOBAL_DAILY_LIMIT:20}
+    daily-limit: ${HOMEWORK_PDF_DAILY_LIMIT:8}
+    global-daily-limit: ${HOMEWORK_PDF_GLOBAL_DAILY_LIMIT:50}
   solution-notebook:
     references-dir: ${SOLUTION_NOTEBOOK_REFERENCE_DIR:}
     live:

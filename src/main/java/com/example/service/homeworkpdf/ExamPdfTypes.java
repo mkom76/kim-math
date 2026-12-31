@@ -18,5 +18,5 @@ public final class ExamPdfTypes {
     public record Register(Long expectedVersion, String catalogVersion, String title,
                            boolean contentsReviewed, List<ConfirmQuestion> questions) {}
     public record Config(boolean enabled, boolean ready, boolean mock, int maxBytes, int maxPages, int maxQuestions,
-                         String catalogVersion, String notice) {}
+                         String catalogVersion, PdfImportQuota.Availability quota, String notice) {}
 }
