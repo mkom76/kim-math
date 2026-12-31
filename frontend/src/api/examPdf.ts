@@ -14,6 +14,7 @@ export interface PdfImport {
   questions: PdfQuestion[]
 }
 export interface PdfConfig {
+  quota?: import('./pdfQuota').PdfQuota | null
   enabled: boolean; ready: boolean; mock: boolean; maxBytes: number; maxPages: number; maxQuestions: number
   catalogVersion: string; notice: string
 }

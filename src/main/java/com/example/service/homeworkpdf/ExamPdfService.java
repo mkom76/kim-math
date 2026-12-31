@@ -56,17 +56,22 @@ public class ExamPdfService {
         globalDailyLimit=bounded(env.getProperty("app.homework-pdf.global-daily-limit",Integer.class,20),1,100);
         if(enabled) cleaner.scheduleWithFixedDelay(()->{try{purgeDrafts();}catch(RuntimeException ignored){}},60,60,TimeUnit.SECONDS);
     }
+    private boolean ready() {
+        return enabled && files.configured() && (mock || ai.ready());
+    }
+
     public Config configuration() {
-        teacher();
-        return new Config(enabled,enabled&&files.configured()&&(mock||ai.ready()),mock,HomeworkPdfFiles.EXAM_MAX_BYTES,
+        var ctx = teacher();
+        return new Config(enabled,ready(),mock,HomeworkPdfFiles.EXAM_MAX_BYTES,
                 HomeworkPdfFiles.EXAM_MAX_PAGES,HomeworkPdfFiles.EXAM_MAX_QUESTIONS,catalog.version(),
+                enabled ? quota.availability(ctx.teacherId(), dailyLimit, globalDailyLimit, now()) : null,
                 mock?"로컬 검증용 가상 분석입니다. 실제 PDF 내용으로 분류한 결과가 아닙니다.":
                 "선택한 문제·해설의 내용과 페이지 이미지가 OpenAI로 전송됩니다. 이름·연락처가 포함된 파일은 제거 후 올려 주세요. 문항·유형·정답·배점을 확인한 뒤 등록해 주세요.");
     }
     public synchronized View start(byte[] pdf,String fileName,Long classId,String subjectId,String requestKey,boolean consent,int questionPageCount) {
         return quota.start(()->{
         var ctx=teacher();
-        if(!configuration().ready()) throw error(HttpStatus.SERVICE_UNAVAILABLE,"PDF 등록 기능의 연결 설정을 준비 중입니다.");
+        if(!ready()) throw error(HttpStatus.SERVICE_UNAVAILABLE,"PDF 등록 기능의 연결 설정을 준비 중입니다.");
         if(!consent) throw bad("PDF 분석 전송 안내를 확인해 주세요.");
         if(!catalog.hasSubject(subjectId)) throw bad("과목을 선택해 주세요.");
         uuid(requestKey);

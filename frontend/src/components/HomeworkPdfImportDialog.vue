@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PdfQuotaNotice from './PdfQuotaNotice.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { homeworkPdfAPI, type PdfConfig, type PdfImport, type PdfQuestion } from '@/api/homeworkPdf'
@@ -81,7 +82,7 @@ async function poll(id: string, token: number) {
   } finally { if (token === generation) polling = false }
 }
 async function open() {
-  reset(); loading.value = true
+  reset(); config.value = null; loading.value = true
   const token = generation
   try {
     const response = await homeworkPdfAPI.config()
@@ -109,19 +110,34 @@ function chooseFile(event: Event) {
   file.value = selected; title.value = selected.name.replace(/\.pdf$/i, '')
   pdfUrl.value = URL.createObjectURL(selected); error.value = ''; requestKey.value = crypto.randomUUID()
 }
+async function refreshQuota(token: number) {
+  try {
+    const { data } = await homeworkPdfAPI.config()
+    if (token === generation && config.value) config.value.quota = data.quota
+  } catch {
+    if (token === generation && config.value) config.value.quota = null
+  }
+}
 async function analyze() {
-  if (!file.value || !classId.value || !consent.value || mismatch.value || busy.value) return
+  if (config.value?.quota?.remaining === 0 || !file.value || !classId.value || !consent.value || mismatch.value || busy.value) return
   busy.value = true; error.value = ''
   const token = generation
+  let attempted = false
   try {
     if (pageMode.value === 'selected' && !pageRange.value.trim()) { error.value = '등록할 페이지 범위를 입력해 주세요.'; return }
+    attempted = true
     const response = await homeworkPdfAPI.upload(file.value, classId.value, subjectId.value, requestKey.value, consent.value, pageMode.value === 'selected' ? pageRange.value : undefined)
     if (token !== generation) return
     applyJob(response.data)
     if (response.data.state === 'PROCESSING') void poll(response.data.id, token)
     else if (response.data.state === 'REVIEW') await loadPdf(response.data.id, token)
   } catch (cause) { if (token === generation) error.value = message(cause, 'PDF 분석을 시작하지 못했습니다.') }
-  finally { if (token === generation) busy.value = false }
+  finally {
+    if (token === generation) {
+      busy.value = false
+      if (attempted) void refreshQuota(token)
+    }
+  }
 }
 function addQuestion() {
   if (draft.value.length >= (config.value?.maxQuestions ?? 300)) return
@@ -171,6 +187,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(pollTimer); if (pdfUrl.value)
     <div v-loading="loading" class="pdf-import">
       <el-alert v-if="error" :title="error" type="error" :closable="false" role="alert" />
       <el-alert v-if="mismatch" title="유형트리가 변경되었습니다. 화면을 새로고침한 뒤 다시 분석해 주세요." type="warning" :closable="false" />
+      <PdfQuotaNotice v-if="!importId && config?.quota" :quota="config.quota" />
       <el-alert v-if="config?.mock" title="검증용 가상 분석입니다. 선택한 PDF를 실제로 판독한 결과가 아닙니다." type="warning" :closable="false" />
       <template v-if="!job">
         <el-alert v-if="config && !config.ready" title="PDF 숙제 등록을 준비 중입니다. 연결 설정이 완료되면 사용할 수 있습니다." type="info" :closable="false" />
@@ -190,7 +207,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(pollTimer); if (pdfUrl.value)
             <p class="pdf-hint">PDF의 실제 페이지 번호 기준입니다. 선택한 페이지만 보관·분석하며 등록본의 페이지 번호는 1부터 다시 매깁니다. 일부 페이지 등록 시 주석·입력 양식의 내용은 PDF 본문으로 저장한 파일을 사용해 주세요.</p>
           </el-form-item>
           <el-checkbox v-model="consent" :disabled="busy">PDF 분석 전송 안내를 확인했습니다.</el-checkbox>
-          <div class="pdf-actions"><el-button type="primary" :loading="busy" :disabled="!config?.ready || !file || !classId || !consent || mismatch" @click="analyze">문항 분석 및 유형 자동 분류</el-button></div>
+          <div class="pdf-actions"><el-button type="primary" :loading="busy" :disabled="!config?.ready || config.quota?.remaining === 0 || !file || !classId || !consent || mismatch" @click="analyze">문항 분석 및 유형 자동 분류</el-button></div>
         </el-form>
       </template>
       <template v-else>
